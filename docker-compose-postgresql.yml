@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  nogira-postgres:
+    image: postgres:15-alpine
+    container_name: nogira-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-u_nogira}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nogira_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-db_nogira}
+    ports:
+      - "${POSTGRES_EXTERNAL_PORT:-5432}:5432"
+    volumes:
+      - nogira-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-u_nogira} -d ${POSTGRES_DB:-db_nogira}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  nogira-pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: nogira-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@nogira.io}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
+      PGADMIN_LISTEN_PORT: 80
+    ports:
+      - "${PGADMIN_EXTERNAL_PORT:-5050}:80"
+    depends_on:
+      - nogira-postgres
+
+  nogira-core:
+    image: ${NOGIRA_CORE_IMAGE:-nogira/nogira-core:latest}
+    container_name: nogira-core
+    ports:
+      - "${CORE_EXTERNAL_PORT:-4003}:${CORE_PORT:-4000}"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${CORE_PORT:-4000}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-dev}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3003}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3003}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogira:nogira_pass@nogira-postgres:5432/db_nogira}
+    depends_on:
+      nogira-postgres:
+        condition: service_healthy
+
+volumes:
+  nogira-postgres-data:

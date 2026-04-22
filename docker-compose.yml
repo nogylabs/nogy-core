@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  nogira-core:
+    image: ${NOGIRA_CORE_IMAGE:-nogira/nogira-core:latest}
+    container_name: nogira-core
+    ports:
+      - "${CORE_EXTERNAL_PORT:-4003}:${CORE_PORT:-4000}"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${CORE_PORT:-4000}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-dev}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3003}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3003}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogira:nogira_pass@localhost:5432/db_nogira}
+    restart: unless-stopped
