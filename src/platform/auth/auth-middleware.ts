@@ -1,5 +1,10 @@
 import jwt from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
+import {
+  isAdmin,
+  isAdminOrSystemAdmin,
+  isSystemAdmin,
+} from '../../domains/access-control/policies/index.js';
 
 const prisma = new PrismaClient();
 
@@ -72,7 +77,7 @@ export const requireSystemAdmin = (req: any, res: any, next: any) => {
     });
   }
 
-  if (req.user.globalRole !== 'SYSTEM_ADMIN') {
+  if (!isSystemAdmin(req.user.globalRole)) {
     return res.status(403).json({
       success: false,
       error: 'System Administrator access required'
@@ -90,7 +95,7 @@ export const requireAdminOrSystemAdmin = (req: any, res: any, next: any) => {
     });
   }
 
-  if (req.user.globalRole !== 'SYSTEM_ADMIN' && req.user.globalRole !== 'ADMIN') {
+  if (!isAdminOrSystemAdmin(req.user.globalRole)) {
     return res.status(403).json({
       success: false,
       error: 'Administrator access required'
@@ -108,14 +113,14 @@ export const requireAdminReadOnlyOrSystemAdmin = (req: any, res: any, next: any)
     });
   }
 
-  if (req.user.globalRole !== 'SYSTEM_ADMIN' && req.user.globalRole !== 'ADMIN') {
+  if (!isAdminOrSystemAdmin(req.user.globalRole)) {
     return res.status(403).json({
       success: false,
       error: 'Administrator access required'
     });
   }
 
-  req.isReadOnly = req.user.globalRole === 'ADMIN';
+  req.isReadOnly = isAdmin(req.user.globalRole);
   next();
 };
 
@@ -128,7 +133,7 @@ export const requireWorkspaceAccess = (accessLevel: 'read' | 'write') => {
       });
     }
 
-    if (req.user.globalRole === 'SYSTEM_ADMIN') {
+    if (isSystemAdmin(req.user.globalRole)) {
       return next();
     }
 
@@ -145,11 +150,11 @@ export const requireWorkspaceAdminOrSystemAdmin = () => {
       });
     }
 
-    if (req.user.globalRole === 'SYSTEM_ADMIN') {
+    if (isSystemAdmin(req.user.globalRole)) {
       return next();
     }
 
-    if (req.user.globalRole === 'ADMIN') {
+    if (isAdmin(req.user.globalRole)) {
       return next();
     }
 
