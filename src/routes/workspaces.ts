@@ -2,7 +2,7 @@ import { Router } from 'express';
 import prisma from '../prisma.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { getWorkspaceTemplate } from '../config/workspace-templates.js';
-import { cloneWorkspaceSchemes } from '../services/cloning.js';
+import { cloneWorkspaceSchemes } from '../domains/workspaces/cloning/clone-workspace-schemes.js';
 
 const router = Router();
 

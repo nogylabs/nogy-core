@@ -1,9 +1,9 @@
 import { Express } from 'express';
 import authRouter from '../../domains/identity/http/auth.routes.js';
-import workspacesRouter from '../../routes/workspaces.js';
-import activitiesRouter from '../../routes/activities.js';
+import workspacesRouter from '../../domains/workspaces/http/workspaces.routes.js';
+import activitiesRouter from '../../domains/activities/http/activities.routes.js';
 import boardsRouter from '../../routes/boards.js';
-import workspaceSettingsRouter from '../../routes/workspace-settings.js';
+import workspaceSettingsRouter from '../../domains/workspaces/http/workspace-settings.routes.js';
 import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../routes/activity-types.js';
 import activityFlowsRouter from '../../routes/activity-flows.js';
