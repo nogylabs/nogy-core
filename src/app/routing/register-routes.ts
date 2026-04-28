@@ -9,6 +9,7 @@ import activityTypesRouter from '../../domains/activity-types/http/activity-type
 import activitySchemesRouter from '../../domains/activity-types/http/activity-schemes.routes.js';
 import activityFlowsRouter from '../../domains/activity-flows/http/activity-flows.routes.js';
 import activityFlowSchemasRouter from '../../domains/activity-flows/http/activity-flow-schemas.routes.js';
+import activityStatusesRouter from '../../domains/activity-flows/http/activity-statuses.routes.js';
 import fieldsRouter from '../../domains/activity-fields/http/fields.routes.js';
 import fieldSchemesRouter from '../../domains/activity-fields/http/field-schemes.routes.js';
 import fieldOptionsRouter from '../../domains/activity-fields/http/field-options.routes.js';
@@ -35,6 +36,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/workspace-settings/screen-schemes', screenSchemesRouter);
   app.use('/api/workspace-settings/activity-flows', activityFlowsRouter);
   app.use('/api/workspace-settings/activity-flow-schemas', activityFlowSchemasRouter);
+  app.use('/api/workspace-settings/activity-statuses', activityStatusesRouter);
   app.use('/api/workspace-settings/field-options', fieldOptionsRouter);
 
   app.use('/api/system', systemRouter);
