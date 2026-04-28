@@ -1,15 +1,15 @@
 import { Express } from 'express';
-import authRouter from '../../routes/auth.js';
+import authRouter from '../../domains/identity/http/auth.routes.js';
 import workspacesRouter from '../../routes/workspaces.js';
 import activitiesRouter from '../../routes/activities.js';
 import boardsRouter from '../../routes/boards.js';
 import workspaceSettingsRouter from '../../routes/workspace-settings.js';
-import systemRouter from '../../routes/system.js';
+import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../routes/activity-types.js';
 import activityFlowsRouter from '../../routes/activity-flows.js';
 import activityFlowSchemasRouter from '../../routes/activity-flow-schemas.js';
 import fieldOptionsRouter from '../../routes/field-options.js';
-import accessRequestsRouter from '../../routes/access-requests.js';
+import accessRequestsRouter from '../../domains/identity/http/access-requests.routes.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', (req, res) => {
