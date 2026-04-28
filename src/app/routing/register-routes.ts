@@ -6,9 +6,14 @@ import boardsRouter from '../../domains/boards/http/boards.routes.js';
 import workspaceSettingsRouter from '../../domains/workspaces/http/workspace-settings.routes.js';
 import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../domains/activity-types/http/activity-types.routes.js';
+import activitySchemesRouter from '../../domains/activity-types/http/activity-schemes.routes.js';
 import activityFlowsRouter from '../../domains/activity-flows/http/activity-flows.routes.js';
 import activityFlowSchemasRouter from '../../domains/activity-flows/http/activity-flow-schemas.routes.js';
+import fieldsRouter from '../../domains/activity-fields/http/fields.routes.js';
+import fieldSchemesRouter from '../../domains/activity-fields/http/field-schemes.routes.js';
 import fieldOptionsRouter from '../../domains/activity-fields/http/field-options.routes.js';
+import screensRouter from '../../domains/activity-screens/http/screens.routes.js';
+import screenSchemesRouter from '../../domains/activity-screens/http/screen-schemes.routes.js';
 import accessRequestsRouter from '../../domains/identity/http/access-requests.routes.js';
 
 export function registerApiRoutes(app: Express): void {
@@ -23,6 +28,11 @@ export function registerApiRoutes(app: Express): void {
 
   app.use('/api/workspace-settings', workspaceSettingsRouter);
   app.use('/api/workspace-settings/activity-types', activityTypesRouter);
+  app.use('/api/workspace-settings/activity-schemes', activitySchemesRouter);
+  app.use('/api/workspace-settings/fields', fieldsRouter);
+  app.use('/api/workspace-settings/field-schemes', fieldSchemesRouter);
+  app.use('/api/workspace-settings/screens', screensRouter);
+  app.use('/api/workspace-settings/screen-schemes', screenSchemesRouter);
   app.use('/api/workspace-settings/activity-flows', activityFlowsRouter);
   app.use('/api/workspace-settings/activity-flow-schemas', activityFlowSchemasRouter);
   app.use('/api/workspace-settings/field-options', fieldOptionsRouter);
