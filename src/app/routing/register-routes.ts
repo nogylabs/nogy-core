@@ -6,8 +6,8 @@ import boardsRouter from '../../routes/boards.js';
 import workspaceSettingsRouter from '../../domains/workspaces/http/workspace-settings.routes.js';
 import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../routes/activity-types.js';
-import activityFlowsRouter from '../../routes/activity-flows.js';
-import activityFlowSchemasRouter from '../../routes/activity-flow-schemas.js';
+import activityFlowsRouter from '../../domains/activity-flows/http/activity-flows.routes.js';
+import activityFlowSchemasRouter from '../../domains/activity-flows/http/activity-flow-schemas.routes.js';
 import fieldOptionsRouter from '../../routes/field-options.js';
 import accessRequestsRouter from '../../domains/identity/http/access-requests.routes.js';
 
