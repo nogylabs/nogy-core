@@ -44,4 +44,3 @@ export const WORKSPACE_TEMPLATES: Record<string, WorkspaceTemplate | null> = {
 export function getWorkspaceTemplate(type: string): WorkspaceTemplate | null {
   return WORKSPACE_TEMPLATES[type] || null;
 }
-

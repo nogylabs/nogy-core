@@ -1,15 +1,15 @@
 import bcrypt from 'bcrypt';
 import prisma from '../persistence/prisma.js';
-import { seedActivityTypes } from '../../seed-activity-types.js';
-import { seedActivityStatuses } from '../../seed-activity-statuses.js';
-import { seedSystemFields } from '../../seed-system-fields.js';
-import { seedCustomFields } from '../../seed-custom-fields.js';
-import { seedFieldSchemes } from '../../seed-field-schemes.js';
-import { seedActivityFlows } from '../../seed-activity-flows.js';
-import { seedActivityTypeSchemes } from '../../seed-activity-type-schemes.js';
-import { seedActivityFlowSchemas } from '../../seed-activity-flow-schemas.js';
-import { seedScreens } from '../../seed-screens.js';
-import { seedScreenSchemes } from '../../seed-screen-schemes.js';
+import { seedActivityTypes } from '../seeding/seeds/activity-types.seed.js';
+import { seedActivityStatuses } from '../seeding/seeds/activity-statuses.seed.js';
+import { seedSystemFields } from '../seeding/seeds/system-fields.seed.js';
+import { seedCustomFields } from '../seeding/seeds/custom-fields.seed.js';
+import { seedFieldSchemes } from '../seeding/seeds/field-schemes.seed.js';
+import { seedActivityFlows } from '../seeding/seeds/activity-flows.seed.js';
+import { seedActivityTypeSchemes } from '../seeding/seeds/activity-type-schemes.seed.js';
+import { seedActivityFlowSchemas } from '../seeding/seeds/activity-flow-schemas.seed.js';
+import { seedScreens } from '../seeding/seeds/screens.seed.js';
+import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
 
 function generateRandom(length: number, charset: string): string {
   let result = '';

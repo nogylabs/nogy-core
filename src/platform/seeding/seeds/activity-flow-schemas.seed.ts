@@ -1,4 +1,4 @@
-import prisma from './prisma.js';
+import prisma from '../../persistence/prisma.js';
 
 type FlowSchemeDefinition = {
   name: string;

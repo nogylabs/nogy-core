@@ -1,4 +1,4 @@
-import prisma from './prisma.js';
+import prisma from '../../persistence/prisma.js';
 
 const defaultStatuses = [
   // Basic workflow statuses
@@ -109,4 +109,3 @@ export async function seedActivityStatuses() {
 
   console.log('Activity Statuses seeding completed.');
 }
-

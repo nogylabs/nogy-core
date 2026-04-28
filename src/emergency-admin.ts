@@ -12,7 +12,7 @@
  */
 
 import bcrypt from 'bcrypt';
-import prisma from './prisma.js';
+import prisma from './platform/persistence/prisma.js';
 
 // Generate random string with specified charset and length
 function generateRandom(length: number, charset: string): string {

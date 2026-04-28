@@ -1,4 +1,4 @@
-import prisma from './prisma.js';
+import prisma from '../../persistence/prisma.js';
 
 const defaultActivityTypes = [
   // Portfolio types
@@ -56,4 +56,3 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       process.exit(1);
     });
 }
-

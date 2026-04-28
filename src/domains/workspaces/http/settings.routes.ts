@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import prisma from '../prisma.js';
-import { authenticateToken, requireSystemAdmin } from '../middleware/auth.js';
+import prisma from '../../../platform/persistence/prisma.js';
+import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 
 const router = Router();
 
@@ -119,7 +119,7 @@ router.post('/smtp/test', authenticateToken, requireSystemAdmin, async (req, res
     }
 
     // Import the test email function
-    const { sendTestEmail } = await import('../services/email.js');
+    const { sendTestEmail } = await import('../../../platform/email/email.service.js');
     
     // Send actual test email
     const result = await sendTestEmail(testEmail, {

@@ -1,4 +1,4 @@
-import prisma from './prisma.js';
+import prisma from '../../persistence/prisma.js';
 
 type ScreenSchemeMapping = {
   activityTypeKey: string;
@@ -217,4 +217,3 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       prisma.$disconnect();
     });
 }
-

@@ -1,4 +1,4 @@
-import prisma from './prisma.js';
+import prisma from '../../persistence/prisma.js';
 
 type ScreenDefinition = {
   name: string;
@@ -197,7 +197,6 @@ export async function seedScreens() {
     // Process screen fields
     await processScreenFields(screen.id, screenDef.fields, screenDef.name);
 
-    // Note: Screen assignments will be handled separately when you provide the details
     console.log(`  → Screen "${screenDef.name}" ready for ${screenDef.types.join(', ')} types`);
   }
 

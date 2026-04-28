@@ -54,4 +54,3 @@ export async function seedSystemFields() {
 
   console.log(`✅ Seeded ${systemFields.length} system fields`);
 }
-
