@@ -1,0 +1,492 @@
+import { Router } from 'express';
+import prisma from '../../../platform/persistence/prisma.js';
+import { getWorkspaceTemplate } from '../../../platform/config/workspace-templates.js';
+import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
+
+const router = Router();
+
+// Get all workspaces (for now, return all - TODO: filter by user membership)
+router.get('/', async (req, res) => {
+  try {
+    const workspaces = await prisma.workspace.findMany({
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        type: true,
+        parentId: true,
+        path: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    
+    res.json(workspaces);
+  } catch (error) {
+    console.error('Get workspaces error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Create new workspace
+router.post('/', async (req, res) => {
+  try {
+    const { name, key, type, description, parentId } = req.body as {
+      name?: string;
+      key?: string;
+      type?: string;
+      description?: string;
+      parentId?: string;
+    };
+
+    if (!name || !key) {
+      return res.status(400).json({ success: false, message: 'Name and key are required' });
+    }
+
+    // Validate key format
+    if (!/^[A-Z0-9]{1,12}$/.test(key)) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Key must be uppercase letters/numbers only, max 12 characters' 
+      });
+    }
+
+    // Check if slug (key) already exists
+    const existing = await prisma.workspace.findUnique({
+      where: { slug: key },
+    });
+
+    if (existing) {
+      return res.status(409).json({ success: false, message: 'Workspace key already exists' });
+    }
+
+    // Calculate path and rootId
+    let path = `/${key.toLowerCase()}`;
+    let rootId: string | null = null;
+
+    if (parentId) {
+      const parent = await prisma.workspace.findUnique({ where: { id: parentId } });
+      if (!parent) {
+        return res.status(404).json({ success: false, message: 'Parent workspace not found' });
+      }
+      path = `${parent.path}/${key.toLowerCase()}`;
+      rootId = parent.rootId || parent.id;
+    }
+
+    const workspaceType = (type as any) || 'DEVELOPMENT';
+
+    // Create workspace
+    const workspace = await prisma.workspace.create({
+      data: {
+        name,
+        slug: key,
+        type: workspaceType,
+        parentId: parentId || null,
+        rootId,
+        path,
+      },
+    });
+
+    // Check if this workspace type has a template
+    const template = getWorkspaceTemplate(workspaceType);
+    let clonedSchemes = null;
+
+    if (template) {
+      try {
+        console.log(`🔄 Workspace type ${workspaceType} has a template, starting cloning...`);
+        clonedSchemes = await cloneWorkspaceSchemes(workspace.id, workspaceType, key);
+        
+        // Update workspace with cloned scheme IDs
+        await prisma.workspace.update({
+          where: { id: workspace.id },
+          data: {
+            activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
+            screenSchemeId: clonedSchemes.screenSchemeId,
+            activityFlowSchemaId: clonedSchemes.flowSchemaId,
+          },
+        });
+        
+        console.log(`✅ Workspace ${key} configured with cloned schemes`);
+      } catch (error) {
+        console.error('⚠️  Failed to clone schemes for workspace:', error);
+      }
+    } else {
+      console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
+    }
+
+    res.status(201).json({
+      success: true,
+      message: 'Workspace created',
+      workspace: {
+        id: workspace.id,
+        name: workspace.name,
+        slug: workspace.slug,
+        type: workspace.type,
+        path: workspace.path,
+      },
+      hasTemplate: !!template,
+      schemesCloned: clonedSchemes !== null,
+    });
+  } catch (error) {
+    console.error('Create workspace error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Get workspace by ID
+router.get('/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    const workspace = await prisma.workspace.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        type: true,
+        parentId: true,
+        path: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    
+    if (!workspace) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+    
+    res.json(workspace);
+  } catch (error) {
+    console.error('Get workspace error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Update workspace
+router.patch('/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, key, type, description } = req.body as {
+      name?: string;
+      key?: string;
+      type?: string;
+      description?: string;
+    };
+
+    const updateData: any = {};
+    
+    if (name) updateData.name = name;
+    if (key) updateData.slug = key;
+    if (type) updateData.type = type as any;
+
+    const workspace = await prisma.workspace.update({
+      where: { id },
+      data: updateData,
+    });
+
+    res.json({
+      success: true,
+      message: 'Workspace updated successfully',
+      workspace,
+    });
+  } catch (error) {
+    console.error('Update workspace error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Delete workspace
+router.delete('/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Check if workspace has children
+    const children = await prisma.workspace.count({
+      where: { parentId: id },
+    });
+
+    if (children > 0) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Cannot delete workspace with child workspaces' 
+      });
+    }
+
+    await prisma.workspace.delete({
+      where: { id },
+    });
+
+    res.json({
+      success: true,
+      message: 'Workspace deleted successfully',
+    });
+  } catch (error) {
+    console.error('Delete workspace error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// Get available screen schemes for workspace
+router.get('/:id/screen-schemes', async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const workspace = await prisma.workspace.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!workspace) {
+      return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    const screenSchemes = await prisma.screenScheme.findMany({
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        activityTypeSchemeId: true,
+        fieldSchemeId: true,
+        activityTypeScheme: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        fieldScheme: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    res.json(screenSchemes);
+  } catch (error) {
+    console.error('Get screen schemes error:', error);
+    res.status(500).json({ error: 'Failed to fetch screen schemes' });
+  }
+});
+
+// Get workspace schemes configuration (current schemes with details)
+router.get('/:id/schemes', async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const workspace = await prisma.workspace.findUnique({
+      where: { id },
+      include: {
+        screenScheme: {
+          include: {
+            activityTypeScheme: {
+              include: {
+                levels: {
+                  include: {
+                    assignments: {
+                      include: {
+                        type: {
+                          select: {
+                            id: true,
+                            key: true,
+                            name: true,
+                            icon: true,
+                            color: true,
+                          },
+                        },
+                      },
+                      orderBy: { orderIndex: 'asc' },
+                    },
+                  },
+                  orderBy: { level: 'asc' },
+                },
+              },
+            },
+            fieldScheme: {
+              include: {
+                fields: {
+                  include: {
+                    field: {
+                      select: {
+                        id: true,
+                        key: true,
+                        name: true,
+                        type: true,
+                        isSystem: true,
+                      },
+                    },
+                  },
+                  orderBy: { orderIndex: 'asc' },
+                },
+              },
+            },
+            assignments: {
+              include: {
+                activityType: {
+                  select: {
+                    id: true,
+                    key: true,
+                    name: true,
+                    icon: true,
+                    color: true,
+                  },
+                },
+                screen: {
+                  select: {
+                    id: true,
+                    name: true,
+                    screenType: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        activityFlowSchema: {
+          include: {
+            activityTypeScheme: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            assignments: {
+              include: {
+                activityType: {
+                  select: {
+                    id: true,
+                    key: true,
+                    name: true,
+                    icon: true,
+                    color: true,
+                  },
+                },
+                flow: {
+                  select: {
+                    id: true,
+                    name: true,
+                    latestPublishedVersionNumber: true,
+                    currentDraftVersionId: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        _count: {
+          select: {
+            activities: true,
+          },
+        },
+      },
+    });
+
+    if (!workspace) {
+      return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    res.json({
+      screenScheme: workspace.screenScheme,
+      activityTypeScheme: workspace.screenScheme?.activityTypeScheme || null,
+      fieldScheme: workspace.screenScheme?.fieldScheme || null,
+      activityFlowSchema: workspace.activityFlowSchema,
+      hasActivities: workspace._count.activities > 0,
+    });
+  } catch (error) {
+    console.error('Get workspace schemes error:', error);
+    res.status(500).json({ error: 'Failed to fetch workspace schemes' });
+  }
+});
+
+// Update workspace schemes configuration
+router.put('/:id/schemes', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { screenSchemeId, activityFlowSchemaId, activityTypeSchemeId, fieldSchemeId } = req.body;
+
+    console.log('PUT /api/workspaces/:id/schemes - Request body:', req.body);
+    
+    if (!screenSchemeId) {
+      console.error('screenSchemeId is missing in request body');
+      return res.status(400).json({ error: 'screenSchemeId is required' });
+    }
+
+    // Check if workspace has activities
+    const activityCount = await prisma.activity.count({
+      where: { workspaceId: id },
+    });
+
+    if (activityCount > 0) {
+      return res.status(400).json({ 
+        error: 'Cannot change schemes for workspace with existing activities. Coming soon.' 
+      });
+    }
+
+    // Fetch the selected screen scheme to get its activityTypeSchemeId
+    const screenScheme = await prisma.screenScheme.findUnique({
+      where: { id: screenSchemeId },
+      select: { 
+        id: true,
+        activityTypeSchemeId: true,
+      },
+    });
+
+    if (!screenScheme) {
+      return res.status(404).json({ error: 'Screen scheme not found' });
+    }
+
+    // If activityFlowSchemaId provided, validate it
+    if (activityFlowSchemaId) {
+      const flowSchema = await prisma.activityFlowSchema.findUnique({
+        where: { id: activityFlowSchemaId },
+        select: { id: true },
+      });
+
+      if (!flowSchema) {
+        return res.status(404).json({ error: 'Activity flow schema not found' });
+      }
+    }
+
+    // Update workspace with new schemes
+    const workspace = await prisma.workspace.update({
+      where: { id },
+      data: {
+        screenSchemeId,
+        activityTypeSchemeId: screenScheme.activityTypeSchemeId,
+        activityFlowSchemaId: activityFlowSchemaId || null,
+      },
+      include: {
+        screenScheme: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        activityTypeScheme: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        activityFlowSchema: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    res.json({
+      success: true,
+      workspace,
+    });
+  } catch (error) {
+    console.error('Update workspace schemes error:', error);
+    res.status(500).json({ error: 'Failed to update workspace schemes' });
+  }
+});
+
+export default router;

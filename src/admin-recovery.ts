@@ -11,7 +11,7 @@
  */
 
 import bcrypt from 'bcrypt';
-import prisma from './prisma.js';
+import prisma from './platform/persistence/prisma.js';
 
 async function createAdminFromEnv() {
   const adminEmail = process.env.EMERGENCY_ADMIN_EMAIL;
