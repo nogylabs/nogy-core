@@ -108,6 +108,18 @@ enum ActivityEventType {
   COMPLETED_CLEARED
 }
 
+enum StoredFileOwnerType {
+  ACTIVITY
+  USER
+  WORKSPACE
+}
+
+enum StoredFileKind {
+  ATTACHMENT
+  AVATAR
+  LOGO
+}
+
 enum ScreenType {
   STANDARD
   TRANSITION
@@ -139,6 +151,7 @@ model User {
   activityFieldUserValues ActivityFieldUserValue[]
   activityEvents          ActivityEvent[]          @relation("ActivityEventActor")
   activityComments        ActivityComment[]
+  storedFilesUploaded     StoredFile[]             @relation("StoredFileUploader")
 
   // Flow version tracking
   publishedFlows ActivityFlowVersion[] @relation("PublishedFlows")
@@ -668,7 +681,6 @@ model Activity {
   updatedAt DateTime @updatedAt
 
   fieldValues ActivityFieldValue[]
-  attachments ActivityAttachment[]
   events      ActivityEvent[]
   comments    ActivityComment[]
 
@@ -901,21 +913,6 @@ model ActivityFieldUserValue {
   @@index([valueId])
 }
 
-// ========== Attachments ==========
-model ActivityAttachment {
-  id               String   @id @default(uuid())
-  activity         Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
-  activityId       String
-  fileName         String
-  mimeType         String
-  sizeBytes        Int
-  storageKey       String
-  uploadedByUserId String
-  createdAt        DateTime @default(now())
-
-  @@index([activityId])
-}
-
 model ActivityComment {
   id         String    @id @default(uuid())
   activity   Activity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
@@ -928,4 +925,40 @@ model ActivityComment {
   deletedAt  DateTime?
 
   @@index([activityId, createdAt])
+}
+
+model StoredFile {
+  id               String    @id @default(uuid())
+  originalFileName String
+  mimeType         String
+  sizeBytes        Int
+  storageKey       String    @unique
+  checksumSha256   String?
+  uploadedByUser   User      @relation("StoredFileUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  uploadedByUserId String
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  links StoredFileLink[]
+
+  @@index([uploadedByUserId])
+  @@index([deletedAt])
+}
+
+model StoredFileLink {
+  id        String              @id @default(uuid())
+  file      StoredFile          @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  fileId    String
+  ownerType StoredFileOwnerType
+  ownerId   String
+  kind      StoredFileKind
+  position  Int?
+  isPrimary Boolean             @default(false)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  @@index([ownerType, ownerId, kind])
+  @@index([fileId])
+  @@unique([fileId, ownerType, ownerId, kind])
 }

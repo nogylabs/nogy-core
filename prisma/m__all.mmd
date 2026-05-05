@@ -27,11 +27,13 @@ erDiagram
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
-  ACTIVITY ||--o{ ACTIVITY_ATTACHMENT : "has attachments"
+  ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
   USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
+  USER ||--o{ STORED_FILE : "uploaded files"
+  STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
 
   %% --- Activity custom fields ---
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has values"
@@ -322,17 +324,33 @@ erDiagram
     datetime deletedAt
   }
 
-  ACTIVITY_ATTACHMENT {
+  STORED_FILE {
     string id
-    %% FK -> ACTIVITY.id
-    string activityId
-    string fileName
+    string originalFileName
     string mimeType
     int sizeBytes
     string storageKey
+    string checksumSha256
     %% FK -> USER.id
     string uploadedByUserId
+    datetime deletedAt
     datetime createdAt
+    datetime updatedAt
+  }
+
+  STORED_FILE_LINK {
+    string id
+    %% FK -> STORED_FILE.id
+    string fileId
+    %% ACTIVITY | USER | WORKSPACE
+    string ownerType
+    string ownerId
+    %% ATTACHMENT | AVATAR | LOGO
+    string kind
+    int position
+    boolean isPrimary
+    datetime createdAt
+    datetime updatedAt
   }
 
   FIELD_DEFINITION {

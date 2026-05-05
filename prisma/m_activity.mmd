@@ -7,11 +7,12 @@ erDiagram
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
-  ACTIVITY ||--o{ ACTIVITY_ATTACHMENT : "has attachments"
+  ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
   USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
+  USER ||--o{ STORED_FILE : "uploaded files"
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has field values"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "defines value type"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "selected options"
@@ -89,7 +90,29 @@ erDiagram
   USER {}
   ACTIVITY_TYPE {}
   ACTIVITY_STATUS {}
-  ACTIVITY_ATTACHMENT {}
+  STORED_FILE {
+    string id
+    string originalFileName
+    string mimeType
+    int sizeBytes
+    string storageKey
+    string checksumSha256
+    string uploadedByUserId
+    datetime deletedAt
+    datetime createdAt
+    datetime updatedAt
+  }
+  STORED_FILE_LINK {
+    string id
+    string fileId
+    string ownerType
+    string ownerId
+    string kind
+    int position
+    boolean isPrimary
+    datetime createdAt
+    datetime updatedAt
+  }
   ACTIVITY_COMMENT {}
   ACTIVITY_EVENT {}
   FIELD_DEFINITION {}
