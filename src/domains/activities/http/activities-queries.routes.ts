@@ -461,18 +461,16 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       uiHint: field.uiHint,
     }));
 
-    const comments: any[] = [];
-
     const result = {
       id: activity.id,
       key: activity.key,
+      workspaceId: activity.workspace.id,
       summary: activity.summary,
       description: activity.description,
       activityType: activity.activityType,
       currentStatus: activity.currentStatus,
       flow,
       fields,
-      comments,
       reporter: activity.reporter,
       assignee: activity.assignee,
       creator: activity.creator,

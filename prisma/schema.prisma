@@ -138,6 +138,7 @@ model User {
   activityFieldValues     ActivityFieldValue[]
   activityFieldUserValues ActivityFieldUserValue[]
   activityEvents          ActivityEvent[]          @relation("ActivityEventActor")
+  activityComments        ActivityComment[]
 
   // Flow version tracking
   publishedFlows ActivityFlowVersion[] @relation("PublishedFlows")
@@ -669,6 +670,7 @@ model Activity {
   fieldValues ActivityFieldValue[]
   attachments ActivityAttachment[]
   events      ActivityEvent[]
+  comments    ActivityComment[]
 
   @@index([workspaceId, activityTypeId])
   @@index([currentStatusId])
@@ -912,4 +914,18 @@ model ActivityAttachment {
   createdAt        DateTime @default(now())
 
   @@index([activityId])
+}
+
+model ActivityComment {
+  id         String    @id @default(uuid())
+  activity   Activity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  activityId String
+  author     User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId   String
+  body       String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+
+  @@index([activityId, createdAt])
 }

@@ -28,7 +28,9 @@ erDiagram
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
   ACTIVITY ||--o{ ACTIVITY_ATTACHMENT : "has attachments"
+  ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
+  USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
 
   %% --- Activity custom fields ---
@@ -306,6 +308,18 @@ erDiagram
     json toValue
     json meta
     datetime createdAt
+  }
+
+  ACTIVITY_COMMENT {
+    string id
+    %% FK -> ACTIVITY.id
+    string activityId
+    %% FK -> USER.id
+    string authorId
+    string body
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
   }
 
   ACTIVITY_ATTACHMENT {

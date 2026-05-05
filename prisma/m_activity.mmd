@@ -8,7 +8,9 @@ erDiagram
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
   ACTIVITY ||--o{ ACTIVITY_ATTACHMENT : "has attachments"
+  ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
+  USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has field values"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "defines value type"
@@ -70,12 +72,25 @@ erDiagram
     datetime createdAt
   }
 
+  ACTIVITY_COMMENT {
+    string id
+    %% FK -> ACTIVITY.id
+    string activityId
+    %% FK -> USER.id
+    string authorId
+    string body
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
   %% Reference-only tables (names only)
   WORKSPACE {}
   USER {}
   ACTIVITY_TYPE {}
   ACTIVITY_STATUS {}
   ACTIVITY_ATTACHMENT {}
+  ACTIVITY_COMMENT {}
   ACTIVITY_EVENT {}
   FIELD_DEFINITION {}
   ACTIVITY_FIELD_VALUE {}
