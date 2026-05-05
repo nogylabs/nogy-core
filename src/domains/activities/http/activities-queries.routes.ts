@@ -1,8 +1,63 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 
 const router = Router();
+
+// GET /api/activities/:id/history - Paginated activity history feed
+// IMPORTANT: This route MUST be defined before /:identifier route
+router.get('/:id/history', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 20;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!activity) {
+      return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const history = await getActivityHistory({
+      activityId: id,
+      cursor,
+      limit: Number.isFinite(limit) ? limit : 20,
+    });
+
+    res.json(history);
+  } catch (error: any) {
+    console.error('Get activity history error:', error);
+    res.status(500).json({ error: 'Failed to fetch activity history' });
+  }
+});
+
+// GET /api/activities/:id/status-history - Derived status timeline
+// IMPORTANT: This route MUST be defined before /:identifier route
+router.get('/:id/status-history', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!activity) {
+      return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const statusHistory = await getActivityStatusHistory(id);
+
+    res.json({ items: statusHistory });
+  } catch (error: any) {
+    console.error('Get activity status history error:', error);
+    res.status(500).json({ error: 'Failed to fetch activity status history' });
+  }
+});
 
 // GET /api/activities/:id/valid-transitions - Get valid next statuses from current status (based on workflow)
 // IMPORTANT: This route MUST be defined before /:identifier route
@@ -151,6 +206,13 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             fullName: true,
           },
         },
+        creator: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+          },
+        },
         workspace: {
           select: {
             id: true,
@@ -221,6 +283,13 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               fullName: true,
             },
           },
+        creator: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+          },
+        },
           workspace: {
             select: {
               id: true,
@@ -406,6 +475,11 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       comments,
       reporter: activity.reporter,
       assignee: activity.assignee,
+      creator: activity.creator,
+      startDate: activity.startDate,
+      dueDate: activity.dueDate,
+      completedAt: activity.completedAt,
+      tags: activity.tags,
       createdAt: activity.createdAt,
       updatedAt: activity.updatedAt,
     };

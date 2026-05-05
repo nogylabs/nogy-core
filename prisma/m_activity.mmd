@@ -3,10 +3,13 @@ erDiagram
   WORKSPACE ||--o{ ACTIVITY : "has activities"
   ACTIVITY_TYPE ||--o{ ACTIVITY : "typed by"
   ACTIVITY_STATUS ||--o{ ACTIVITY : "current status"
+  USER ||--o{ ACTIVITY : "created by"
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
   ACTIVITY ||--o{ ACTIVITY_ATTACHMENT : "has attachments"
+  ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
+  USER ||--o{ ACTIVITY_EVENT : "acted on"
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has field values"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "defines value type"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "selected options"
@@ -25,6 +28,8 @@ erDiagram
     string activityTypeId
     %% FK -> ACTIVITY_STATUS.id (current status snapshot)
     string currentStatusId
+    %% FK -> USER.id (nullable for legacy rows)
+    string creatorId
     %% FK -> USER.id (required)
     string reporterId
     %% FK -> USER.id (nullable)
@@ -34,8 +39,35 @@ erDiagram
     string summary
     %% nullable long text/markdown
     string description
+    %% Jira-style rank for board ordering
+    string rank
+    %% nullable planning date
+    datetime startDate
+    %% nullable planning date
+    datetime dueDate
+    %% system-managed done timestamp
+    datetime completedAt
+    %% JSON string array for MVP0 tags
+    json tags
     datetime createdAt
     datetime updatedAt
+  }
+
+  ACTIVITY_EVENT {
+    string id
+    %% FK -> ACTIVITY.id
+    string activityId
+    %% activity for MVP0
+    string entityType
+    %% CREATED STATUS_CHANGED ASSIGNEE_CHANGED FIELD_CHANGED COMPLETED_SET COMPLETED_CLEARED
+    string type
+    %% FK -> USER.id (nullable)
+    string actorId
+    string fieldKey
+    json fromValue
+    json toValue
+    json meta
+    datetime createdAt
   }
 
   %% Reference-only tables (names only)
@@ -44,6 +76,7 @@ erDiagram
   ACTIVITY_TYPE {}
   ACTIVITY_STATUS {}
   ACTIVITY_ATTACHMENT {}
+  ACTIVITY_EVENT {}
   FIELD_DEFINITION {}
   ACTIVITY_FIELD_VALUE {}
   FIELD_OPTION {}
