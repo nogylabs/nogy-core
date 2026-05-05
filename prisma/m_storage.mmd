@@ -1,0 +1,35 @@
+erDiagram
+  %% Storage: file bytes + metadata on StoredFile; domain usage on StoredFileLink (NG-062 alignment).
+  USER ||--o{ STORED_FILE : "uploaded"
+  STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
+  ACTIVITY o|..o{ STORED_FILE_LINK : "logical owner when ownerType=ACTIVITY"
+  WORKSPACE o|..o{ STORED_FILE_LINK : "logical owner when ownerType=WORKSPACE"
+
+  STORED_FILE {
+    string id
+    string originalFileName
+    string mimeType
+    int sizeBytes
+    string storageKey
+    string checksumSha256
+    string uploadedByUserId
+    datetime deletedAt
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  STORED_FILE_LINK {
+    string id
+    string fileId
+    string ownerType
+    string ownerId
+    string kind
+    int position
+    boolean isPrimary
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  USER {}
+  ACTIVITY {}
+  WORKSPACE {}
