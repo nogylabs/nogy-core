@@ -10,11 +10,34 @@ router.get('/:id/activities', authenticateToken, async (req, res) => {
     const { id } = req.params;
     const { limit = '20', offset = '0' } = req.query;
 
+    const workspace = await prisma.workspace.findUnique({
+      where: { id },
+      select: { activityTypeSchemeId: true },
+    });
+
+    const typeIdToLevel = new Map<string, number>();
+    if (workspace?.activityTypeSchemeId) {
+      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+        where: {
+          schemeLevel: { schemeId: workspace.activityTypeSchemeId },
+        },
+        include: { schemeLevel: true },
+      });
+      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+    }
+
     const activities = await prisma.activity.findMany({
       where: { workspaceId: id },
-      include: {
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        rank: true,
+        updatedAt: true,
+        parentId: true,
         activityType: {
           select: {
+            id: true,
             key: true,
             name: true,
             icon: true,
@@ -52,12 +75,18 @@ router.get('/:id/activities', authenticateToken, async (req, res) => {
       skip: parseInt(offset as string),
     });
 
+    const activitiesWithLevel = activities.map((a: any) => ({
+      ...a,
+      parentId: a.parentId ?? null,
+      activityTypeLevel: typeIdToLevel.get(a.activityType?.id) ?? null,
+    }));
+
     const total = await prisma.activity.count({
       where: { workspaceId: id },
     });
 
     res.json({
-      activities,
+      activities: activitiesWithLevel,
       total,
       limit: parseInt(limit as string),
       offset: parseInt(offset as string),

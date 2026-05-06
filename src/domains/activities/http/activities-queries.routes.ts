@@ -218,6 +218,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             id: true,
             activityFlowSchemaId: true,
             screenSchemeId: true,
+            activityTypeSchemeId: true,
           },
         },
         fieldValues: {
@@ -242,6 +243,27 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               },
             },
           },
+        },
+        parent: {
+          select: {
+            id: true,
+            key: true,
+            summary: true,
+            parentId: true,
+          },
+        },
+        children: {
+          select: {
+            id: true,
+            key: true,
+            summary: true,
+            updatedAt: true,
+            activityType: { select: { key: true, name: true, icon: true, color: true } },
+            assignee: { select: { id: true, email: true, fullName: true } },
+            reporter: { select: { id: true, email: true, fullName: true } },
+            currentStatus: { select: { key: true, name: true, color: true, category: true } },
+          },
+          orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
         },
       },
     });
@@ -295,6 +317,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               activityFlowSchemaId: true,
               screenSchemeId: true,
+              activityTypeSchemeId: true,
             },
           },
           fieldValues: {
@@ -319,6 +342,27 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
                 },
               },
             },
+          },
+          parent: {
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              parentId: true,
+            },
+          },
+          children: {
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              updatedAt: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+              assignee: { select: { id: true, email: true, fullName: true } },
+              reporter: { select: { id: true, email: true, fullName: true } },
+              currentStatus: { select: { key: true, name: true, color: true, category: true } },
+            },
+            orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
           },
         },
       });
@@ -461,12 +505,45 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       uiHint: field.uiHint,
     }));
 
+    // Build parent chain for breadcrumb display (up to grandparent).
+    let parentChain: any[] = [];
+    if ((activity as any).parentId) {
+      const parent = (activity as any).parent;
+      if (parent) {
+        let grandParent: any = null;
+        if (parent.parentId) {
+          grandParent = await prisma.activity.findUnique({
+            where: { id: parent.parentId },
+            select: { id: true, key: true, summary: true, parentId: true },
+          });
+        }
+        parentChain = [grandParent, parent].filter(Boolean);
+      }
+    }
+
+    // Determine activity type level (L0..LN) within the workspace's Activity Type Scheme.
+    let activityTypeLevel: number | null = null;
+    if (activity.workspace.activityTypeSchemeId) {
+      const assignment = await prisma.activityTypeSchemeAssignment.findFirst({
+        where: {
+          typeId: activity.activityTypeId,
+          schemeLevel: { schemeId: activity.workspace.activityTypeSchemeId },
+        },
+        include: { schemeLevel: true },
+      });
+      activityTypeLevel = assignment?.schemeLevel?.level ?? null;
+    }
+
     const result = {
       id: activity.id,
       key: activity.key,
       workspaceId: activity.workspace.id,
       summary: activity.summary,
       description: activity.description,
+      parentId: (activity as any).parentId || null,
+      parentChain,
+      children: (activity as any).children || [],
+      activityTypeLevel,
       activityType: activity.activityType,
       currentStatus: activity.currentStatus,
       flow,
