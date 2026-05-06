@@ -8,19 +8,42 @@ const router = Router();
 // Get all workspaces (for now, return all - TODO: filter by user membership)
 router.get('/', async (req, res) => {
   try {
-    const workspaces = await prisma.workspace.findMany({
+    const rows = await prisma.workspace.findMany({
       select: {
         id: true,
         name: true,
         slug: true,
         type: true,
         parentId: true,
+        parent: { select: { id: true, name: true } },
         path: true,
+        description: true,
         createdAt: true,
+        updatedAt: true,
+        _count: {
+          select: {
+            activities: true,
+            memberships: true,
+          },
+        },
+        memberships: {
+          where: { role: 'ADMIN' },
+          take: 1,
+          select: {
+            user: {
+              select: { id: true, fullName: true, email: true },
+            },
+          },
+        },
       },
       orderBy: { createdAt: 'asc' },
     });
-    
+
+    const workspaces = rows.map(({ memberships, ...w }) => ({
+      ...w,
+      administrator: memberships[0]?.user ?? null,
+    }));
+
     res.json(workspaces);
   } catch (error) {
     console.error('Get workspaces error:', error);
@@ -31,12 +54,13 @@ router.get('/', async (req, res) => {
 // Create new workspace
 router.post('/', async (req, res) => {
   try {
-    const { name, key, type, description, parentId } = req.body as {
+    const { name, key, type, description, parentId, administratorId } = req.body as {
       name?: string;
       key?: string;
       type?: string;
       description?: string;
       parentId?: string;
+      administratorId?: string;
     };
 
     if (!name || !key) {
@@ -84,8 +108,23 @@ router.post('/', async (req, res) => {
         parentId: parentId || null,
         rootId,
         path,
+        description: description?.trim() || null,
       },
     });
+
+    if (administratorId) {
+      await prisma.workspaceMembership.upsert({
+        where: {
+          workspaceId_userId: { workspaceId: workspace.id, userId: administratorId },
+        },
+        create: {
+          workspaceId: workspace.id,
+          userId: administratorId,
+          role: 'ADMIN',
+        },
+        update: { role: 'ADMIN' },
+      });
+    }
 
     // Check if this workspace type has a template
     const template = getWorkspaceTemplate(workspaceType);
@@ -147,16 +186,29 @@ router.get('/:id', async (req, res) => {
         type: true,
         parentId: true,
         path: true,
+        description: true,
         createdAt: true,
         updatedAt: true,
+        memberships: {
+          where: { role: 'ADMIN' },
+          take: 1,
+          select: {
+            userId: true,
+            user: { select: { id: true, fullName: true, email: true } },
+          },
+        },
       },
     });
     
     if (!workspace) {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
-    
-    res.json(workspace);
+
+    const { memberships, ...rest } = workspace;
+    res.json({
+      ...rest,
+      administrator: memberships[0]?.user ?? null,
+    });
   } catch (error) {
     console.error('Get workspace error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
@@ -167,23 +219,132 @@ router.get('/:id', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, key, type, description } = req.body as {
+    const { name, key, description, parentId, administratorId } = req.body as {
       name?: string;
       key?: string;
-      type?: string;
       description?: string;
+      parentId?: string | null;
+      administratorId?: string;
     };
 
-    const updateData: any = {};
-    
-    if (name) updateData.name = name;
-    if (key) updateData.slug = key;
-    if (type) updateData.type = type as any;
+    const existing = await prisma.workspace.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
 
-    const workspace = await prisma.workspace.update({
-      where: { id },
-      data: updateData,
-    });
+    const finalSlug = key !== undefined ? key : existing.slug;
+    const finalParentId =
+      parentId !== undefined ? (parentId === '' || parentId === null ? null : parentId) : existing.parentId;
+
+    if (key !== undefined) {
+      if (!/^[A-Z0-9]{1,12}$/.test(finalSlug)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Key must be uppercase letters/numbers only, max 12 characters',
+        });
+      }
+      const dup = await prisma.workspace.findFirst({
+        where: { slug: finalSlug, NOT: { id } },
+      });
+      if (dup) {
+        return res.status(409).json({ success: false, message: 'Workspace key already exists' });
+      }
+    }
+
+    const structureChanging =
+      (parentId !== undefined && finalParentId !== existing.parentId) ||
+      (key !== undefined && finalSlug !== existing.slug);
+
+    if (structureChanging) {
+      const childCount = await prisma.workspace.count({ where: { parentId: id } });
+      if (childCount > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot change parent or key while this workspace has child workspaces',
+        });
+      }
+    }
+
+    if (parentId !== undefined && finalParentId) {
+      if (finalParentId === id) {
+        return res.status(400).json({ success: false, message: 'Workspace cannot be its own parent' });
+      }
+      let walk: string | null = finalParentId;
+      while (walk) {
+        if (walk === id) {
+          return res.status(400).json({ success: false, message: 'Invalid parent: would create a cycle' });
+        }
+        const parentRow: { parentId: string | null } | null = await prisma.workspace.findUnique({
+          where: { id: walk },
+          select: { parentId: true },
+        });
+        walk = parentRow?.parentId ?? null;
+      }
+    }
+
+    let nextPath = existing.path;
+    let nextRootId = existing.rootId;
+
+    if (structureChanging) {
+      if (finalParentId) {
+        const parentWs = await prisma.workspace.findUnique({ where: { id: finalParentId } });
+        if (!parentWs) {
+          return res.status(404).json({ success: false, message: 'Parent workspace not found' });
+        }
+        nextPath = `${parentWs.path}/${finalSlug.toLowerCase()}`;
+        nextRootId = parentWs.rootId || parentWs.id;
+      } else {
+        nextPath = `/${finalSlug.toLowerCase()}`;
+        nextRootId = null;
+      }
+    }
+
+    const updateData: any = {};
+    if (name !== undefined) updateData.name = name;
+    if (description !== undefined) {
+      updateData.description = description?.trim() ? description.trim() : null;
+    }
+    if (key !== undefined) updateData.slug = finalSlug;
+    if (parentId !== undefined) {
+      updateData.parentId = finalParentId;
+      updateData.path = nextPath;
+      updateData.rootId = nextRootId;
+    } else if (key !== undefined && finalSlug !== existing.slug) {
+      updateData.path = nextPath;
+    }
+
+    if (Object.keys(updateData).length === 0 && administratorId === undefined) {
+      return res.json({
+        success: true,
+        message: 'No changes',
+        workspace: existing,
+      });
+    }
+
+    const workspace =
+      Object.keys(updateData).length > 0
+        ? await prisma.workspace.update({
+            where: { id },
+            data: updateData,
+          })
+        : existing;
+
+    if (administratorId !== undefined) {
+      await prisma.$transaction(async (tx) => {
+        await tx.workspaceMembership.deleteMany({
+          where: { workspaceId: id, role: 'ADMIN' },
+        });
+        if (administratorId) {
+          await tx.workspaceMembership.upsert({
+            where: {
+              workspaceId_userId: { workspaceId: id, userId: administratorId },
+            },
+            create: { workspaceId: id, userId: administratorId, role: 'ADMIN' },
+            update: { role: 'ADMIN' },
+          });
+        }
+      });
+    }
 
     res.json({
       success: true,

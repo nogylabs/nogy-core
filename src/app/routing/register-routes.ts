@@ -18,6 +18,8 @@ import screenSchemesRouter from '../../domains/activity-screens/http/screen-sche
 import accessRequestsRouter from '../../domains/identity/http/access-requests.routes.js';
 import activityCommentsRouter from '../../domains/activities/http/activity-comments.routes.js';
 import activityAttachmentsRouter from '../../domains/activities/http/activity-attachments.routes.js';
+import homeRouter from '../../domains/home/http/home.routes.js';
+import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', (req, res) => {
@@ -25,6 +27,8 @@ export function registerApiRoutes(app: Express): void {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/home', homeRouter);
+  app.use('/api/my-work', myWorkRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api', activityCommentsRouter);
   app.use('/api', activityAttachmentsRouter);
