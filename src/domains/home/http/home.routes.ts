@@ -1,0 +1,274 @@
+import { Router } from 'express';
+import prisma from '../../../platform/persistence/prisma.js';
+import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+
+const router = Router();
+
+function parseIsoDate(value: string | undefined): Date | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) {
+    return null;
+  }
+  return d;
+}
+
+/**
+ * GET /api/home/summary
+ * Authenticated aggregate payload for the /home dashboard.
+ *
+ * Query:
+ * - completedWeekStart: ISO string (inclusive), browser-local week start recommended
+ * - completedWeekEnd: ISO string (exclusive), browser-local week end recommended
+ * - rollCurStart: ISO start of current rolling window (e.g. now - 30d)
+ * - rollCurEnd: ISO end of current rolling window (typically now)
+ * - rollPrevStart: ISO start of previous rolling window (same length as current)
+ */
+router.get('/summary', authenticateToken, async (req: any, res) => {
+  try {
+    const userId: string = req.user.userId;
+
+    const completedWeekStart = parseIsoDate(
+      typeof req.query.completedWeekStart === 'string' ? req.query.completedWeekStart : undefined,
+    );
+    const completedWeekEnd = parseIsoDate(
+      typeof req.query.completedWeekEnd === 'string' ? req.query.completedWeekEnd : undefined,
+    );
+
+    const rollCurStart = parseIsoDate(
+      typeof req.query.rollCurStart === 'string' ? req.query.rollCurStart : undefined,
+    );
+    const rollCurEnd = parseIsoDate(
+      typeof req.query.rollCurEnd === 'string' ? req.query.rollCurEnd : undefined,
+    );
+    const rollPrevStart = parseIsoDate(
+      typeof req.query.rollPrevStart === 'string' ? req.query.rollPrevStart : undefined,
+    );
+
+    const workspaces = await prisma.workspace.findMany({
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        type: true,
+        createdAt: true,
+        _count: {
+          select: {
+            activities: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const workspaceIds = workspaces.map((w) => w.id);
+
+    let completedPrevWeek = 0;
+    if (completedWeekStart && completedWeekEnd) {
+      const weekMs = completedWeekEnd.getTime() - completedWeekStart.getTime();
+      if (weekMs > 0) {
+        const prevWeekEnd = completedWeekStart;
+        const prevWeekStart = new Date(completedWeekStart.getTime() - weekMs);
+        completedPrevWeek = await prisma.activity.count({
+          where: {
+            completedAt: {
+              gte: prevWeekStart,
+              lt: prevWeekEnd,
+            },
+          },
+        });
+      }
+    }
+
+    const [totalActivities, activeActivities, completedThisWeek] = await Promise.all([
+      prisma.activity.count(),
+      prisma.activity.count({ where: { completedAt: null } }),
+      completedWeekStart && completedWeekEnd
+        ? prisma.activity.count({
+            where: {
+              completedAt: {
+                gte: completedWeekStart,
+                lt: completedWeekEnd,
+              },
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    let activitiesCreatedCur = 0;
+    let activitiesCreatedPrev = 0;
+    let workspacesCreatedCur = 0;
+    let workspacesCreatedPrev = 0;
+
+    if (rollCurStart && rollCurEnd && rollPrevStart && rollCurEnd.getTime() > rollCurStart.getTime()) {
+      const [aCur, aPrev, wCur, wPrev] = await Promise.all([
+        prisma.activity.count({
+          where: {
+            createdAt: {
+              gte: rollCurStart,
+              lte: rollCurEnd,
+            },
+          },
+        }),
+        prisma.activity.count({
+          where: {
+            createdAt: {
+              gte: rollPrevStart,
+              lt: rollCurStart,
+            },
+          },
+        }),
+        prisma.workspace.count({
+          where: {
+            createdAt: {
+              gte: rollCurStart,
+              lte: rollCurEnd,
+            },
+          },
+        }),
+        prisma.workspace.count({
+          where: {
+            createdAt: {
+              gte: rollPrevStart,
+              lt: rollCurStart,
+            },
+          },
+        }),
+      ]);
+      activitiesCreatedCur = aCur;
+      activitiesCreatedPrev = aPrev;
+      workspacesCreatedCur = wCur;
+      workspacesCreatedPrev = wPrev;
+    }
+
+    const footerTotalActivitiesPercent = percentChangeRounded(activitiesCreatedCur, activitiesCreatedPrev);
+    const footerWorkspacesDelta = workspacesCreatedCur - workspacesCreatedPrev;
+    const footerCompletedWeekPercent = percentChangeRounded(completedThisWeek, completedPrevWeek);
+
+    const activeCounts =
+      workspaceIds.length === 0
+        ? []
+        : await prisma.activity.groupBy({
+            by: ['workspaceId'],
+            where: {
+              workspaceId: { in: workspaceIds },
+              completedAt: null,
+            },
+            _count: { _all: true },
+          });
+
+    const activeByWorkspace = new Map<string, number>(
+      activeCounts.map((r) => [r.workspaceId, r._count._all]),
+    );
+
+    const touchGroups = await prisma.activity.groupBy({
+      by: ['workspaceId'],
+      where: {
+        workspaceId: { in: workspaceIds },
+        OR: [{ reporterId: userId }, { assigneeId: userId }, { creatorId: userId }],
+      },
+      _max: { updatedAt: true },
+    });
+
+    const sortedTouch = [...touchGroups].sort((a, b) => {
+      const at = a._max.updatedAt?.getTime() || 0;
+      const bt = b._max.updatedAt?.getTime() || 0;
+      return bt - at;
+    });
+
+    const topWorkspaceIds = sortedTouch.slice(0, 3).map((g) => g.workspaceId);
+
+    const recentActivities = await prisma.activity.findMany({
+      where: { workspaceId: { in: workspaceIds } },
+      take: 3,
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        key: true,
+        summary: true,
+        updatedAt: true,
+        workspaceId: true,
+        completedAt: true,
+        workspace: { select: { id: true, name: true } },
+        currentStatus: { select: { name: true, color: true, category: true } },
+        assignee: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    const workspacesPayload = workspaces.map((w) => {
+      const total = w._count.activities;
+      const active = activeByWorkspace.get(w.id) || 0;
+      return {
+        id: w.id,
+        name: w.name,
+        slug: w.slug,
+        type: w.type,
+        createdAt: w.createdAt,
+        activitiesCount: total,
+        activeCount: active,
+      };
+    });
+
+    const byId = new Map(workspacesPayload.map((w) => [w.id, w]));
+    let topWorkspaces = topWorkspaceIds.map((id) => byId.get(id)).filter(Boolean) as Array<
+      (typeof workspacesPayload)[number]
+    >;
+
+    if (topWorkspaces.length === 0) {
+      topWorkspaces = [...workspacesPayload]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 3);
+    }
+
+    res.json({
+      workspaceCount: workspaces.length,
+      totalActivities,
+      activeActivities,
+      teamMembers: 0,
+      completedThisWeek,
+      statFooters: {
+        totalActivitiesPercent: footerTotalActivitiesPercent,
+        workspacesDelta: footerWorkspacesDelta,
+        teamDelta: 0,
+        completedWeekPercent: footerCompletedWeekPercent,
+      },
+      topWorkspaces,
+      recentActivities: recentActivities.map((a) => ({
+        activityKey: a.key,
+        title: a.summary,
+        workspaceId: a.workspaceId,
+        workspaceName: a.workspace.name,
+        statusName: a.currentStatus.name,
+        statusColor: a.currentStatus.color,
+        statusCategory: a.currentStatus.category,
+        assignee: a.assignee
+          ? {
+              id: a.assignee.id,
+              email: a.assignee.email,
+              fullName: a.assignee.fullName,
+            }
+          : null,
+        updatedAtIso: a.updatedAt.toISOString(),
+        completedAtIso: a.completedAt ? a.completedAt.toISOString() : null,
+      })),
+    });
+  } catch (error) {
+    console.error('Home summary error:', error);
+    res.status(500).json({ error: 'Failed to load home summary' });
+  }
+});
+
+function percentChangeRounded(current: number, previous: number): number {
+  if (previous <= 0) {
+    if (current <= 0) return 0;
+    return 100;
+  }
+  return Math.round(((current - previous) / previous) * 100);
+}
+
+export default router;

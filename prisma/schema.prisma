@@ -234,6 +234,7 @@ model Workspace {
   children             Workspace[]         @relation("WorkspaceHierarchy")
   rootId               String?
   path                 String              @default("/") // e.g., /P1/PG1/D1
+  description          String?
   activityTypeScheme   ActivityTypeScheme? @relation(fields: [activityTypeSchemeId], references: [id], onDelete: SetNull)
   activityTypeSchemeId String?
   activityFlowSchema   ActivityFlowSchema? @relation(fields: [activityFlowSchemaId], references: [id], onDelete: SetNull)
