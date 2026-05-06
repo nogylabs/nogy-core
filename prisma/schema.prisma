@@ -50,6 +50,8 @@ enum AccessRequestStatus {
 enum ActivityStatusCategory {
   TODO
   IN_PROGRESS
+  BLOCKED
+  WAITING
   DONE
 }
 

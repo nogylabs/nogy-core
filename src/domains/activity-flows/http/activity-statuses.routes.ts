@@ -22,7 +22,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
     }
 
     // Validate category
-    if (!['TODO', 'IN_PROGRESS', 'DONE'].includes(category)) {
+    if (!['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE'].includes(category)) {
       return res.status(400).json({ success: false, message: 'Invalid category' });
     }
 
@@ -72,7 +72,7 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
     };
 
     // Validate category if provided
-    if (category && !['TODO', 'IN_PROGRESS', 'DONE'].includes(category)) {
+    if (category && !['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE'].includes(category)) {
       return res.status(400).json({ success: false, message: 'Invalid category' });
     }
 
