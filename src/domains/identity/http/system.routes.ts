@@ -53,6 +53,28 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
   }
 });
 
+// GET /api/system/users/:id/usage - Usage counts for delete warnings
+router.get('/users/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [reported, assigned, created] = await Promise.all([
+      prisma.activity.count({ where: { reporterId: id } }),
+      prisma.activity.count({ where: { assigneeId: id } }),
+      prisma.activity.count({ where: { creatorId: id } }),
+    ]);
+
+    return res.json({
+      reportedActivities: reported,
+      assignedActivities: assigned,
+      createdActivities: created,
+    });
+  } catch (error) {
+    console.error('Get user usage error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // POST /api/system/users - Create user
 router.post('/users', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {

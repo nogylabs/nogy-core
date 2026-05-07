@@ -5,6 +5,42 @@ import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/au
 const router = Router();
 const prisma = new PrismaClient();
 
+// GET /api/workspace-settings/field-schemes/:id/usage - usage in workspaces (via screen schemes)
+router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const screenSchemes = await prisma.screenScheme.findMany({
+      where: { fieldSchemeId: id },
+      select: { id: true },
+    });
+
+    const screenSchemeIds = screenSchemes.map((s) => s.id);
+
+    const workspaces =
+      screenSchemeIds.length === 0
+        ? []
+        : await prisma.workspace.findMany({
+            where: { screenSchemeId: { in: screenSchemeIds } },
+            select: { id: true, name: true, slug: true, type: true },
+            orderBy: { updatedAt: 'desc' },
+            take: 25,
+          });
+
+    const total =
+      screenSchemeIds.length === 0
+        ? 0
+        : await prisma.workspace.count({
+            where: { screenSchemeId: { in: screenSchemeIds } },
+          });
+
+    res.json({ total, workspaces });
+  } catch (error) {
+    console.error('Get field scheme usage error:', error);
+    res.status(500).json({ error: 'Failed to load usage' });
+  }
+});
+
 // NOTE: All GET operations moved to /api/workspace-settings/field-schemes
 // This router only handles write operations (POST, PUT, PATCH, DELETE)
 

@@ -4,6 +4,29 @@ import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/au
 
 const router = Router();
 
+// GET /api/workspace-settings/activity-schemes/:id/usage - usage in workspaces
+router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const workspaces = await prisma.workspace.findMany({
+      where: { activityTypeSchemeId: id },
+      select: { id: true, name: true, slug: true, type: true },
+      orderBy: { updatedAt: 'desc' },
+      take: 25,
+    });
+
+    const total = await prisma.workspace.count({
+      where: { activityTypeSchemeId: id },
+    });
+
+    res.json({ total, workspaces });
+  } catch (error) {
+    console.error('Get activity type scheme usage error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // NOTE: All GET operations moved to /api/workspace-settings/activity-schemes
 // This router only handles write operations (POST, PUT, PATCH, DELETE)
 

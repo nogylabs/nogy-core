@@ -7,6 +7,208 @@ import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../ser
 
 const router = Router();
 
+// POST /api/activities/:id/clone - Clone activity (optionally subtree and attachments)
+router.post('/:id/clone', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      summary,
+      description,
+      withChildren = false,
+      withAttachments = false,
+    } = (req.body || {}) as {
+      summary?: string;
+      description?: string | null;
+      withChildren?: boolean;
+      withAttachments?: boolean;
+    };
+
+    const currentUserId = (req as any).user.userId as string;
+
+    const source = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        workspaceId: true,
+        activityTypeId: true,
+        currentStatusId: true,
+        assigneeId: true,
+        summary: true,
+        description: true,
+        workspace: {
+          select: {
+            slug: true,
+            screenSchemeId: true,
+            _count: { select: { activities: true } },
+          },
+        },
+      },
+    });
+
+    if (!source) return res.status(404).json({ error: 'Activity not found' });
+    if (!source.workspace.screenSchemeId) {
+      return res.status(400).json({ error: 'Workspace must have a Screen Scheme configured before cloning activities' });
+    }
+
+    const allInWorkspace = withChildren
+      ? await prisma.activity.findMany({
+          where: { workspaceId: source.workspaceId },
+          select: {
+            id: true,
+            parentId: true,
+            activityTypeId: true,
+            currentStatusId: true,
+            assigneeId: true,
+            summary: true,
+            description: true,
+          },
+        })
+      : [];
+
+    const childrenByParent = new Map<string, typeof allInWorkspace>();
+    if (withChildren) {
+      allInWorkspace.forEach((a) => {
+        if (!a.parentId) return;
+        const arr = childrenByParent.get(a.parentId) || [];
+        arr.push(a);
+        childrenByParent.set(a.parentId, arr);
+      });
+    }
+
+    const toClone: Array<{
+      srcId: string;
+      srcParentId: string | null;
+      activityTypeId: string;
+      currentStatusId: string;
+      assigneeId: string | null;
+      summary: string;
+      description: string | null;
+    }> = [];
+
+    const walk = (srcId: string, srcParentId: string | null) => {
+      const row =
+        srcId === source.id
+          ? {
+              id: source.id,
+              parentId: source ? null : null,
+              activityTypeId: source.activityTypeId,
+              currentStatusId: source.currentStatusId,
+              assigneeId: source.assigneeId || null,
+              summary: source.summary,
+              description: source.description || null,
+            }
+          : allInWorkspace.find((a) => a.id === srcId);
+      if (!row) return;
+      toClone.push({
+        srcId: row.id,
+        srcParentId,
+        activityTypeId: row.activityTypeId,
+        currentStatusId: row.currentStatusId,
+        assigneeId: row.assigneeId || null,
+        summary: row.summary,
+        description: row.description || null,
+      });
+      const kids = childrenByParent.get(row.id) || [];
+      kids.forEach((k) => walk(k.id, row.id));
+    };
+
+    walk(source.id, null);
+
+    const created = await prisma.$transaction(async (tx) => {
+      const existingActivities = await tx.activity.findMany({
+        where: { workspaceId: source.workspaceId },
+        select: { rank: true },
+        orderBy: { rank: 'desc' },
+        take: 1,
+      });
+      const existingRanks = existingActivities.map((a) => a.rank).filter((r) => r !== null) as string[];
+      let nextRank = getHighestRank(existingRanks);
+
+      let seq = source.workspace._count.activities + 1;
+      const idMap = new Map<string, string>();
+
+      for (const item of toClone) {
+        const isRoot = item.srcId === source.id;
+        const newKey = `${source.workspace.slug}-${seq++}`;
+        const newSummary = isRoot
+          ? (summary && summary.trim() ? summary.trim() : `${item.summary} (clone)`)
+          : `${item.summary} (clone)`;
+        const newDescription = isRoot
+          ? (description !== undefined ? (description || null) : item.description)
+          : item.description;
+
+        const newParentId = item.srcParentId ? idMap.get(item.srcParentId) || null : null;
+
+        const createdRow = await tx.activity.create({
+          data: {
+            key: newKey,
+            workspaceId: source.workspaceId,
+            activityTypeId: item.activityTypeId,
+            currentStatusId: item.currentStatusId,
+            summary: newSummary,
+            description: newDescription,
+            creatorId: currentUserId,
+            reporterId: currentUserId,
+            assigneeId: item.assigneeId,
+            parentId: newParentId,
+            rank: nextRank,
+          },
+          select: { id: true, key: true, summary: true },
+        });
+
+        idMap.set(item.srcId, createdRow.id);
+
+        await createActivityEvent(tx, {
+          activityId: createdRow.id,
+          actorId: currentUserId,
+          type: ActivityEventType.CREATED,
+          meta: { key: createdRow.key, clonedFromId: source.id },
+        });
+
+        // bump rank for subsequent inserts (keeps deterministic ordering)
+        nextRank = getHighestRank([nextRank]);
+      }
+
+      const newRootId = idMap.get(source.id)!;
+
+      if (withAttachments) {
+        const links = await tx.storedFileLink.findMany({
+          where: {
+            ownerType: 'ACTIVITY',
+            ownerId: source.id,
+            kind: 'ATTACHMENT',
+          },
+          select: {
+            fileId: true,
+            position: true,
+            isPrimary: true,
+          },
+        });
+
+        for (const l of links) {
+          await tx.storedFileLink.create({
+            data: {
+              fileId: l.fileId,
+              ownerType: 'ACTIVITY',
+              ownerId: newRootId,
+              kind: 'ATTACHMENT',
+              position: l.position,
+              isPrimary: l.isPrimary,
+            },
+          });
+        }
+      }
+
+      return { rootId: newRootId };
+    });
+
+    return res.json({ ok: true, id: created.rootId });
+  } catch (error) {
+    console.error('Clone activity error:', error);
+    return res.status(500).json({ error: 'Failed to clone activity' });
+  }
+});
+
 // POST /api/activities/:id/children - Create a child activity with summary only (scheme-derived child type)
 router.post('/:id/children', authenticateToken, async (req, res) => {
   try {
@@ -126,6 +328,33 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Create child activity error:', error);
     res.status(500).json({ error: 'Failed to create child activity' });
+  }
+});
+
+// DELETE /api/activities/:id - Delete activity (blocked if has children)
+router.delete('/:id', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const childCount = await prisma.activity.count({ where: { parentId: id } });
+    if (childCount > 0) {
+      return res.status(409).json({
+        error: 'Activity has child activities and cannot be deleted',
+        childCount,
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.storedFileLink.deleteMany({
+        where: { ownerType: 'ACTIVITY', ownerId: id, kind: 'ATTACHMENT' },
+      });
+      await tx.activity.delete({ where: { id } });
+    });
+
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('Delete activity error:', error);
+    return res.status(500).json({ error: 'Failed to delete activity' });
   }
 });
 
