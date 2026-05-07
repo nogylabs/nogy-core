@@ -42,6 +42,15 @@ export async function seedSystemFields() {
       isEditable: false,
       settings: {},
     },
+    {
+      key: 'PARENT',
+      name: 'Parent',
+      type: 'TEXT',
+      uiHint: 'DROPDOWN',
+      isSystem: true,
+      isEditable: true,
+      settings: {},
+    },
   ];
 
   for (const field of systemFields) {

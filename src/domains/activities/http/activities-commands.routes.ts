@@ -331,6 +331,125 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
   }
 });
 
+// PATCH /api/activities/:id/parent - Set/clear parent relationship with scheme-level validation
+router.patch('/:id/parent', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { parentId } = (req.body || {}) as { parentId?: string | null };
+    const actorId = (req as any).user.userId as string;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        workspaceId: true,
+        parentId: true,
+        activityTypeId: true,
+        parent: {
+          select: {
+            id: true,
+            key: true,
+            summary: true,
+          },
+        },
+        workspace: { select: { activityTypeSchemeId: true } },
+      },
+    });
+    if (!activity) return res.status(404).json({ error: 'Activity not found' });
+    if (!activity.workspace.activityTypeSchemeId) {
+      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
+    }
+
+    const normalizedParentId = parentId === '' ? null : parentId ?? null;
+    if (normalizedParentId === id) {
+      return res.status(400).json({ error: 'Invalid parent: cannot set parent to self' });
+    }
+
+    let nextParent: { id: string; key: string; summary: string; workspaceId: string; activityTypeId: string } | null = null;
+    if (normalizedParentId) {
+      nextParent = await prisma.activity.findUnique({
+        where: { id: normalizedParentId },
+        select: { id: true, key: true, summary: true, workspaceId: true, activityTypeId: true },
+      });
+      if (!nextParent) return res.status(404).json({ error: 'Parent activity not found' });
+      if (nextParent.workspaceId !== activity.workspaceId) {
+        return res.status(400).json({ error: 'Invalid parent: parent must be in the same workspace' });
+      }
+    }
+
+    // Enforce scheme-level rule (parent must be exactly one level above child)
+    if (nextParent) {
+      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+        where: { schemeLevel: { schemeId: activity.workspace.activityTypeSchemeId } },
+        include: { schemeLevel: true },
+      });
+      const typeIdToLevel = new Map<string, number>();
+      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+      const childLevel = typeIdToLevel.get(activity.activityTypeId);
+      const parentLevel = typeIdToLevel.get(nextParent.activityTypeId);
+      if (childLevel == null || parentLevel == null) {
+        return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
+      }
+      if (parentLevel !== childLevel + 1) {
+        return res.status(400).json({ error: 'Invalid reparent: parent must be exactly one scheme level above child' });
+      }
+
+      // Prevent cycles (cannot set parent to descendant)
+      let cursorId: string | null = nextParent.id;
+      let steps = 0;
+      while (cursorId && steps < 50) {
+        if (cursorId === activity.id) {
+          return res.status(400).json({ error: 'Invalid reparent: cannot move an activity under itself/descendant' });
+        }
+        const row: { parentId: string | null } | null = await prisma.activity.findUnique({
+          where: { id: cursorId },
+          select: { parentId: true },
+        });
+        cursorId = row?.parentId ?? null;
+        steps++;
+      }
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const row = await tx.activity.update({
+        where: { id: activity.id },
+        data: { parentId: normalizedParentId },
+        select: {
+          id: true,
+          key: true,
+          summary: true,
+          parentId: true,
+          parent: {
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+            },
+          },
+        },
+      });
+
+      await createActivityEvent(tx, {
+        activityId: activity.id,
+        type: ActivityEventType.FIELD_CHANGED,
+        actorId,
+        fieldKey: 'parentId',
+        fromValue: activity.parent ? { id: activity.parent.id, key: activity.parent.key, summary: activity.parent.summary } : null,
+        toValue: row.parent ? { id: row.parent.id, key: row.parent.key, summary: row.parent.summary } : null,
+        meta: { fieldName: 'Parent' },
+      });
+
+      return row;
+    });
+
+    return res.json({ ok: true, parentId: updated.parentId, parent: updated.parent });
+  } catch (error) {
+    console.error('Update parent error:', error);
+    return res.status(500).json({ error: 'Failed to update parent' });
+  }
+});
+
 // DELETE /api/activities/:id - Delete activity (blocked if has children)
 router.delete('/:id', authenticateToken, async (req, res) => {
   try {
@@ -366,6 +485,7 @@ router.post('/', authenticateToken, async (req, res) => {
       activityTypeId,
       summary,
       description,
+      parentId,
       assigneeId,
       reporterId: requestedReporterId,
       startDate,
@@ -423,6 +543,37 @@ router.post('/', authenticateToken, async (req, res) => {
     const currentUserId = (req as any).user.userId;
     const reporterId = requestedReporterId || currentUserId;
 
+    // Validate parentId (optional)
+    const normalizedParentId = parentId === '' ? null : parentId ?? null;
+    let parentRow: { id: string; activityTypeId: string; workspaceId: string } | null = null;
+    if (normalizedParentId) {
+      parentRow = await prisma.activity.findUnique({
+        where: { id: normalizedParentId },
+        select: { id: true, activityTypeId: true, workspaceId: true },
+      });
+      if (!parentRow) return res.status(404).json({ error: 'Parent activity not found' });
+      if (parentRow.workspaceId !== workspaceId) {
+        return res.status(400).json({ error: 'Invalid parent: parent must be in the same workspace' });
+      }
+    }
+
+    if (parentRow && workspace.activityTypeSchemeId) {
+      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+        where: { schemeLevel: { schemeId: workspace.activityTypeSchemeId } },
+        include: { schemeLevel: true },
+      });
+      const typeIdToLevel = new Map<string, number>();
+      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+      const childLevel = typeIdToLevel.get(activityTypeId);
+      const parentLevel = typeIdToLevel.get(parentRow.activityTypeId);
+      if (childLevel == null || parentLevel == null) {
+        return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
+      }
+      if (parentLevel !== childLevel + 1) {
+        return res.status(400).json({ error: 'Invalid parent: parent must be exactly one scheme level above child' });
+      }
+    }
+
     // Get default "To Do" status
     const todoStatus = await prisma.activityStatus.findFirst({
       where: { key: 'TODO' },
@@ -462,6 +613,7 @@ router.post('/', authenticateToken, async (req, res) => {
           creatorId: currentUserId,
           reporterId,
           assigneeId: assigneeId || null,
+          parentId: normalizedParentId,
           rank: newRank,
           startDate: startDate || null,
           dueDate: dueDate || null,
