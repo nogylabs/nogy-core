@@ -5,6 +5,29 @@ import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/au
 const router = Router();
 const prisma = new PrismaClient();
 
+// GET /api/workspace-settings/activity-flow-schemas/:id/usage - usage in workspaces
+router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const workspaces = await prisma.workspace.findMany({
+      where: { activityFlowSchemaId: id },
+      select: { id: true, name: true, slug: true, type: true },
+      orderBy: { updatedAt: 'desc' },
+      take: 25,
+    });
+
+    const total = await prisma.workspace.count({
+      where: { activityFlowSchemaId: id },
+    });
+
+    res.json({ total, workspaces });
+  } catch (error) {
+    console.error('Get flow schema usage error:', error);
+    res.status(500).json({ error: 'Failed to load usage' });
+  }
+});
+
 // GET /api/activity-flow-schemas - List all flow schemas
 router.get('/', async (req, res) => {
   try {

@@ -207,6 +207,37 @@ router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) =>
   }
 });
 
+// GET /api/workspace-settings/fields/:id/usage - usage in schemes/screens
+router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const field = await prisma.fieldDefinition.findUnique({
+      where: { id },
+      select: { id: true, name: true },
+    });
+    if (!field) return res.status(404).json({ error: 'Field not found' });
+
+    const [fieldSchemes, screens] = await Promise.all([
+      prisma.fieldScheme.findMany({
+        where: { fields: { some: { fieldId: id } } },
+        select: { id: true, name: true },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      prisma.screen.findMany({
+        where: { fields: { some: { fieldId: id } } },
+        select: { id: true, name: true },
+        orderBy: { updatedAt: 'desc' },
+      }),
+    ]);
+
+    return res.json({ fieldSchemes, screens });
+  } catch (error) {
+    console.error('Get field usage error:', error);
+    return res.status(500).json({ error: 'Failed to fetch field usage' });
+  }
+});
+
 // PATCH /api/fields/:id/deactivate - Deactivate field
 router.patch('/:id/deactivate', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {

@@ -158,4 +158,26 @@ router.get('/:id/versions', authenticateToken, requireSystemAdmin, async (req, r
   }
 });
 
+// GET /api/workspace-settings/activity-flows/:id/usage - Usage in flow schemas
+router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const schemas = await prisma.activityFlowSchema.findMany({
+      where: {
+        assignments: {
+          some: { flowId: id },
+        },
+      },
+      select: { id: true, name: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return res.json({ schemas });
+  } catch (error) {
+    console.error('Get flow usage error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 export default router;

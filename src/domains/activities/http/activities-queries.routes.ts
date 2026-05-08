@@ -165,6 +165,101 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
   }
 });
 
+// GET /api/activities/:id/parent-candidates - get allowed parent candidates (one level above) within workspace
+// IMPORTANT: This route MUST be defined before /:identifier route
+router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 8;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+    const actorId = (req as any).user.userId as string;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        workspaceId: true,
+        activityTypeId: true,
+        workspace: { select: { activityTypeSchemeId: true } },
+      },
+    });
+    if (!activity) return res.status(404).json({ error: 'Activity not found' });
+    if (!activity.workspace.activityTypeSchemeId) {
+      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
+    }
+
+    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+      where: { schemeLevel: { schemeId: activity.workspace.activityTypeSchemeId } },
+      include: { schemeLevel: true },
+    });
+    const typeIdToLevel = new Map<string, number>();
+    assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+    const childLevel = typeIdToLevel.get(activity.activityTypeId);
+    if (childLevel == null) {
+      return res.status(400).json({ error: 'Unable to resolve activity type level for this workspace scheme' });
+    }
+    const parentLevel = childLevel + 1;
+    const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
+    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
+
+    const textFilter =
+      q.length > 0
+        ? {
+            OR: [
+              { key: { startsWith: q, mode: 'insensitive' as const } },
+              { key: { contains: q, mode: 'insensitive' as const } },
+              { summary: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {};
+
+    const baseWhere: any = {
+      workspaceId: activity.workspaceId,
+      activityTypeId: { in: allowedParentTypeIds },
+      ...textFilter,
+    };
+
+    const relevant = await prisma.activity.findMany({
+      where: {
+        ...baseWhere,
+        OR: [{ creatorId: actorId }, { assigneeId: actorId }],
+      },
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        updatedAt: true,
+        activityType: { select: { key: true, name: true, icon: true, color: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8,
+    });
+
+    const remaining = (Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8) - relevant.length;
+    const filler =
+      remaining > 0
+        ? await prisma.activity.findMany({
+            where: { ...baseWhere, id: { notIn: relevant.map((r) => r.id) } },
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              updatedAt: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: remaining,
+          })
+        : [];
+
+    return res.json({ items: [...relevant, ...filler] });
+  } catch (error) {
+    console.error('Get parent candidates error:', error);
+    return res.status(500).json({ error: 'Failed to fetch parent candidates' });
+  }
+});
+
 // GET /api/activities/:identifier - Get full activity details
 router.get('/:identifier', authenticateToken, async (req, res) => {
   try {
@@ -218,6 +313,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             id: true,
             activityFlowSchemaId: true,
             screenSchemeId: true,
+            activityTypeSchemeId: true,
           },
         },
         fieldValues: {
@@ -242,6 +338,28 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               },
             },
           },
+        },
+        parent: {
+          select: {
+            id: true,
+            key: true,
+            summary: true,
+            parentId: true,
+            activityType: { select: { key: true, name: true, icon: true, color: true } },
+          },
+        },
+        children: {
+          select: {
+            id: true,
+            key: true,
+            summary: true,
+            updatedAt: true,
+            activityType: { select: { key: true, name: true, icon: true, color: true } },
+            assignee: { select: { id: true, email: true, fullName: true } },
+            reporter: { select: { id: true, email: true, fullName: true } },
+            currentStatus: { select: { key: true, name: true, color: true, category: true } },
+          },
+          orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
         },
       },
     });
@@ -295,6 +413,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               activityFlowSchemaId: true,
               screenSchemeId: true,
+              activityTypeSchemeId: true,
             },
           },
           fieldValues: {
@@ -319,6 +438,28 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
                 },
               },
             },
+          },
+          parent: {
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              parentId: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+            },
+          },
+          children: {
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              updatedAt: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+              assignee: { select: { id: true, email: true, fullName: true } },
+              reporter: { select: { id: true, email: true, fullName: true } },
+              currentStatus: { select: { key: true, name: true, color: true, category: true } },
+            },
+            orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
           },
         },
       });
@@ -421,6 +562,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
           fieldKey: sf.field.key,
           fieldType: sf.field.type,
           isSystem: sf.field.isSystem,
+          isEditable: sf.field.isEditable,
           required: sf.required,
           settings: sf.field.settings,
           options: sf.field.options || [],
@@ -452,7 +594,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       fieldName: field.fieldName,
       fieldKey: field.fieldKey,
       value: existingFieldValues.get(field.fieldId) || null,
-      isEditable: !field.isSystem,
+      isEditable: field.isEditable !== undefined ? Boolean(field.isEditable) : !field.isSystem,
       isSystem: field.isSystem,
       fieldType: field.fieldType,
       required: field.required,
@@ -461,12 +603,66 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       uiHint: field.uiHint,
     }));
 
+    // Inject Parent value (from Activity.parent relationship) into the PARENT system field if present on screen.
+    const parentFieldIdx = fields.findIndex((f: any) => f.fieldKey === 'PARENT');
+    if (parentFieldIdx >= 0) {
+      fields[parentFieldIdx] = {
+        ...fields[parentFieldIdx],
+        value: (activity as any).parent
+          ? {
+              id: (activity as any).parent.id,
+              key: (activity as any).parent.key,
+              summary: (activity as any).parent.summary,
+              activityType: (activity as any).parent.activityType,
+            }
+          : null,
+        settings: {
+          ...(fields[parentFieldIdx].settings || {}),
+          activityId: activity.id,
+          workspaceId: activity.workspace.id,
+        },
+      };
+    }
+
+    // Build parent chain for breadcrumb display (up to grandparent).
+    let parentChain: any[] = [];
+    if ((activity as any).parentId) {
+      const parent = (activity as any).parent;
+      if (parent) {
+        let grandParent: any = null;
+        if (parent.parentId) {
+          grandParent = await prisma.activity.findUnique({
+            where: { id: parent.parentId },
+            select: { id: true, key: true, summary: true, parentId: true },
+          });
+        }
+        parentChain = [grandParent, parent].filter(Boolean);
+      }
+    }
+
+    // Determine activity type level (L0..LN) within the workspace's Activity Type Scheme.
+    let activityTypeLevel: number | null = null;
+    if (activity.workspace.activityTypeSchemeId) {
+      const assignment = await prisma.activityTypeSchemeAssignment.findFirst({
+        where: {
+          typeId: activity.activityTypeId,
+          schemeLevel: { schemeId: activity.workspace.activityTypeSchemeId },
+        },
+        include: { schemeLevel: true },
+      });
+      activityTypeLevel = assignment?.schemeLevel?.level ?? null;
+    }
+
     const result = {
       id: activity.id,
       key: activity.key,
       workspaceId: activity.workspace.id,
       summary: activity.summary,
       description: activity.description,
+      parentId: (activity as any).parentId || null,
+      parentChain,
+      children: (activity as any).children || [],
+      activityTypeLevel,
       activityType: activity.activityType,
       currentStatus: activity.currentStatus,
       flow,

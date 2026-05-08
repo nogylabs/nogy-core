@@ -50,6 +50,8 @@ enum AccessRequestStatus {
 enum ActivityStatusCategory {
   TODO
   IN_PROGRESS
+  BLOCKED
+  WAITING
   DONE
 }
 
@@ -125,6 +127,19 @@ enum ScreenType {
   TRANSITION
 }
 
+enum SavedFilterVisibility {
+  PRIVATE
+  SHARED
+  ALL_USERS
+}
+
+enum FavoriteTargetType {
+  WORKSPACE
+  SAVED_FILTER
+  BOARD
+  DASHBOARD
+}
+
 // ========== Core ==========
 model User {
   id            String     @id @default(uuid())
@@ -142,6 +157,10 @@ model User {
   tokens                 PasswordToken[]
   auditLogs              AuditLog[]             @relation("AuditActor")
   reviewedAccessRequests AccessRequest[]
+  preferences            UserPreference?
+  savedFilters           SavedFilter[]
+  savedFilterShares      SavedFilterShare[] @relation("SavedFilterShareRecipient")
+  favorites              Favorite[]
 
   // Activity relations
   createdActivities       Activity[]               @relation("ActivityCreator")
@@ -156,6 +175,65 @@ model User {
   // Flow version tracking
   publishedFlows ActivityFlowVersion[] @relation("PublishedFlows")
   editedFlows    ActivityFlowVersion[] @relation("EditedFlows")
+}
+
+model UserPreference {
+  id          String   @id @default(uuid())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String   @unique
+  preferences Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model SavedFilter {
+  id           String               @id @default(uuid())
+  ownerUser    User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  ownerUserId  String
+  name         String
+  slug         String?              @unique
+  description  String?
+  visibility   SavedFilterVisibility @default(PRIVATE)
+  queryJson    Json
+  canonicalUrl String
+  columnsJson  Json?
+  selectedFields Json?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  shares SavedFilterShare[]
+
+  @@unique([ownerUserId, name])
+  @@index([ownerUserId, updatedAt])
+  @@index([visibility, updatedAt])
+}
+
+model SavedFilterShare {
+  id              String     @id @default(uuid())
+  savedFilter     SavedFilter @relation(fields: [savedFilterId], references: [id], onDelete: Cascade)
+  savedFilterId   String
+  sharedWithUser  User       @relation("SavedFilterShareRecipient", fields: [sharedWithUserId], references: [id], onDelete: Cascade)
+  sharedWithUserId String
+  createdAt       DateTime   @default(now())
+
+  @@unique([savedFilterId, sharedWithUserId])
+  @@index([sharedWithUserId])
+  @@index([savedFilterId])
+}
+
+model Favorite {
+  id         String             @id @default(uuid())
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  targetType FavoriteTargetType
+  targetId   String
+  createdAt  DateTime           @default(now())
+
+  @@unique([userId, targetType, targetId])
+  @@index([userId, createdAt])
+  @@index([targetType, targetId])
 }
 
 // Singleton row with instance-wide policies and SMTP

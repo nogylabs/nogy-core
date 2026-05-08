@@ -10,11 +10,34 @@ router.get('/:id/activities', authenticateToken, async (req, res) => {
     const { id } = req.params;
     const { limit = '20', offset = '0' } = req.query;
 
+    const workspace = await prisma.workspace.findUnique({
+      where: { id },
+      select: { activityTypeSchemeId: true },
+    });
+
+    const typeIdToLevel = new Map<string, number>();
+    if (workspace?.activityTypeSchemeId) {
+      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+        where: {
+          schemeLevel: { schemeId: workspace.activityTypeSchemeId },
+        },
+        include: { schemeLevel: true },
+      });
+      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+    }
+
     const activities = await prisma.activity.findMany({
       where: { workspaceId: id },
-      include: {
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        rank: true,
+        updatedAt: true,
+        parentId: true,
         activityType: {
           select: {
+            id: true,
             key: true,
             name: true,
             icon: true,
@@ -52,12 +75,18 @@ router.get('/:id/activities', authenticateToken, async (req, res) => {
       skip: parseInt(offset as string),
     });
 
+    const activitiesWithLevel = activities.map((a: any) => ({
+      ...a,
+      parentId: a.parentId ?? null,
+      activityTypeLevel: typeIdToLevel.get(a.activityType?.id) ?? null,
+    }));
+
     const total = await prisma.activity.count({
       where: { workspaceId: id },
     });
 
     res.json({
-      activities,
+      activities: activitiesWithLevel,
       total,
       limit: parseInt(limit as string),
       offset: parseInt(offset as string),
@@ -184,6 +213,100 @@ router.get('/:id/screens/for-type/:activityTypeId', async (req, res) => {
   } catch (error) {
     console.error('Get screen for type error:', error);
     res.status(500).json({ error: 'Failed to fetch screen fields' });
+  }
+});
+
+// GET /api/workspaces/:id/parent-candidates - parent candidates for Create Activity (workspace + child type known)
+router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
+  try {
+    const { id: workspaceId } = req.params;
+    const childTypeId = typeof req.query.childTypeId === 'string' ? req.query.childTypeId : '';
+    const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 8;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const actorId = (req as any).user.userId as string;
+
+    if (!childTypeId) {
+      return res.status(400).json({ error: 'childTypeId is required' });
+    }
+
+    const workspace = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { activityTypeSchemeId: true },
+    });
+    if (!workspace?.activityTypeSchemeId) {
+      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
+    }
+
+    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+      where: { schemeLevel: { schemeId: workspace.activityTypeSchemeId } },
+      include: { schemeLevel: true },
+    });
+    const typeIdToLevel = new Map<string, number>();
+    assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+    const childLevel = typeIdToLevel.get(childTypeId);
+    if (childLevel == null) {
+      return res.status(400).json({ error: 'Unable to resolve activity type level for this workspace scheme' });
+    }
+
+    const parentLevel = childLevel + 1;
+    const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
+    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
+
+    const textFilter =
+      q.length > 0
+        ? {
+            OR: [
+              { key: { startsWith: q, mode: 'insensitive' as const } },
+              { key: { contains: q, mode: 'insensitive' as const } },
+              { summary: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {};
+
+    const baseWhere: any = {
+      workspaceId,
+      activityTypeId: { in: allowedParentTypeIds },
+      ...textFilter,
+    };
+
+    const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
+
+    const relevant = await prisma.activity.findMany({
+      where: {
+        ...baseWhere,
+        OR: [{ creatorId: actorId }, { assigneeId: actorId }],
+      },
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        updatedAt: true,
+        activityType: { select: { key: true, name: true, icon: true, color: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take,
+    });
+
+    const filler =
+      relevant.length < take
+        ? await prisma.activity.findMany({
+            where: { ...baseWhere, id: { notIn: relevant.map((r) => r.id) } },
+            select: {
+              id: true,
+              key: true,
+              summary: true,
+              updatedAt: true,
+              activityType: { select: { key: true, name: true, icon: true, color: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: take - relevant.length,
+          })
+        : [];
+
+    return res.json({ items: [...relevant, ...filler] });
+  } catch (error) {
+    console.error('Get workspace parent candidates error:', error);
+    return res.status(500).json({ error: 'Failed to fetch parent candidates' });
   }
 });
 

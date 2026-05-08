@@ -130,5 +130,31 @@ router.delete('/:id', authenticateToken, requireAdminOrSystemAdmin, async (req, 
   }
 });
 
+// GET /api/workspace-settings/activity-types/:id/usage - usage in type schemes
+router.get('/:id/usage', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const schemes = await prisma.activityTypeScheme.findMany({
+      where: {
+        levels: {
+          some: {
+            assignments: {
+              some: { typeId: id },
+            },
+          },
+        },
+      },
+      select: { id: true, name: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    res.json({ schemes });
+  } catch (error) {
+    console.error('Get activity type usage error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 export default router;
 
