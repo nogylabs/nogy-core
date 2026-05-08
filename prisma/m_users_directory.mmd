@@ -6,6 +6,7 @@ erDiagram
   USER ||--o{ SAVED_FILTER : "owns saved filters"
   USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
   SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shares"
+  USER ||--o{ FAVORITE : "has favorites"
 
   %% Detailed: USER
   USER {
@@ -98,5 +99,15 @@ erDiagram
     string savedFilterId
     %% FK -> USER.id (recipient)
     string sharedWithUserId
+    datetime createdAt
+  }
+
+  FAVORITE {
+    string id
+    %% FK -> USER.id
+    string userId
+    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD
+    string targetType
+    string targetId
     datetime createdAt
   }

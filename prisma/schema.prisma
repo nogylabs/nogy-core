@@ -133,6 +133,13 @@ enum SavedFilterVisibility {
   ALL_USERS
 }
 
+enum FavoriteTargetType {
+  WORKSPACE
+  SAVED_FILTER
+  BOARD
+  DASHBOARD
+}
+
 // ========== Core ==========
 model User {
   id            String     @id @default(uuid())
@@ -153,6 +160,7 @@ model User {
   preferences            UserPreference?
   savedFilters           SavedFilter[]
   savedFilterShares      SavedFilterShare[] @relation("SavedFilterShareRecipient")
+  favorites              Favorite[]
 
   // Activity relations
   createdActivities       Activity[]               @relation("ActivityCreator")
@@ -213,6 +221,19 @@ model SavedFilterShare {
   @@unique([savedFilterId, sharedWithUserId])
   @@index([sharedWithUserId])
   @@index([savedFilterId])
+}
+
+model Favorite {
+  id         String             @id @default(uuid())
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  targetType FavoriteTargetType
+  targetId   String
+  createdAt  DateTime           @default(now())
+
+  @@unique([userId, targetType, targetId])
+  @@index([userId, createdAt])
+  @@index([targetType, targetId])
 }
 
 // Singleton row with instance-wide policies and SMTP
