@@ -13,6 +13,7 @@ erDiagram
   USER ||--o{ USER_DIRECTORY_ACCOUNT : "has directory accounts"
   USER ||--o{ WORKSPACE_MEMBERSHIP : "member of workspaces"
   USER ||--o{ AUDIT_LOG : "actor of"
+  USER ||--|| USER_PREFERENCE : "has preferences"
 
   %% --- Workspaces ---
   ORG ||--o{ WORKSPACE : "contains"
@@ -143,6 +144,15 @@ erDiagram
     %% USER | SYSTEM_ADMIN
     string globalRole
     boolean emailVerified
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  USER_PREFERENCE {
+    string id
+    %% FK -> USER.id (unique)
+    string userId
+    json preferences
     datetime createdAt
     datetime updatedAt
   }

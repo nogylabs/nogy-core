@@ -144,6 +144,7 @@ model User {
   tokens                 PasswordToken[]
   auditLogs              AuditLog[]             @relation("AuditActor")
   reviewedAccessRequests AccessRequest[]
+  preferences            UserPreference?
 
   // Activity relations
   createdActivities       Activity[]               @relation("ActivityCreator")
@@ -158,6 +159,17 @@ model User {
   // Flow version tracking
   publishedFlows ActivityFlowVersion[] @relation("PublishedFlows")
   editedFlows    ActivityFlowVersion[] @relation("EditedFlows")
+}
+
+model UserPreference {
+  id          String   @id @default(uuid())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String   @unique
+  preferences Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
 }
 
 // Singleton row with instance-wide policies and SMTP

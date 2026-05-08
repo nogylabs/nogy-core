@@ -2,6 +2,7 @@ erDiagram
   %% Relationships
   USER ||--o{ PASSWORD_TOKEN : "has tokens"
   DIRECTORY ||--o{ USER_DIRECTORY_ACCOUNT : "maps accounts"
+  USER ||--|| USER_PREFERENCE : "has preferences"
 
   %% Detailed: USER
   USER {
@@ -60,4 +61,14 @@ erDiagram
     boolean used
     datetime createdAt
     datetime usedAt
+  }
+
+  %% Detailed: USER_PREFERENCE
+  USER_PREFERENCE {
+    string id
+    %% FK -> USER.id (unique)
+    string userId
+    json preferences
+    datetime createdAt
+    datetime updatedAt
   }

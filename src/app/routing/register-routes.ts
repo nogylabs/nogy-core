@@ -20,6 +20,7 @@ import activityCommentsRouter from '../../domains/activities/http/activity-comme
 import activityAttachmentsRouter from '../../domains/activities/http/activity-attachments.routes.js';
 import homeRouter from '../../domains/home/http/home.routes.js';
 import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
+import userPreferencesRouter from '../../domains/identity/http/user-preferences.routes.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', (req, res) => {
@@ -49,4 +50,5 @@ export function registerApiRoutes(app: Express): void {
 
   app.use('/api/system', systemRouter);
   app.use('/api/access-requests', accessRequestsRouter);
+  app.use('/api/users', userPreferencesRouter);
 }
