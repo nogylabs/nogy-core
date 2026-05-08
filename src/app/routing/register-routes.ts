@@ -21,6 +21,7 @@ import activityAttachmentsRouter from '../../domains/activities/http/activity-at
 import homeRouter from '../../domains/home/http/home.routes.js';
 import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
 import userPreferencesRouter from '../../domains/identity/http/user-preferences.routes.js';
+import searchRouter from '../../domains/search/http/search.routes.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', (req, res) => {
@@ -35,6 +36,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
   app.use('/api/boards', boardsRouter);
+  app.use('/api/search', searchRouter);
 
   app.use('/api/workspace-settings', workspaceSettingsRouter);
   app.use('/api/workspace-settings/activity-types', activityTypesRouter);
