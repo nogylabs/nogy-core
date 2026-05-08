@@ -3,6 +3,9 @@ erDiagram
   USER ||--o{ PASSWORD_TOKEN : "has tokens"
   DIRECTORY ||--o{ USER_DIRECTORY_ACCOUNT : "maps accounts"
   USER ||--|| USER_PREFERENCE : "has preferences"
+  USER ||--o{ SAVED_FILTER : "owns saved filters"
+  USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
+  SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shares"
 
   %% Detailed: USER
   USER {
@@ -71,4 +74,29 @@ erDiagram
     json preferences
     datetime createdAt
     datetime updatedAt
+  }
+
+  SAVED_FILTER {
+    string id
+    %% FK -> USER.id (owner)
+    string ownerUserId
+    string name
+    string slug
+    string description
+    string visibility
+    json queryJson
+    string canonicalUrl
+    json columnsJson
+    json selectedFields
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  SAVED_FILTER_SHARE {
+    string id
+    %% FK -> SAVED_FILTER.id
+    string savedFilterId
+    %% FK -> USER.id (recipient)
+    string sharedWithUserId
+    datetime createdAt
   }

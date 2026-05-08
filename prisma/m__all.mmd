@@ -14,6 +14,9 @@ erDiagram
   USER ||--o{ WORKSPACE_MEMBERSHIP : "member of workspaces"
   USER ||--o{ AUDIT_LOG : "actor of"
   USER ||--|| USER_PREFERENCE : "has preferences"
+  USER ||--o{ SAVED_FILTER : "owns saved filters"
+  USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
+  SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shared entries"
 
   %% --- Workspaces ---
   ORG ||--o{ WORKSPACE : "contains"
@@ -155,6 +158,38 @@ erDiagram
     json preferences
     datetime createdAt
     datetime updatedAt
+  }
+
+  SAVED_FILTER {
+    string id
+    %% FK -> USER.id (owner)
+    string ownerUserId
+    string name
+    %% optional vanity url slug (unique)
+    string slug
+    %% optional user-authored note
+    string description
+    %% PRIVATE | SHARED | ALL_USERS
+    string visibility
+    %% execution contract for search
+    json queryJson
+    %% derived navigation/share URL (never used as execution input)
+    string canonicalUrl
+    %% presentation contract (optional)
+    json columnsJson
+    %% presentation contract (optional)
+    json selectedFields
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  SAVED_FILTER_SHARE {
+    string id
+    %% FK -> SAVED_FILTER.id
+    string savedFilterId
+    %% FK -> USER.id (recipient)
+    string sharedWithUserId
+    datetime createdAt
   }
 
   USER_DIRECTORY_ACCOUNT {

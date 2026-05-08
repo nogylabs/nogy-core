@@ -108,12 +108,15 @@ router.get('/', authenticateToken, async (req, res) => {
 
     const orderBy = buildActivitySearchOrderBy(sortBy, sortOrder);
 
-    const rows = (await prisma.activity.findMany({
-      where,
-      select: activityRowSelect as any,
-      orderBy,
-      take: pageSize + 1,
-    })) as any[];
+    const [rows, totalCount] = await Promise.all([
+      prisma.activity.findMany({
+        where,
+        select: activityRowSelect as any,
+        orderBy,
+        take: pageSize + 1,
+      }) as any,
+      prisma.activity.count({ where: whereBase }),
+    ]);
 
     const hasMore = rows.length > pageSize;
     const items = hasMore ? rows.slice(0, pageSize) : rows;
@@ -149,6 +152,7 @@ router.get('/', authenticateToken, async (req, res) => {
       items: items.map((a: any) => ({ ...a, updatedAt: a.updatedAt.toISOString() })),
       nextCursor,
       pageSize,
+      totalCount,
     });
   } catch (error) {
     console.error('Search query error:', error);
