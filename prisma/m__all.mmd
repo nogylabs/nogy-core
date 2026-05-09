@@ -24,10 +24,16 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE : "children"
   WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : "has members"
 
+  WORKSPACE ||--o{ BOARD : "has boards"
+  BOARD ||--o{ BOARD_COLUMN : "has columns"
+  BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
+  BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
+
   %% --- Activity core & ownership ---
   WORKSPACE ||--o{ ACTIVITY : "owns activities"
   ACTIVITY_TYPE ||--o{ ACTIVITY : "typed by"
   ACTIVITY_STATUS ||--o{ ACTIVITY : "current status"
+  ACTIVITY_STATUS ||--o{ BOARD_COLUMN_STATUS_MAPPING : "kanban column map (unique per board)"
   USER ||--o{ ACTIVITY : "created by"
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
@@ -260,6 +266,43 @@ erDiagram
     %% userId of grantor (optional)
     string createdBy
     datetime createdAt
+  }
+
+  BOARD {
+    string id
+    string name
+    %% KANBAN | SCRUM | PI_PLANNING | ROADMAP | REPORT | …
+    string type
+    %% FK -> WORKSPACE.id
+    string workspaceId
+    boolean archived
+    json configuration
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  BOARD_COLUMN {
+    string id
+    %% FK -> BOARD.id
+    string boardId
+    string name
+    string color
+    int orderIndex
+    int wipLimit
+    int maxLimit
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  BOARD_COLUMN_STATUS_MAPPING {
+    string id
+    %% FK -> BOARD_COLUMN.id
+    string boardColumnId
+    %% FK -> BOARD.id
+    string boardId
+    %% FK -> ACTIVITY_STATUS.id
+    string statusId
+    int orderIndex
   }
 
   ACTIVITY_TYPE {

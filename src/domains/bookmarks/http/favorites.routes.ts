@@ -4,10 +4,10 @@ import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 
 const router = Router();
 
-type FavoriteTargetTypeMvp0 = 'WORKSPACE' | 'SAVED_FILTER';
+type FavoriteTargetTypeMvp0 = 'WORKSPACE' | 'SAVED_FILTER' | 'BOARD';
 
 function isMvp0TargetType(value: unknown): value is FavoriteTargetTypeMvp0 {
-  return value === 'WORKSPACE' || value === 'SAVED_FILTER';
+  return value === 'WORKSPACE' || value === 'SAVED_FILTER' || value === 'BOARD';
 }
 
 function isAllUsersVisibility(v: unknown): boolean {
@@ -90,9 +90,42 @@ async function hydrateSavedFilterCards(savedFilterIds: string[], userId: string)
   );
 }
 
+async function hydrateBoardCards(boardIds: string[], userId: string) {
+  if (!boardIds.length) return new Map<string, any>();
+  const rows = await prisma.board.findMany({
+    where: { id: { in: boardIds }, archived: false },
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      workspaceId: true,
+      updatedAt: true,
+      workspace: { select: { name: true, slug: true } },
+    },
+  });
+  const workspaceIds = [...new Set(rows.map((b) => b.workspaceId))];
+  const memberships = await prisma.workspaceMembership.findMany({
+    where: { userId, workspaceId: { in: workspaceIds } },
+    select: { workspaceId: true },
+  });
+  const allowedWs = new Set(memberships.map((m) => m.workspaceId));
+  const map = new Map<string, any>();
+  for (const b of rows) {
+    if (!allowedWs.has(b.workspaceId)) continue;
+    map.set(b.id, {
+      id: b.id,
+      name: b.name,
+      type: b.type,
+      workspaceId: b.workspaceId,
+      updatedAt: b.updatedAt,
+      workspace: b.workspace,
+    });
+  }
+  return map;
+}
+
 // GET /api/favorites
-// MVP0: returns only WORKSPACE and SAVED_FILTER favorites, ordered by createdAt desc.
-// Orphan favorites (missing/deleted targets) are excluded from results.
+// MVP0: WORKSPACE, SAVED_FILTER, BOARD — orphan favorites excluded.
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const userId = (req as any).user.userId as string;
@@ -109,16 +142,14 @@ router.get('/', authenticateToken, async (req, res) => {
       },
     });
 
-    const workspaceIds = favorites
-      .filter((f) => f.targetType === 'WORKSPACE')
-      .map((f) => f.targetId);
-    const savedFilterIds = favorites
-      .filter((f) => f.targetType === 'SAVED_FILTER')
-      .map((f) => f.targetId);
+    const workspaceIds = favorites.filter((f) => f.targetType === 'WORKSPACE').map((f) => f.targetId);
+    const savedFilterIds = favorites.filter((f) => f.targetType === 'SAVED_FILTER').map((f) => f.targetId);
+    const boardIds = favorites.filter((f) => f.targetType === 'BOARD').map((f) => f.targetId);
 
-    const [workspaceById, savedFilterById] = await Promise.all([
+    const [workspaceById, savedFilterById, boardById] = await Promise.all([
       hydrateWorkspaceCards(workspaceIds),
       hydrateSavedFilterCards(savedFilterIds, userId),
+      hydrateBoardCards(boardIds, userId),
     ]);
 
     const items = favorites
@@ -147,6 +178,18 @@ router.get('/', authenticateToken, async (req, res) => {
             card: sf,
           };
         }
+        if (f.targetType === 'BOARD') {
+          const b = boardById.get(f.targetId);
+          if (!b) return null;
+          return {
+            id: f.id,
+            targetType: 'BOARD' as const,
+            targetId: f.targetId,
+            createdAt: f.createdAt,
+            cardType: 'BOARD' as const,
+            card: b,
+          };
+        }
         return null;
       })
       .filter(Boolean);
@@ -170,7 +213,7 @@ router.post('/', authenticateToken, async (req, res) => {
     if (!isMvp0TargetType(targetType)) {
       return res.status(400).json({
         success: false,
-        error: 'Unsupported targetType (MVP0 supports WORKSPACE and SAVED_FILTER only)',
+        error: 'Unsupported targetType (MVP0 supports WORKSPACE, SAVED_FILTER, and BOARD)',
       });
     }
 
@@ -178,7 +221,6 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ success: false, error: 'targetId is required' });
     }
 
-    // Validate target exists + user can read it.
     if (targetType === 'WORKSPACE') {
       const exists = await prisma.workspace.findUnique({ where: { id: targetId }, select: { id: true } });
       if (!exists) return res.status(404).json({ success: false, error: 'Workspace not found' });
@@ -200,6 +242,17 @@ router.post('/', authenticateToken, async (req, res) => {
         sharedWithUserIds: sf.shares.map((s) => s.sharedWithUserId),
       });
       if (!allowed) return res.status(403).json({ success: false, error: 'Not allowed to favorite this saved filter' });
+    } else if (targetType === 'BOARD') {
+      const board = await prisma.board.findUnique({
+        where: { id: targetId },
+        select: { id: true, workspaceId: true, archived: true },
+      });
+      if (!board || board.archived) return res.status(404).json({ success: false, error: 'Board not found' });
+      const membership = await prisma.workspaceMembership.findFirst({
+        where: { userId, workspaceId: board.workspaceId },
+        select: { id: true },
+      });
+      if (!membership) return res.status(403).json({ success: false, error: 'Not allowed to favorite this board' });
     }
 
     const favorite = await prisma.favorite.upsert({
@@ -236,7 +289,7 @@ router.delete('/:targetType/:targetId', authenticateToken, async (req, res) => {
     if (!isMvp0TargetType(targetType)) {
       return res.status(400).json({
         success: false,
-        error: 'Unsupported targetType (MVP0 supports WORKSPACE and SAVED_FILTER only)',
+        error: 'Unsupported targetType (MVP0 supports WORKSPACE, SAVED_FILTER, and BOARD)',
       });
     }
 
@@ -252,4 +305,3 @@ router.delete('/:targetType/:targetId', authenticateToken, async (req, res) => {
 });
 
 export default router;
-

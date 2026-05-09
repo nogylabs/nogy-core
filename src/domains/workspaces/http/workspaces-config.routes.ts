@@ -63,13 +63,11 @@ router.patch('/:id/preferences', authenticateToken, async (req, res) => {
   }
 });
 
-function statusIdsFromColumnMappings(columns: { statusMapping: unknown }[]): string[] {
+function statusIdsFromColumnMappings(columns: { statusMappings: { statusId: string }[] }[]): string[] {
   const ids = new Set<string>();
   for (const col of columns) {
-    const raw = col.statusMapping;
-    if (!Array.isArray(raw)) continue;
-    for (const id of raw) {
-      if (typeof id === 'string' && id.length > 0) ids.add(id);
+    for (const m of col.statusMappings ?? []) {
+      if (typeof m.statusId === 'string' && m.statusId.length > 0) ids.add(m.statusId);
     }
   }
   return [...ids];
@@ -96,7 +94,9 @@ router.get('/:workspaceId/boards', authenticateToken, async (req, res) => {
       },
       include: {
         columns: {
-          select: { statusMapping: true },
+          select: {
+            statusMappings: { select: { statusId: true } },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
