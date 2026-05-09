@@ -63,27 +63,91 @@ router.patch('/:id/preferences', authenticateToken, async (req, res) => {
   }
 });
 
+function statusIdsFromColumnMappings(columns: { statusMapping: unknown }[]): string[] {
+  const ids = new Set<string>();
+  for (const col of columns) {
+    const raw = col.statusMapping;
+    if (!Array.isArray(raw)) continue;
+    for (const id of raw) {
+      if (typeof id === 'string' && id.length > 0) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 // GET /api/workspaces/:workspaceId/boards - Get all boards for a workspace
 router.get('/:workspaceId/boards', authenticateToken, async (req, res) => {
   try {
     const { workspaceId } = req.params;
+
+    const workspace = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true, name: true, slug: true },
+    });
+
+    if (!workspace) {
+      return res.status(404).json({ error: 'Workspace not found' });
+    }
 
     const boards = await prisma.board.findMany({
       where: {
         workspaceId,
         archived: false,
       },
-      select: {
-        id: true,
-        name: true,
-        type: true,
-        workspaceId: true,
-        createdAt: true,
+      include: {
+        columns: {
+          select: { statusMapping: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    res.json(boards);
+    const statusToBoardIds = new Map<string, string[]>();
+    for (const b of boards) {
+      const statusIds = statusIdsFromColumnMappings(b.columns);
+      for (const sid of statusIds) {
+        const list = statusToBoardIds.get(sid);
+        if (list) list.push(b.id);
+        else statusToBoardIds.set(sid, [b.id]);
+      }
+    }
+
+    const uniqueStatusIds = [...statusToBoardIds.keys()];
+    const activityByBoard = new Map<string, number>();
+    for (const b of boards) activityByBoard.set(b.id, 0);
+
+    if (uniqueStatusIds.length > 0) {
+      const grouped = await prisma.activity.groupBy({
+        by: ['currentStatusId'],
+        where: {
+          workspaceId,
+          currentStatusId: { in: uniqueStatusIds },
+        },
+        _count: { _all: true },
+      });
+
+      for (const row of grouped) {
+        const boardIds = statusToBoardIds.get(row.currentStatusId);
+        if (!boardIds) continue;
+        const n = row._count._all;
+        for (const bid of boardIds) {
+          activityByBoard.set(bid, (activityByBoard.get(bid) || 0) + n);
+        }
+      }
+    }
+
+    const payload = boards.map((b) => ({
+      id: b.id,
+      name: b.name,
+      type: b.type,
+      workspaceId: b.workspaceId,
+      createdAt: b.createdAt,
+      updatedAt: b.updatedAt,
+      activityCount: activityByBoard.get(b.id) ?? 0,
+      workspace: { name: workspace.name, slug: workspace.slug },
+    }));
+
+    res.json(payload);
   } catch (error: any) {
     console.error('Get workspace boards error:', error);
     res.status(500).json({ error: 'Failed to fetch boards' });
