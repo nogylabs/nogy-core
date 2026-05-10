@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
+import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 
 const router = Router();
@@ -467,6 +470,26 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
 
     if (!activity) {
       return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
+    const workspaceId = activity.workspace.id;
+
+    try {
+      await assertWorkspaceReadable(actorId, globalRole, workspaceId);
+    } catch (e: unknown) {
+      if (e instanceof WorkspaceAuthzError) {
+        return res.status(e.statusCode).json({ success: false, message: e.message });
+      }
+      throw e;
+    }
+
+    if (!isSystemAdmin(globalRole) && !isAdmin(globalRole)) {
+      const allowed = await can(actorId, globalRole, workspaceId, 'VIEW_ACTIVITIES');
+      if (!allowed) {
+        return res.status(403).json({ success: false, message: 'Access denied' });
+      }
     }
 
     // Get flow information if workspace has a flow schema
