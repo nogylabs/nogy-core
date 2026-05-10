@@ -1,14 +1,30 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
-import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
 const router = Router();
 
-// Get activities for a workspace (paginated) - all authenticated users
-router.get('/:id/activities', authenticateToken, async (req, res) => {
+function sendAuthz(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
+
+// Get activities for a workspace (paginated) — NG-044 workspace read gate
+router.get('/:id/activities', async (req: any, res) => {
   try {
     const { id } = req.params;
     const { limit = '20', offset = '0' } = req.query;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const workspace = await prisma.workspace.findUnique({
       where: { id },
@@ -98,9 +114,16 @@ router.get('/:id/activities', authenticateToken, async (req, res) => {
 });
 
 // Get available activity types for workspace
-router.get('/:id/activity-type-options', async (req, res) => {
+router.get('/:id/activity-type-options', async (req: any, res) => {
   try {
     const { id } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const workspace = await prisma.workspace.findUnique({
       where: { id },
@@ -154,9 +177,16 @@ router.get('/:id/activity-type-options', async (req, res) => {
 });
 
 // Get screen fields for a specific activity type in workspace
-router.get('/:id/screens/for-type/:activityTypeId', async (req, res) => {
+router.get('/:id/screens/for-type/:activityTypeId', async (req: any, res) => {
   try {
     const { id, activityTypeId } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const workspace = await prisma.workspace.findUnique({
       where: { id },
@@ -217,9 +247,15 @@ router.get('/:id/screens/for-type/:activityTypeId', async (req, res) => {
 });
 
 // GET /api/workspaces/:id/parent-candidates - parent candidates for Create Activity (workspace + child type known)
-router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
+router.get('/:id/parent-candidates', async (req: any, res) => {
   try {
     const { id: workspaceId } = req.params;
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
     const childTypeId = typeof req.query.childTypeId === 'string' ? req.query.childTypeId : '';
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 8;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -311,9 +347,16 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
 });
 
 // Get workspace field scheme (for field customization)
-router.get('/:id/field-scheme', authenticateToken, async (req, res) => {
+router.get('/:id/field-scheme', async (req: any, res) => {
   try {
     const { id } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const workspace = await prisma.workspace.findUnique({
       where: { id },
@@ -363,9 +406,15 @@ router.get('/:id/field-scheme', authenticateToken, async (req, res) => {
 });
 
 // Export activities to CSV
-router.get('/:id/activities/export', authenticateToken, async (req, res) => {
+router.get('/:id/activities/export', async (req: any, res) => {
   try {
     const { id } = req.params;
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
     const { format = 'csv', all = 'false' } = req.query;
 
     if (format !== 'csv') {

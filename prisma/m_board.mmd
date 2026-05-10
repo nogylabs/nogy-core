@@ -1,6 +1,7 @@
 erDiagram
-  %% Kanban / multi-board persistence (NG-084 join model)
+  %% Kanban / multi-board persistence (NG-084 join model; NG-088 board owner metadata)
   WORKSPACE ||--o{ BOARD : "has boards"
+  USER ||--o{ BOARD : "ownerUserId (metadata; optional)"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
@@ -17,6 +18,8 @@ erDiagram
     string type
     %% FK -> WORKSPACE.id
     string workspaceId
+    %% FK -> USER.id (nullable; NG-088 default creator)
+    string ownerUserId
     boolean archived
     json configuration
     datetime createdAt

@@ -1,0 +1,35 @@
+import prisma from '../../persistence/prisma.js';
+
+/** Stable catalog keys (NG-088 / requirements §7). Idempotent upsert by `code`. */
+const PERMISSIONS: { code: string; label: string; category: string }[] = [
+  // Activity (§7.1)
+  { code: 'VIEW_ACTIVITIES', label: 'View activities', category: 'activity' },
+  { code: 'CREATE_ACTIVITIES', label: 'Create activities', category: 'activity' },
+  { code: 'EDIT_ACTIVITIES', label: 'Edit activities', category: 'activity' },
+  { code: 'DELETE_ACTIVITIES', label: 'Delete activities', category: 'activity' },
+  { code: 'TRANSITION_ACTIVITIES', label: 'Transition activities', category: 'activity' },
+  { code: 'ASSIGN_ACTIVITIES', label: 'Assign activities', category: 'activity' },
+  { code: 'COMMENT', label: 'Comment', category: 'activity' },
+  { code: 'ADD_ATTACHMENTS', label: 'Add attachments', category: 'activity' },
+  // Workspace (§7.2)
+  { code: 'MANAGE_MEMBERS', label: 'Manage members', category: 'workspace' },
+  { code: 'MANAGE_BOARDS', label: 'Manage boards', category: 'workspace' },
+  { code: 'CONFIGURE_WORKSPACE', label: 'Configure workspace', category: 'workspace' },
+];
+
+export async function seedPermissionsCatalog(): Promise<void> {
+  for (const p of PERMISSIONS) {
+    await prisma.permission.upsert({
+      where: { code: p.code },
+      create: {
+        code: p.code,
+        label: p.label,
+        category: p.category,
+      },
+      update: {
+        label: p.label,
+        category: p.category,
+      },
+    });
+  }
+}

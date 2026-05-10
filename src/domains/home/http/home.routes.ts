@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 
 const router = Router();
 
@@ -27,6 +28,10 @@ function parseIsoDate(value: string | undefined): Date | null {
 router.get('/summary', authenticateToken, async (req: any, res) => {
   try {
     const userId: string = req.user.userId;
+    const globalRole: string | undefined = req.user.globalRole;
+    const discoverableIds = await listDiscoverableWorkspaceIds(userId, globalRole);
+    /** Empty `in: []` yields zero rows for counts; avoid invalid SQL on `groupBy` by branching below. */
+    const activityWorkspaceScope = { workspaceId: { in: discoverableIds } };
 
     const completedWeekStart = parseIsoDate(
       typeof req.query.completedWeekStart === 'string' ? req.query.completedWeekStart : undefined,
@@ -45,21 +50,25 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       typeof req.query.rollPrevStart === 'string' ? req.query.rollPrevStart : undefined,
     );
 
-    const workspaces = await prisma.workspace.findMany({
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        type: true,
-        createdAt: true,
-        _count: {
-          select: {
-            activities: true,
-          },
-        },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    const workspaces =
+      discoverableIds.length > 0
+        ? await prisma.workspace.findMany({
+            where: { id: { in: discoverableIds } },
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              type: true,
+              createdAt: true,
+              _count: {
+                select: {
+                  activities: true,
+                },
+              },
+            },
+            orderBy: { createdAt: 'asc' },
+          })
+        : [];
 
     const workspaceIds = workspaces.map((w) => w.id);
 
@@ -71,6 +80,7 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
         const prevWeekStart = new Date(completedWeekStart.getTime() - weekMs);
         completedPrevWeek = await prisma.activity.count({
           where: {
+            ...activityWorkspaceScope,
             completedAt: {
               gte: prevWeekStart,
               lt: prevWeekEnd,
@@ -81,11 +91,12 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
     }
 
     const [totalActivities, activeActivities, completedThisWeek] = await Promise.all([
-      prisma.activity.count(),
-      prisma.activity.count({ where: { completedAt: null } }),
+      prisma.activity.count({ where: activityWorkspaceScope }),
+      prisma.activity.count({ where: { ...activityWorkspaceScope, completedAt: null } }),
       completedWeekStart && completedWeekEnd
         ? prisma.activity.count({
             where: {
+              ...activityWorkspaceScope,
               completedAt: {
                 gte: completedWeekStart,
                 lt: completedWeekEnd,
@@ -104,6 +115,7 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       const [aCur, aPrev, wCur, wPrev] = await Promise.all([
         prisma.activity.count({
           where: {
+            ...activityWorkspaceScope,
             createdAt: {
               gte: rollCurStart,
               lte: rollCurEnd,
@@ -112,28 +124,35 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
         }),
         prisma.activity.count({
           where: {
+            ...activityWorkspaceScope,
             createdAt: {
               gte: rollPrevStart,
               lt: rollCurStart,
             },
           },
         }),
-        prisma.workspace.count({
-          where: {
-            createdAt: {
-              gte: rollCurStart,
-              lte: rollCurEnd,
-            },
-          },
-        }),
-        prisma.workspace.count({
-          where: {
-            createdAt: {
-              gte: rollPrevStart,
-              lt: rollCurStart,
-            },
-          },
-        }),
+        discoverableIds.length
+          ? prisma.workspace.count({
+              where: {
+                id: { in: discoverableIds },
+                createdAt: {
+                  gte: rollCurStart,
+                  lte: rollCurEnd,
+                },
+              },
+            })
+          : Promise.resolve(0),
+        discoverableIds.length
+          ? prisma.workspace.count({
+              where: {
+                id: { in: discoverableIds },
+                createdAt: {
+                  gte: rollPrevStart,
+                  lt: rollCurStart,
+                },
+              },
+            })
+          : Promise.resolve(0),
       ]);
       activitiesCreatedCur = aCur;
       activitiesCreatedPrev = aPrev;
@@ -161,14 +180,17 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       activeCounts.map((r) => [r.workspaceId, r._count._all]),
     );
 
-    const touchGroups = await prisma.activity.groupBy({
-      by: ['workspaceId'],
-      where: {
-        workspaceId: { in: workspaceIds },
-        OR: [{ reporterId: userId }, { assigneeId: userId }, { creatorId: userId }],
-      },
-      _max: { updatedAt: true },
-    });
+    const touchGroups =
+      workspaceIds.length === 0
+        ? []
+        : await prisma.activity.groupBy({
+            by: ['workspaceId'],
+            where: {
+              workspaceId: { in: workspaceIds },
+              OR: [{ reporterId: userId }, { assigneeId: userId }, { creatorId: userId }],
+            },
+            _max: { updatedAt: true },
+          });
 
     const sortedTouch = [...touchGroups].sort((a, b) => {
       const at = a._max.updatedAt?.getTime() || 0;

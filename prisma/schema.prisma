@@ -24,10 +24,21 @@ enum WorkspaceType {
   CUSTOM
 }
 
+/// Workspace collaboration roles: explicit **`GUEST` \| `MEMBER` \| `MANAGER`** on `WorkspaceMembership` (named users). **Everyone** (OPEN audience) is not stored — NG-088 / NG-045.
 enum WorkspaceRole {
-  ADMIN
-  USER
   GUEST
+  MEMBER
+  MANAGER
+}
+
+enum WorkspaceVisibility {
+  OPEN
+  PRIVATE
+}
+
+enum WorkspaceLifecycleStatus {
+  ACTIVE
+  ARCHIVED
 }
 
 enum DirectoryType {
@@ -175,6 +186,9 @@ model User {
   // Flow version tracking
   publishedFlows ActivityFlowVersion[] @relation("PublishedFlows")
   editedFlows    ActivityFlowVersion[] @relation("EditedFlows")
+
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  boardsOwned     Board[]     @relation("BoardOwner")
 }
 
 model UserPreference {
@@ -319,13 +333,19 @@ model Workspace {
   activityFlowSchemaId String?
   screenScheme         ScreenScheme?       @relation(fields: [screenSchemeId], references: [id], onDelete: SetNull)
   screenSchemeId       String?
+  /// Governance owner — source of truth for Owner role (NG-088); not inferred from WorkspaceMembership.
+  ownerUserId          String
+  owner                User                @relation("WorkspaceOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  visibility           WorkspaceVisibility          @default(OPEN)
+  lifecycleStatus      WorkspaceLifecycleStatus    @default(ACTIVE)
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 
-  memberships WorkspaceMembership[]
-  activities  Activity[]
-  preferences WorkspacePreference[]
-  boards      Board[]
+  memberships        WorkspaceMembership[]
+  activities         Activity[]
+  preferences        WorkspacePreference[]
+  boards             Board[]
+  rolePermissions    WorkspaceRolePermission[]
 
   @@unique([slug])
   @@index([parentId])
@@ -335,6 +355,38 @@ model Workspace {
   @@index([activityTypeSchemeId])
   @@index([activityFlowSchemaId])
   @@index([screenSchemeId])
+  @@index([ownerUserId])
+}
+
+/// Catalog of permission keys (stable codes — NG-088 / NG-090).
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique // e.g. VIEW_ACTIVITIES, MANAGE_BOARDS
+  label       String
+  category    String // workspace | activity
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspaceGrants WorkspaceRolePermission[]
+
+  @@index([category])
+}
+
+/// Normalized per-workspace matrix rows (NG-088) — includes GUEST column defaults without membership rows.
+model WorkspaceRolePermission {
+  id            String        @id @default(uuid())
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId   String
+  role          WorkspaceRole
+  permission    Permission    @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  permissionId  String
+  enabled       Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@unique([workspaceId, role, permissionId])
+  @@index([workspaceId])
+  @@index([permissionId])
 }
 
 model WorkspaceMembership {
@@ -373,6 +425,9 @@ model Board {
   type          String // 'KANBAN', 'SCRUM', 'PI_PLANNING', 'ROADMAP', 'REPORT'
   workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   workspaceId   String
+  /// Metadata only for MVP0 — no authorization bypass (NG-046). Defaults to creating user when set.
+  ownerUserId   String?
+  owner         User?         @relation("BoardOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   archived      Boolean       @default(false)
   configuration Json? // Board-level settings (sorting, etc.)
   columns                 BoardColumn[]
@@ -383,6 +438,7 @@ model Board {
   @@index([workspaceId])
   @@index([workspaceId, type])
   @@index([workspaceId, archived])
+  @@index([ownerUserId])
 }
 
 model BoardColumn {

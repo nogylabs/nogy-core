@@ -5,6 +5,9 @@ import {
   isAdminOrSystemAdmin,
   isSystemAdmin,
 } from '../../domains/access-control/policies/index.js';
+import { assertCan } from '../authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../authz/workspace-authz.errors.js';
+import type { PermissionKey } from '../authz/workspace-authz.types.js';
 
 const prisma = new PrismaClient();
 
@@ -141,65 +144,58 @@ export const requireWorkspaceAccess = (accessLevel: 'read' | 'write') => {
   };
 };
 
-export const requireWorkspaceAdminOrSystemAdmin = () => {
+async function resolveWorkspaceIdForBoardOrBody(req: any): Promise<string | null> {
+  const fromBody = req.body?.workspaceId;
+  const fromQuery = req.query?.workspaceId;
+  const fromParamsWs = req.params?.workspaceId;
+  if (typeof fromBody === 'string' && fromBody) return fromBody;
+  if (typeof fromQuery === 'string' && fromQuery) return fromQuery;
+  if (typeof fromParamsWs === 'string' && fromParamsWs) return fromParamsWs;
+  const boardId = req.params?.id;
+  if (typeof boardId === 'string' && boardId) {
+    const board = await prisma.board.findUnique({
+      where: { id: boardId },
+      select: { workspaceId: true },
+    });
+    if (board) return board.workspaceId;
+  }
+  return null;
+}
+
+/** NG-044 — workspace-derived permission (path/body/query + board :id). */
+export const requireWorkspacePermission = (permission: PermissionKey) => {
   return async (req: any, res: any, next: any) => {
     if (!req.user) {
       return res.status(401).json({
         success: false,
-        error: 'Authentication required'
+        error: 'Authentication required',
       });
     }
 
-    if (isSystemAdmin(req.user.globalRole)) {
-      return next();
-    }
-
-    if (isAdmin(req.user.globalRole)) {
-      return next();
-    }
-
-    const workspaceId = req.body?.workspaceId || req.query?.workspaceId || req.params?.workspaceId;
-
-    if (!workspaceId) {
-      if (req.params?.id) {
-        const board = await prisma.board.findUnique({
-          where: { id: req.params.id },
-          select: { workspaceId: true },
+    try {
+      const workspaceId = await resolveWorkspaceIdForBoardOrBody(req);
+      if (!workspaceId) {
+        return res.status(400).json({
+          success: false,
+          error: 'Workspace context required',
         });
-        if (board) {
-          const membership = await prisma.workspaceMembership.findFirst({
-            where: {
-              workspaceId: board.workspaceId,
-              userId: req.user.userId,
-              role: 'ADMIN',
-            },
-          });
-          if (membership) {
-            return next();
-          }
-        }
       }
-      return res.status(403).json({
-        success: false,
-        error: 'Workspace administrator access required'
+      await assertCan(req.user.userId, req.user.globalRole, workspaceId, permission, {
+        directResource: true,
       });
+      next();
+    } catch (e) {
+      if (e instanceof WorkspaceAuthzError) {
+        return res.status(e.statusCode).json({
+          success: false,
+          error: e.message,
+        });
+      }
+      console.error('requireWorkspacePermission error:', e);
+      return res.status(500).json({ success: false, error: 'Authorization failed' });
     }
-
-    const membership = await prisma.workspaceMembership.findFirst({
-      where: {
-        workspaceId,
-        userId: req.user.userId,
-        role: 'ADMIN',
-      },
-    });
-
-    if (!membership) {
-      return res.status(403).json({
-        success: false,
-        error: 'Workspace administrator access required'
-      });
-    }
-
-    next();
   };
 };
+
+/** @deprecated name — NG-044 uses matrix MANAGE_BOARDS via requireWorkspacePermission. */
+export const requireWorkspaceAdminOrSystemAdmin = () => requireWorkspacePermission('MANAGE_BOARDS');

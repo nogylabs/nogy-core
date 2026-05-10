@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 
 const router = Router();
 
@@ -97,25 +98,22 @@ function cursorWhere(sortBy: SortBy, sortOrder: SortOrder, cursor: CursorValue):
 router.get('/query/options', authenticateToken, async (req, res) => {
   try {
     const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
-    const memberships = await prisma.workspaceMembership.findMany({
-      where: { userId: actorId },
-      select: { workspaceId: true },
-    });
-    const workspaceIds = memberships.map((m) => m.workspaceId);
-    if (workspaceIds.length === 0) {
+    const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
+    if (discoverable.length === 0) {
       return res.json({ workspaces: [], users: [], types: [], statuses: [] });
     }
 
     const [workspaces, users, statuses] = await Promise.all([
       prisma.workspace.findMany({
-        where: { id: { in: workspaceIds } },
+        where: { id: { in: discoverable } },
         select: { id: true, slug: true, name: true, type: true },
         orderBy: { name: 'asc' },
       }),
       prisma.user.findMany({
         where: {
-          memberships: { some: { workspaceId: { in: workspaceIds } } },
+          memberships: { some: { workspaceId: { in: discoverable } } },
         },
         select: { id: true, email: true, fullName: true },
         orderBy: { createdAt: 'desc' },
@@ -171,6 +169,7 @@ router.get('/query/options', authenticateToken, async (req, res) => {
 router.get('/query', authenticateToken, async (req, res) => {
   try {
     const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const pageSize = typeof req.query.pageSize === 'string' ? Number(req.query.pageSize) : 50;
     const { sortBy, sortOrder } = parseSort(req.query.sort);
@@ -181,18 +180,18 @@ router.get('/query', authenticateToken, async (req, res) => {
     const assigneeIds = parseCsv(req.query.assigneeIds);
     const reporterIds = parseCsv(req.query.reporterIds);
 
-    const memberships = await prisma.workspaceMembership.findMany({
-      where: { userId: actorId },
-      select: { workspaceId: true },
-    });
-    const workspaceIds = memberships.map((m) => m.workspaceId);
-    if (workspaceIds.length === 0) {
-      return res.json({ items: [], nextCursor: null, pageSize });
+    const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
+    if (discoverable.length === 0) {
+      return res.json({ items: [], nextCursor: null, pageSize, totalCount: 0 });
     }
 
-    const allowedWorkspaceIds = new Set(workspaceIds);
+    const allowedWorkspaceIds = new Set(discoverable);
     const effectiveWorkspaceIds =
-      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowedWorkspaceIds.has(id)) : workspaceIds;
+      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowedWorkspaceIds.has(id)) : discoverable;
+
+    if (effectiveWorkspaceIds.length === 0) {
+      return res.json({ items: [], nextCursor: null, pageSize, totalCount: 0 });
+    }
 
     const whereBase: any = {
       workspaceId: { in: effectiveWorkspaceIds },
@@ -310,6 +309,7 @@ router.get('/query', authenticateToken, async (req, res) => {
 router.get('/query/export', authenticateToken, async (req, res) => {
   try {
     const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
     const { format = 'csv' } = req.query;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const { sortBy, sortOrder } = parseSort(req.query.sort);
@@ -324,20 +324,22 @@ router.get('/query/export', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Only CSV format is supported' });
     }
 
-    const memberships = await prisma.workspaceMembership.findMany({
-      where: { userId: actorId },
-      select: { workspaceId: true },
-    });
-    const workspaceIds = memberships.map((m) => m.workspaceId);
-    if (workspaceIds.length === 0) {
+    const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
+    if (discoverable.length === 0) {
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
       return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
     }
 
-    const allowedWorkspaceIds = new Set(workspaceIds);
+    const allowedWorkspaceIds = new Set(discoverable);
     const effectiveWorkspaceIds =
-      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowedWorkspaceIds.has(id)) : workspaceIds;
+      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowedWorkspaceIds.has(id)) : discoverable;
+
+    if (effectiveWorkspaceIds.length === 0) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
+      return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
+    }
 
     const where: any = {
       workspaceId: { in: effectiveWorkspaceIds },

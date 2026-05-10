@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 
 const router = Router();
 
@@ -90,7 +91,7 @@ async function hydrateSavedFilterCards(savedFilterIds: string[], userId: string)
   );
 }
 
-async function hydrateBoardCards(boardIds: string[], userId: string) {
+async function hydrateBoardCards(boardIds: string[], discoverableWorkspaceIds: Set<string>) {
   if (!boardIds.length) return new Map<string, any>();
   const rows = await prisma.board.findMany({
     where: { id: { in: boardIds }, archived: false },
@@ -103,15 +104,9 @@ async function hydrateBoardCards(boardIds: string[], userId: string) {
       workspace: { select: { name: true, slug: true } },
     },
   });
-  const workspaceIds = [...new Set(rows.map((b) => b.workspaceId))];
-  const memberships = await prisma.workspaceMembership.findMany({
-    where: { userId, workspaceId: { in: workspaceIds } },
-    select: { workspaceId: true },
-  });
-  const allowedWs = new Set(memberships.map((m) => m.workspaceId));
   const map = new Map<string, any>();
   for (const b of rows) {
-    if (!allowedWs.has(b.workspaceId)) continue;
+    if (!discoverableWorkspaceIds.has(b.workspaceId)) continue;
     map.set(b.id, {
       id: b.id,
       name: b.name,
@@ -129,6 +124,9 @@ async function hydrateBoardCards(boardIds: string[], userId: string) {
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
+    const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
+    const discoverSet = new Set(discoverable);
 
     const favorites = await prisma.favorite.findMany({
       where: { userId },
@@ -142,14 +140,17 @@ router.get('/', authenticateToken, async (req, res) => {
       },
     });
 
-    const workspaceIds = favorites.filter((f) => f.targetType === 'WORKSPACE').map((f) => f.targetId);
+    const workspaceIds = favorites
+      .filter((f) => f.targetType === 'WORKSPACE')
+      .map((f) => f.targetId)
+      .filter((id) => discoverSet.has(id));
     const savedFilterIds = favorites.filter((f) => f.targetType === 'SAVED_FILTER').map((f) => f.targetId);
     const boardIds = favorites.filter((f) => f.targetType === 'BOARD').map((f) => f.targetId);
 
     const [workspaceById, savedFilterById, boardById] = await Promise.all([
       hydrateWorkspaceCards(workspaceIds),
       hydrateSavedFilterCards(savedFilterIds, userId),
-      hydrateBoardCards(boardIds, userId),
+      hydrateBoardCards(boardIds, discoverSet),
     ]);
 
     const items = favorites

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
   columnIncludeMappings,
   columnToApiJson,
@@ -9,10 +11,38 @@ import {
 
 const router = Router();
 
+function sendAuthz(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
+
 // GET /api/boards/:id/columns - Get all columns for board
-router.get('/:id/columns', authenticateToken, async (req, res) => {
+router.get('/:id/columns', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
+
+    const board = await prisma.board.findUnique({
+      where: { id },
+      select: {
+        workspaceId: true,
+        workspace: { select: { lifecycleStatus: true } },
+      },
+    });
+    if (!board) {
+      return res.status(404).json({ error: 'Board not found' });
+    }
+    if (board.workspace.lifecycleStatus === 'ARCHIVED') {
+      return res.status(404).json({ error: 'Board not found' });
+    }
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, board.workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const columns = await prisma.boardColumn.findMany({
       where: { boardId: id },
@@ -173,7 +203,7 @@ router.delete('/:id/columns/:columnId', authenticateToken, requireWorkspaceAdmin
 });
 
 // POST /api/boards/:id/share - Share board with user via email
-router.post('/:id/share', authenticateToken, async (req, res) => {
+router.post('/:id/share', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
     const { userId } = req.body;
@@ -191,6 +221,17 @@ router.post('/:id/share', authenticateToken, async (req, res) => {
 
     if (!board) {
       return res.status(404).json({ error: 'Board not found' });
+    }
+
+    if (board.workspace.lifecycleStatus === 'ARCHIVED') {
+      return res.status(404).json({ error: 'Board not found' });
+    }
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, board.workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
     }
 
     const user = await prisma.user.findUnique({

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getStoredFileBufferById } from '../../../platform/storage/stored-file.service.js';
 import {
   deleteActivityAttachment,
@@ -40,6 +41,9 @@ router.get('/activities/:activityId/attachments', authenticateToken, async (req,
 
     return res.json({ items });
   } catch (error: any) {
+    if (error instanceof WorkspaceAuthzError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('List activity attachments error:', error);
     return res.status(500).json({ error: 'Failed to fetch attachments' });
   }
@@ -89,6 +93,9 @@ router.post(
 
       return res.status(201).json(created);
     } catch (error: any) {
+      if (error instanceof WorkspaceAuthzError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
       console.error('Upload activity attachment error:', error);
       return res.status(500).json({ error: 'Failed to upload attachment' });
     }

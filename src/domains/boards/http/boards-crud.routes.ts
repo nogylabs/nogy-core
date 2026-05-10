@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { boardToApiJson, columnIncludeMappings, type BoardWithColumnsForApi } from '../shared/board-column-api.js';
+import { listAggregatedBoardsPage } from '../shared/board-access.service.js';
 import {
   createColumnWithMappings,
   createDefaultKanbanColumns,
@@ -10,30 +13,72 @@ import {
 
 const router = Router();
 
-// GET /api/boards - List boards for workspace
-router.get('/', authenticateToken, async (req, res) => {
+function sendAuthz(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
+
+function parseHubPagination(req: { query: Record<string, unknown> }): { offset: number; limit: number; type?: string } {
+  const rawLimit = Number.parseInt(String(req.query.limit ?? '50'), 10);
+  const rawOffset = Number.parseInt(String(req.query.offset ?? '0'), 10);
+  const limit = Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50));
+  const offset = Math.max(0, Number.isFinite(rawOffset) ? rawOffset : 0);
+  const type = typeof req.query.type === 'string' && req.query.type.length > 0 ? req.query.type : undefined;
+  return { offset, limit, type };
+}
+
+// GET /api/boards — NG-046: without `workspaceId`, aggregated hub (RBAC + pagination + row capabilities).
+// With `workspaceId`, legacy workspace-scoped list (same bar as workspace route; prefer `/api/workspaces/:id/boards`).
+router.get('/', authenticateToken, async (req: any, res) => {
   try {
     const { workspaceId } = req.query;
 
-    if (!workspaceId || typeof workspaceId !== 'string') {
-      return res.status(400).json({ error: 'workspaceId is required' });
+    if (typeof workspaceId === 'string' && workspaceId.length > 0) {
+      try {
+        await assertWorkspaceReadable(req.user.userId, req.user.globalRole, workspaceId);
+      } catch (err) {
+        if (sendAuthz(res, err)) return;
+        throw err;
+      }
+
+      const workspace = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { id: true, lifecycleStatus: true },
+      });
+      if (!workspace) {
+        return res.status(404).json({ error: 'Workspace not found' });
+      }
+      if (workspace.lifecycleStatus === 'ARCHIVED') {
+        return res.status(404).json({ error: 'Workspace not found' });
+      }
+
+      const boards = await prisma.board.findMany({
+        where: {
+          workspaceId,
+          archived: false,
+        },
+        include: {
+          columns: {
+            orderBy: { orderIndex: 'asc' },
+            include: columnIncludeMappings,
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      return res.json(boards.map((b) => boardToApiJson(b as BoardWithColumnsForApi)));
     }
 
-    const boards = await prisma.board.findMany({
-      where: {
-        workspaceId,
-        archived: false,
-      },
-      include: {
-        columns: {
-          orderBy: { orderIndex: 'asc' },
-          include: columnIncludeMappings,
-        },
-      },
-      orderBy: { createdAt: 'desc' },
+    const { offset, limit, type } = parseHubPagination(req);
+    const page = await listAggregatedBoardsPage(req.user.userId, req.user.globalRole, {
+      offset,
+      limit,
+      type,
     });
-
-    res.json(boards.map((b) => boardToApiJson(b as BoardWithColumnsForApi)));
+    return res.json(page);
   } catch (error: any) {
     console.error('Get boards error:', error);
     res.status(500).json({ error: 'Failed to fetch boards' });
@@ -41,13 +86,14 @@ router.get('/', authenticateToken, async (req, res) => {
 });
 
 // GET /api/boards/:id - Get board with columns
-router.get('/:id', authenticateToken, async (req, res) => {
+router.get('/:id', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
 
     const board = await prisma.board.findUnique({
       where: { id },
       include: {
+        workspace: { select: { lifecycleStatus: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,
@@ -57,6 +103,17 @@ router.get('/:id', authenticateToken, async (req, res) => {
 
     if (!board) {
       return res.status(404).json({ error: 'Board not found' });
+    }
+
+    if (board.workspace.lifecycleStatus === 'ARCHIVED') {
+      return res.status(404).json({ error: 'Board not found' });
+    }
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, board.workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
     }
 
     res.json(boardToApiJson(board as BoardWithColumnsForApi));
@@ -71,7 +128,7 @@ router.post(
   '/:id/clone',
   authenticateToken,
   requireWorkspaceAdminOrSystemAdmin(),
-  async (req, res) => {
+  async (req: any, res) => {
     try {
       const { id: sourceId } = req.params;
 
@@ -91,6 +148,8 @@ router.post(
 
       const newName = `${source.name} (copy)`;
 
+      const ownerUserId = req.user?.userId ?? null;
+
       const board = await prisma.board.create({
         data: {
           name: newName,
@@ -98,6 +157,7 @@ router.post(
           workspaceId: source.workspaceId,
           configuration: (source.configuration as object) ?? {},
           archived: false,
+          ...(ownerUserId ? { ownerUserId } : {}),
         },
       });
 
@@ -137,7 +197,7 @@ router.post(
 );
 
 // POST /api/boards - Create board (Workspace Admin or System Admin only)
-router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
+router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req: any, res) => {
   try {
     const { name, type, workspaceId } = req.body;
 
@@ -153,12 +213,15 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
+    const ownerUserId = req.user?.userId;
+
     const board = await prisma.board.create({
       data: {
         name,
         type,
         workspaceId,
         configuration: {},
+        ...(ownerUserId ? { ownerUserId } : {}),
       },
     });
 

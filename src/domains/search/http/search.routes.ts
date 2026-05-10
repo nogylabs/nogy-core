@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { activityRowSelect } from '../shared/activity-row-select.js';
 import { cursorWhere, decodeCursor, encodeCursor } from '../shared/cursor.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
@@ -8,29 +9,32 @@ import { clampPageSize, parseCsv, parseSort } from '../shared/query-params.js';
 
 const router = Router();
 
-// MVP0 visibility policy (backend-controlled):
-//
-// Current behavior:
-// - Any authenticated user can search instance-wide.
-//
-// Future evolution (NG-044 / permissions):
-// - Compute effectiveWorkspaceIds (and other predicates) via permission-aware policy.
-// - Do not push visibility policy decisions to the frontend.
+// NG-089: search workspace scope matches `listDiscoverableWorkspaceIds` (same as lists / home / query).
 
 // GET /api/search/options
 router.get('/options', authenticateToken, async (req, res) => {
   try {
+    const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
+    const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
+
     const [workspaces, users, statuses, allTypes] = await Promise.all([
-      prisma.workspace.findMany({
-        select: { id: true, slug: true, name: true, type: true },
-        orderBy: { name: 'asc' },
-      }),
-      prisma.user.findMany({
-        // Bounded list only. Evolve to autocomplete if needed.
-        select: { id: true, email: true, fullName: true },
-        orderBy: { createdAt: 'desc' },
-        take: 250,
-      }),
+      discoverable.length
+        ? prisma.workspace.findMany({
+            where: { id: { in: discoverable } },
+            select: { id: true, slug: true, name: true, type: true },
+            orderBy: { name: 'asc' },
+          })
+        : Promise.resolve([]),
+      discoverable.length
+        ? prisma.user.findMany({
+            where: { memberships: { some: { workspaceId: { in: discoverable } } } },
+            // Bounded list only. Evolve to autocomplete if needed.
+            select: { id: true, email: true, fullName: true },
+            orderBy: { createdAt: 'desc' },
+            take: 250,
+          })
+        : Promise.resolve([]),
       prisma.activityStatus.findMany({
         select: { key: true, name: true, category: true, color: true },
         orderBy: { createdAt: 'asc' },
@@ -64,7 +68,10 @@ router.get('/options', authenticateToken, async (req, res) => {
       types: typesSorted.slice(0, 20),
       statuses: statusesSorted.slice(0, 20),
       meta: {
-        visibility: { kind: 'instance-wide', note: 'MVP0; NG-044 will enforce permission-aware visibility' },
+        visibility: {
+          kind: 'discoverable-workspaces',
+          note: 'NG-089: same predicate as workspace lists / activity query / home (OPEN + membership + owner; ARCHIVED excluded)',
+        },
         users: { bounded: true, take: 250 },
         typesSource: { kind: 'catalogue' },
       },
@@ -78,6 +85,8 @@ router.get('/options', authenticateToken, async (req, res) => {
 // GET /api/search
 router.get('/', authenticateToken, async (req, res) => {
   try {
+    const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const pageSize = clampPageSize(req.query.pageSize, 50);
     const { sortBy, sortOrder } = parseSort(req.query.sort);
@@ -89,9 +98,19 @@ router.get('/', authenticateToken, async (req, res) => {
     const assigneeIds = parseCsv(req.query.assigneeIds);
     const reporterIds = parseCsv(req.query.reporterIds);
 
-    // MVP0: instance-wide visibility for authenticated users.
-    // Future (NG-044): compute effectiveWorkspaceIds using permission-aware policy.
-    const effectiveWorkspaceIds = filterWorkspaceIds.length > 0 ? filterWorkspaceIds : null;
+    const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
+    const allowed = new Set(discoverable);
+    const effectiveWorkspaceIds =
+      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowed.has(id)) : discoverable;
+
+    if (effectiveWorkspaceIds.length === 0) {
+      return res.json({
+        items: [],
+        nextCursor: null,
+        pageSize,
+        totalCount: 0,
+      });
+    }
 
     const whereBase = buildActivitySearchWhere({
       effectiveWorkspaceIds,
@@ -163,6 +182,8 @@ router.get('/', authenticateToken, async (req, res) => {
 // GET /api/search/export?format=csv
 router.get('/export', authenticateToken, async (req, res) => {
   try {
+    const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
     const { format = 'csv' } = req.query;
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const { sortBy, sortOrder } = parseSort(req.query.sort);
@@ -176,8 +197,16 @@ router.get('/export', authenticateToken, async (req, res) => {
 
     if (format !== 'csv') return res.status(400).json({ error: 'Only CSV format is supported' });
 
-    // MVP0: instance-wide visibility for authenticated users.
-    const effectiveWorkspaceIds = filterWorkspaceIds.length > 0 ? filterWorkspaceIds : null;
+    const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
+    const allowed = new Set(discoverable);
+    const effectiveWorkspaceIds =
+      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowed.has(id)) : discoverable;
+
+    if (effectiveWorkspaceIds.length === 0) {
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
+      return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
+    }
 
     const where = {
       ...buildActivitySearchWhere({
