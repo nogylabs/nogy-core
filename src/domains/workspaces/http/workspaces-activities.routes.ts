@@ -2,6 +2,42 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import { parseCsv } from '../../search/shared/query-params.js';
+import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
+
+/** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
+function collectSubtreeIds(
+  rows: { id: string; parentId: string | null }[],
+  roots: string[],
+): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const r of rows) {
+    if (!r.parentId) continue;
+    const arr = childrenByParent.get(r.parentId) || [];
+    arr.push(r.id);
+    childrenByParent.set(r.parentId, arr);
+  }
+  const out = new Set<string>();
+  const uniqRoots = [...new Set(roots)].filter(Boolean);
+  for (const root of uniqRoots) {
+    out.add(root);
+    let frontier = [root];
+    while (frontier.length) {
+      const next: string[] = [];
+      for (const pid of frontier) {
+        for (const cid of childrenByParent.get(pid) || []) {
+          if (!out.has(cid)) {
+            out.add(cid);
+            next.push(cid);
+          }
+        }
+      }
+      frontier = next;
+    }
+  }
+  return [...out];
+}
 
 const router = Router();
 
@@ -18,6 +54,11 @@ router.get('/:id/activities', async (req: any, res) => {
   try {
     const { id } = req.params;
     const { limit = '20', offset = '0' } = req.query;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const assigneeIds = parseCsv(req.query.assigneeIds);
+    const reporterIds = parseCsv(req.query.reporterIds);
+    const typeKeys = parseCsv(req.query.typeKeys);
+    const statusKeys = parseCsv(req.query.statusKeys);
 
     try {
       await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
@@ -42,8 +83,17 @@ router.get('/:id/activities', async (req: any, res) => {
       assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
     }
 
+    const filterWhere = buildActivitySearchWhere({
+      effectiveWorkspaceIds: [id],
+      q,
+      assigneeIds,
+      reporterIds,
+      typeKeys,
+      statusKeys,
+    });
+
     const activities = await prisma.activity.findMany({
-      where: { workspaceId: id },
+      where: filterWhere,
       select: {
         id: true,
         key: true,
@@ -98,7 +148,7 @@ router.get('/:id/activities', async (req: any, res) => {
     }));
 
     const total = await prisma.activity.count({
-      where: { workspaceId: id },
+      where: filterWhere,
     });
 
     res.json({
@@ -405,8 +455,8 @@ router.get('/:id/field-scheme', async (req: any, res) => {
   }
 });
 
-// Export activities to CSV
-router.get('/:id/activities/export', async (req: any, res) => {
+// NG-095 IMP-095-1: POST /api/workspaces/:id/activities/subtree-ids — DB closure for selection (roots in body.ids).
+router.post('/:id/activities/subtree-ids', async (req: any, res) => {
   try {
     const { id } = req.params;
     try {
@@ -415,64 +465,76 @@ router.get('/:id/activities/export', async (req: any, res) => {
       if (sendAuthz(res, err)) return;
       throw err;
     }
-    const { format = 'csv', all = 'false' } = req.query;
 
-    if (format !== 'csv') {
-      return res.status(400).json({ error: 'Only CSV format is supported' });
+    const raw = req.body?.ids;
+    const roots = Array.isArray(raw) ? raw.filter((x: unknown) => typeof x === 'string') : [];
+    const uniqueRoots = [...new Set(roots.map((s: string) => s.trim()).filter(Boolean))];
+    if (uniqueRoots.length === 0) {
+      return res.status(400).json({ error: 'Request body must include a non-empty "ids" array of activity UUIDs' });
     }
 
-    const where: any = { workspaceId: id };
-    const activities = await prisma.activity.findMany({
-      where,
-      include: {
-        activityType: {
-          select: {
-            key: true,
-            name: true,
-          },
-        },
-        currentStatus: {
-          select: {
-            key: true,
-            name: true,
-          },
-        },
-        reporter: {
-          select: {
-            email: true,
-            fullName: true,
-          },
-        },
-        assignee: {
-          select: {
-            email: true,
-            fullName: true,
-          },
-        },
+    const rows = await prisma.activity.findMany({
+      where: { workspaceId: id },
+      select: { id: true, parentId: true },
+    });
+    const allowed = new Set(rows.map((r) => r.id));
+    const filteredRoots = uniqueRoots.filter((r) => allowed.has(r));
+    if (filteredRoots.length === 0) {
+      return res.status(400).json({ error: 'No valid activity ids for this workspace' });
+    }
+
+    const ids = collectSubtreeIds(rows, filteredRoots);
+    return res.json({ ids });
+  } catch (error) {
+    console.error('Subtree ids error:', error);
+    return res.status(500).json({ error: 'Failed to resolve subtree ids' });
+  }
+});
+
+// NG-095: POST /api/workspaces/:id/activities/export — selection-only CSV.
+router.post('/:id/activities/export', async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
+
+    const uniqueIds = normalizeExportIds(req.body);
+    if (!uniqueIds) {
+      return res.status(400).json({ error: 'Request body must include a non-empty "ids" array of activity UUIDs' });
+    }
+
+    const rows = await prisma.activity.findMany({
+      where: { id: { in: uniqueIds }, workspaceId: id },
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        updatedAt: true,
+        activityType: { select: { name: true } },
+        currentStatus: { select: { name: true } },
+        reporter: { select: { email: true, fullName: true } },
+        assignee: { select: { email: true, fullName: true } },
       },
-      orderBy: [
-        { rank: 'asc' },
-        { createdAt: 'desc' },
-      ],
-      ...(all === 'false' ? { take: 50 } : {}),
     });
 
-    // Generate CSV
-    const headers = ['Key', 'Summary', 'Type', 'Status', 'Reporter', 'Assignee', 'Updated'];
-    const rows = activities.map((activity) => [
-      activity.key,
-      activity.summary,
-      activity.activityType.name,
-      activity.currentStatus.name,
-      activity.reporter.fullName || activity.reporter.email,
-      activity.assignee ? (activity.assignee.fullName || activity.assignee.email) : 'Unassigned',
-      activity.updatedAt.toISOString(),
-    ]);
+    if (rows.length !== uniqueIds.length) {
+      return res.status(400).json({ error: 'One or more activity ids were not found in this workspace' });
+    }
 
-    const csv = [
-      headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
-    ].join('\n');
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const ordered = uniqueIds.map((iid) => byId.get(iid)).filter(Boolean) as typeof rows;
+
+    const csv = activitiesToCsv(
+      ordered.map((r) => ({
+        ...r,
+        workspace: null,
+      })),
+      false,
+    );
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="activities-${id}.csv"`);

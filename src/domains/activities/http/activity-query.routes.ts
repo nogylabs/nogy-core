@@ -305,105 +305,11 @@ router.get('/query', authenticateToken, async (req, res) => {
   }
 });
 
-// GET /api/activities/query/export?format=csv
-router.get('/query/export', authenticateToken, async (req, res) => {
-  try {
-    const actorId = (req as any).user.userId as string;
-    const globalRole = (req as any).user.globalRole as string | undefined;
-    const { format = 'csv' } = req.query;
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const { sortBy, sortOrder } = parseSort(req.query.sort);
-    const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
-    const statusKeys = parseCsv(req.query.statusKeys);
-    const typeKeys = parseCsv(req.query.typeKeys);
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
-    const ids = parseCsv(req.query.ids);
-
-    if (format !== 'csv') {
-      return res.status(400).json({ error: 'Only CSV format is supported' });
-    }
-
-    const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
-    if (discoverable.length === 0) {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
-      return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
-    }
-
-    const allowedWorkspaceIds = new Set(discoverable);
-    const effectiveWorkspaceIds =
-      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowedWorkspaceIds.has(id)) : discoverable;
-
-    if (effectiveWorkspaceIds.length === 0) {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
-      return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
-    }
-
-    const where: any = {
-      workspaceId: { in: effectiveWorkspaceIds },
-      ...(ids.length > 0 ? { id: { in: ids } } : {}),
-      ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
-      ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
-      ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
-      ...(statusKeys.length > 0 ? { currentStatus: { key: { in: statusKeys } } } : {}),
-      ...(q
-        ? {
-            OR: [
-              { key: { contains: q, mode: 'insensitive' } },
-              { summary: { contains: q, mode: 'insensitive' } },
-              { description: { contains: q, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
-    };
-
-    const orderBy =
-      sortOrder === 'desc'
-        ? [{ [sortBy]: 'desc' as const }, { id: 'desc' as const }]
-        : [{ [sortBy]: 'asc' as const }, { id: 'asc' as const }];
-
-    const activities = await prisma.activity.findMany({
-      where,
-      select: {
-        key: true,
-        summary: true,
-        updatedAt: true,
-        workspace: { select: { slug: true, name: true } },
-        activityType: { select: { name: true } },
-        currentStatus: { select: { name: true } },
-        reporter: { select: { email: true, fullName: true } },
-        assignee: { select: { email: true, fullName: true } },
-      },
-      orderBy,
-      take: 1000,
-    });
-
-    const headers = ['Workspace', 'Key', 'Summary', 'Type', 'Status', 'Reporter', 'Assignee', 'Updated'];
-    const rows = activities.map((a) => [
-      `${a.workspace.slug} — ${a.workspace.name}`,
-      a.key,
-      a.summary,
-      a.activityType.name,
-      a.currentStatus.name,
-      a.reporter.fullName || a.reporter.email,
-      a.assignee ? a.assignee.fullName || a.assignee.email : 'Unassigned',
-      a.updatedAt.toISOString(),
-    ]);
-
-    const csv = [
-      headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
-    ].join('\n');
-
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
-    return res.send(csv);
-  } catch (error) {
-    console.error('Activity query export error:', error);
-    return res.status(500).json({ error: 'Failed to export activities' });
-  }
+// NG-095: legacy GET export removed — use POST /api/search/export with JSON { ids }.
+router.get('/query/export', authenticateToken, (_req, res) => {
+  return res.status(410).json({
+    error: 'Deprecated: use POST /api/search/export with body { "ids": ["<activity-uuid>", ...] }',
+  });
 });
 
 export default router;
