@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
   createActivityComment,
   listActivityComments,
@@ -12,10 +14,10 @@ const router = Router();
 
 const normalizeBody = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
-const assertActivityExists = async (activityId: string) => {
+const loadActivityWorkspace = async (activityId: string) => {
   const activity = await prisma.activity.findUnique({
     where: { id: activityId },
-    select: { id: true },
+    select: { id: true, workspaceId: true },
   });
   return activity;
 };
@@ -25,10 +27,17 @@ router.get('/activities/:activityId/comments', authenticateToken, async (req, re
     const { activityId } = req.params;
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 5;
+    const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
-    const activity = await assertActivityExists(activityId);
+    const activity = await loadActivityWorkspace(activityId);
     if (!activity) {
       return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    if (!(await can(userId, globalRole, activity.workspaceId, 'VIEW_ACTIVITIES'))) {
+      return res.status(403).json({ error: 'Access denied' });
     }
 
     const page = await listActivityComments({
@@ -39,6 +48,9 @@ router.get('/activities/:activityId/comments', authenticateToken, async (req, re
 
     return res.json(page);
   } catch (error: any) {
+    if (error instanceof WorkspaceAuthzError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('List activity comments error:', error);
     return res.status(500).json({ error: 'Failed to fetch comments' });
   }
@@ -48,14 +60,21 @@ router.post('/activities/:activityId/comments', authenticateToken, async (req, r
   try {
     const { activityId } = req.params;
     const body = normalizeBody(req.body?.body);
+    const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
     if (!body) {
       return res.status(400).json({ error: 'Comment body is required' });
     }
 
-    const activity = await assertActivityExists(activityId);
+    const activity = await loadActivityWorkspace(activityId);
     if (!activity) {
       return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    if (!(await can(userId, globalRole, activity.workspaceId, 'COMMENT'))) {
+      return res.status(403).json({ error: 'Access denied' });
     }
 
     const created = await createActivityComment({
@@ -66,6 +85,9 @@ router.post('/activities/:activityId/comments', authenticateToken, async (req, r
 
     return res.status(201).json(created);
   } catch (error: any) {
+    if (error instanceof WorkspaceAuthzError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('Create activity comment error:', error);
     return res.status(500).json({ error: 'Failed to create comment' });
   }

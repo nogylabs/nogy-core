@@ -1,5 +1,6 @@
 erDiagram
-  %% NG-088: governance owner, visibility/lifecycle, permission catalog + per-workspace matrix
+  %% NG-088 / NG-045: governance owner, visibility/lifecycle, Permission + WorkspaceRolePermission matrix;
+  %% WorkspaceRole on memberships = GUEST | MEMBER | MANAGER; OPEN "Everyone" is virtual (no row).
   WORKSPACE ||--o{ WORKSPACE : "children"
   USER ||--o{ WORKSPACE : "owns (governance)"
   WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : "has members"
@@ -45,7 +46,7 @@ erDiagram
     string workspaceId
     %% FK -> USER.id
     string userId
-    %% MANAGER | MEMBER | GUEST
+    %% WorkspaceRole: GUEST | MEMBER | MANAGER (named users; OPEN audience not stored)
     string role
     %% userId of grantor (optional)
     string createdBy
@@ -66,7 +67,7 @@ erDiagram
     string id
     %% FK -> WORKSPACE.id
     string workspaceId
-    %% MANAGER | MEMBER | GUEST (mirrors membership role enum)
+    %% WorkspaceRole: GUEST | MEMBER | MANAGER (per-workspace matrix incl. GUEST column)
     string role
     %% FK -> PERMISSION.id
     string permissionId

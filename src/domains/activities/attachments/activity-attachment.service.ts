@@ -1,9 +1,4 @@
-import {
-  GlobalRole,
-  StoredFileKind,
-  StoredFileOwnerType,
-  WorkspaceRole,
-} from '@prisma/client';
+import { GlobalRole, StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import {
   createStoredFile,
@@ -11,6 +6,8 @@ import {
   unlinkStoredFileByLinkTarget,
 } from '../../../platform/storage/stored-file.service.js';
 import { isAdminOrSystemAdmin } from '../../access-control/policies/index.js';
+import { can } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import type { ActivityAttachmentListItem } from './activity-attachment.types.js';
 
 export function getMaxUploadBytes(): number {
@@ -40,18 +37,7 @@ async function viewerCanDeleteAnyAttachment(params: {
   if (isAdminOrSystemAdmin(params.viewerGlobalRole)) {
     return true;
   }
-
-  const membership = await prisma.workspaceMembership.findUnique({
-    where: {
-      workspaceId_userId: {
-        workspaceId: params.workspaceId,
-        userId: params.viewerUserId,
-      },
-    },
-    select: { role: true },
-  });
-
-  return membership?.role === WorkspaceRole.MANAGER;
+  return can(params.viewerUserId, params.viewerGlobalRole, params.workspaceId, 'DELETE_ACTIVITIES');
 }
 
 function toListItem(params: {
@@ -88,6 +74,16 @@ export async function listActivityAttachments(params: {
   const activity = await loadActivityWorkspace(params.activityId);
   if (!activity) {
     return null;
+  }
+
+  const mayView = await can(
+    params.viewerUserId,
+    params.viewerGlobalRole,
+    activity.workspaceId,
+    'VIEW_ACTIVITIES'
+  );
+  if (!mayView) {
+    throw new WorkspaceAuthzError('Access denied', 403);
   }
 
   const canDeleteAny = await viewerCanDeleteAnyAttachment({
@@ -136,6 +132,16 @@ export async function uploadActivityAttachment(params: {
   const activity = await loadActivityWorkspace(params.activityId);
   if (!activity) {
     return null;
+  }
+
+  const mayAdd = await can(
+    params.uploadedByUserId,
+    params.viewerGlobalRole,
+    activity.workspaceId,
+    'ADD_ATTACHMENTS'
+  );
+  if (!mayAdd) {
+    throw new WorkspaceAuthzError('Access denied', 403);
   }
 
   const { id: fileId } = await createStoredFile({

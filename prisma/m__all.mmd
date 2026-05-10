@@ -22,7 +22,7 @@ erDiagram
   %% --- Workspaces ---
   WORKSPACE ||--o{ WORKSPACE : "children"
   WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : "has members"
-  %% NG-088 governance owner + permission matrix + board owner metadata
+  %% NG-088 / NG-045: governance owner + RBAC matrix; membership roles GUEST|MEMBER|MANAGER; OPEN Everyone virtual
   USER ||--o{ WORKSPACE : "owns (governance)"
   WORKSPACE ||--o{ WORKSPACE_ROLE_PERMISSION : "RBAC matrix rows"
   PERMISSION ||--o{ WORKSPACE_ROLE_PERMISSION : "catalog grants"
@@ -276,7 +276,7 @@ erDiagram
     string workspaceId
     %% FK -> USER.id
     string userId
-    %% MANAGER | MEMBER | GUEST
+    %% WorkspaceRole: GUEST | MEMBER | MANAGER (named users; OPEN audience not stored)
     string role
     %% userId of grantor (optional)
     string createdBy
@@ -297,7 +297,7 @@ erDiagram
     string id
     %% FK -> WORKSPACE.id
     string workspaceId
-    %% MANAGER | MEMBER | GUEST
+    %% WorkspaceRole: GUEST | MEMBER | MANAGER (per-workspace matrix incl. GUEST column)
     string role
     %% FK -> PERMISSION.id
     string permissionId

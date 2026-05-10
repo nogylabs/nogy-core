@@ -24,7 +24,7 @@ enum WorkspaceType {
   CUSTOM
 }
 
-/// Workspace collaboration roles (membership rows use MEMBER | MANAGER only in MVP0; GUEST is implicit on OPEN workspaces — NG-088).
+/// Workspace collaboration roles: explicit **`GUEST` \| `MEMBER` \| `MANAGER`** on `WorkspaceMembership` (named users). **Everyone** (OPEN audience) is not stored — NG-088 / NG-045.
 enum WorkspaceRole {
   GUEST
   MEMBER

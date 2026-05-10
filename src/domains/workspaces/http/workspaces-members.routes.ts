@@ -1,0 +1,643 @@
+import { Router } from 'express';
+import type { WorkspaceLifecycleStatus, WorkspaceRole } from '@prisma/client';
+import prisma from '../../../platform/persistence/prisma.js';
+import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
+import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+
+const router = Router();
+
+function sendAuthzError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
+
+async function loadWorkspaceGate(workspaceId: string) {
+  return prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { id: true, ownerUserId: true, lifecycleStatus: true },
+  });
+}
+
+function assertActiveWorkspace(lifecycle: WorkspaceLifecycleStatus): void {
+  if (lifecycle === 'ARCHIVED') {
+    throw new WorkspaceAuthzError('Workspace is archived', 403);
+  }
+}
+
+async function isExplicitNonOwnerManager(
+  actorId: string,
+  globalRole: string | undefined,
+  workspaceId: string
+): Promise<boolean> {
+  if (isSystemAdmin(globalRole) || isAdmin(globalRole)) return false;
+  const ws = await loadWorkspaceGate(workspaceId);
+  if (!ws || ws.ownerUserId === actorId) return false;
+  const m = await prisma.workspaceMembership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: actorId } },
+    select: { role: true },
+  });
+  return m?.role === 'MANAGER';
+}
+
+async function assertManagerMayTouchTargetMembership(
+  actorId: string,
+  globalRole: string | undefined,
+  workspaceId: string,
+  targetUserId: string
+): Promise<void> {
+  if (!(await isExplicitNonOwnerManager(actorId, globalRole, workspaceId))) return;
+  const target = await prisma.workspaceMembership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
+    select: { role: true },
+  });
+  if (target?.role === 'MANAGER') {
+    throw new WorkspaceAuthzError('Managers cannot modify or remove other managers', 403);
+  }
+}
+
+function parseMembershipRole(role: unknown): WorkspaceRole | null {
+  if (role === 'GUEST' || role === 'MEMBER' || role === 'MANAGER') return role;
+  return null;
+}
+
+async function assertCanTransferOwnership(
+  actorId: string,
+  globalRole: string | undefined,
+  workspaceId: string
+): Promise<void> {
+  if (isSystemAdmin(globalRole) || isAdmin(globalRole)) return;
+  const ws = await loadWorkspaceGate(workspaceId);
+  if (!ws || ws.ownerUserId !== actorId) {
+    throw new WorkspaceAuthzError('Only the workspace owner or instance administrators may transfer ownership', 403);
+  }
+}
+
+// GET /api/workspaces/:id/members
+router.get('/:id/members', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertWorkspaceReadable(userId, globalRole, workspaceId);
+
+    const ws = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        id: true,
+        ownerUserId: true,
+        visibility: true,
+        owner: { select: { id: true, email: true, fullName: true } },
+        memberships: {
+          where: { role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+          select: {
+            userId: true,
+            role: true,
+            createdAt: true,
+            user: { select: { id: true, email: true, fullName: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+
+    const managers = ws.memberships
+      .filter((m) => m.role === 'MANAGER' && m.userId !== ws.ownerUserId)
+      .map((m) => ({
+        userId: m.user.id,
+        email: m.user.email,
+        fullName: m.user.fullName,
+        role: m.role as WorkspaceRole,
+        createdAt: m.createdAt.toISOString(),
+      }));
+
+    const members = ws.memberships
+      .filter((m) => m.role === 'MEMBER')
+      .map((m) => ({
+        userId: m.user.id,
+        email: m.user.email,
+        fullName: m.user.fullName,
+        role: m.role as WorkspaceRole,
+        createdAt: m.createdAt.toISOString(),
+      }));
+
+    const namedGuests = ws.memberships
+      .filter((m) => m.role === 'GUEST')
+      .map((m) => ({
+        userId: m.user.id,
+        email: m.user.email,
+        fullName: m.user.fullName,
+        role: 'GUEST' as const,
+        createdAt: m.createdAt.toISOString(),
+      }));
+
+    const guestsEveryone = ws.visibility === 'OPEN';
+
+    const canManageMembers = await can(userId, globalRole, workspaceId, 'MANAGE_MEMBERS');
+
+    return res.json({
+      owner: {
+        userId: ws.owner.id,
+        email: ws.owner.email,
+        fullName: ws.owner.fullName,
+      },
+      managers,
+      members,
+      guests: {
+        everyone: guestsEveryone,
+        named: namedGuests,
+      },
+      visibility: ws.visibility,
+      meta: {
+        canManageMembers,
+        canTransferOwnership:
+          isSystemAdmin(globalRole) ||
+          isAdmin(globalRole) ||
+          ws.ownerUserId === userId,
+      },
+    });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('List members error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET /api/workspaces/:id/members/directory-search?q=&take=
+router.get('/:id/members/directory-search', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertCan(userId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const takeRaw = Number(req.query.take);
+    const take = Number.isFinite(takeRaw) ? Math.min(Math.max(takeRaw, 1), 50) : 20;
+
+    const ws = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        ownerUserId: true,
+        memberships: { select: { userId: true } },
+      },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+
+    const excluded = new Set<string>([ws.ownerUserId, ...ws.memberships.map((m) => m.userId)]);
+    const excludedIds = [...excluded];
+
+    const users = await prisma.user.findMany({
+      where:
+        q.length < 1
+          ? {
+              id: { notIn: excludedIds },
+            }
+          : {
+              id: { notIn: excludedIds },
+              OR: [
+                { email: { contains: q, mode: 'insensitive' } },
+                { fullName: { contains: q, mode: 'insensitive' } },
+              ],
+            },
+      select: { id: true, email: true, fullName: true },
+      orderBy: { email: 'asc' },
+      take,
+    });
+
+    return res.json({
+      items: users.map((u) => ({ id: u.id, email: u.email, fullName: u.fullName })),
+    });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Directory search error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET /api/workspaces/:id/members/:userId/removal-impact
+router.get('/:id/members/:userId/removal-impact', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const targetUserId = req.params.userId;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+    await assertManagerMayTouchTargetMembership(actorId, globalRole, workspaceId, targetUserId);
+
+    const ws = await loadWorkspaceGate(workspaceId);
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+    if (targetUserId === ws.ownerUserId) {
+      return res.status(400).json({ success: false, message: 'Cannot remove the workspace owner' });
+    }
+
+    const membership = await prisma.workspaceMembership.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
+      select: { role: true },
+    });
+    if (!membership || !['GUEST', 'MEMBER', 'MANAGER'].includes(membership.role)) {
+      return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    const [assignedActivityCount, reportedActivityCount] = await Promise.all([
+      prisma.activity.count({
+        where: { workspaceId, assigneeId: targetUserId },
+      }),
+      prisma.activity.count({
+        where: { workspaceId, reporterId: targetUserId },
+      }),
+    ]);
+
+    return res.json({
+      assignedActivityCount,
+      reportedActivityCount,
+    });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Member removal impact error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET /api/workspaces/:id/ownership/transfer-candidates?q=
+router.get('/:id/ownership/transfer-candidates', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertCanTransferOwnership(actorId, globalRole, workspaceId);
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+    const ws = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        ownerUserId: true,
+        memberships: {
+          where: { role: 'MANAGER' },
+          select: {
+            userId: true,
+            user: { select: { id: true, email: true, fullName: true, globalRole: true } },
+          },
+        },
+      },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+
+    const byId = new Map<string, { id: string; email: string; fullName: string | null }>();
+
+    for (const m of ws.memberships) {
+      if (m.userId === ws.ownerUserId) continue;
+      byId.set(m.user.id, { id: m.user.id, email: m.user.email, fullName: m.user.fullName });
+    }
+
+    const admins = await prisma.user.findMany({
+      where: {
+        globalRole: { in: ['ADMIN', 'SYSTEM_ADMIN'] },
+        NOT: { id: ws.ownerUserId },
+      },
+      select: { id: true, email: true, fullName: true },
+      orderBy: { email: 'asc' },
+      take: 200,
+    });
+    for (const u of admins) {
+      byId.set(u.id, { id: u.id, email: u.email, fullName: u.fullName });
+    }
+
+    let users = [...byId.values()];
+    if (q.length > 0) {
+      users = users.filter(
+        (u) =>
+          u.email.toLowerCase().includes(q) ||
+          (u.fullName && u.fullName.toLowerCase().includes(q)),
+      );
+    }
+
+    return res.json({ users });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Transfer candidates error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// POST /api/workspaces/:id/members
+router.post('/:id/members', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const { userId: newMemberId, role } = req.body as { userId?: string; role?: WorkspaceRole };
+
+    if (!newMemberId || typeof newMemberId !== 'string') {
+      return res.status(400).json({ success: false, message: 'userId is required' });
+    }
+
+    const parsed = parseMembershipRole(role);
+    const desiredRole: WorkspaceRole = parsed ?? 'MEMBER';
+
+    await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+
+    const ws = await loadWorkspaceGate(workspaceId);
+    if (!ws) return res.status(404).json({ success: false, message: 'Workspace not found' });
+    assertActiveWorkspace(ws.lifecycleStatus);
+
+    if (newMemberId === ws.ownerUserId) {
+      return res.status(400).json({ success: false, message: 'Owner is not added via membership' });
+    }
+
+    if (desiredRole === 'MANAGER' && (await isExplicitNonOwnerManager(actorId, globalRole, workspaceId))) {
+      return res.status(403).json({ success: false, message: 'Managers may only add members or guests (not managers)' });
+    }
+
+    const userExists = await prisma.user.findUnique({ where: { id: newMemberId }, select: { id: true } });
+    if (!userExists) {
+      return res.status(400).json({ success: false, message: 'Unknown user' });
+    }
+
+    try {
+      await prisma.workspaceMembership.create({
+        data: {
+          workspaceId,
+          userId: newMemberId,
+          role: desiredRole,
+          createdBy: actorId,
+        },
+      });
+    } catch (e: any) {
+      if (e?.code === 'P2002') {
+        return res.status(409).json({ success: false, message: 'User is already a member of this workspace' });
+      }
+      throw e;
+    }
+
+    return res.status(201).json({ success: true });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Add member error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// POST /api/workspaces/:id/members/batch
+router.post('/:id/members/batch', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const { userIds, role } = req.body as { userIds?: unknown; role?: WorkspaceRole };
+
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'userIds must be a non-empty array' });
+    }
+    const ids = [...new Set(userIds.filter((x): x is string => typeof x === 'string' && x.length > 0))];
+    if (ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'userIds must contain valid strings' });
+    }
+
+    const parsed = parseMembershipRole(role);
+    const desiredRole: WorkspaceRole = parsed ?? 'MEMBER';
+
+    await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+
+    const ws = await loadWorkspaceGate(workspaceId);
+    if (!ws) return res.status(404).json({ success: false, message: 'Workspace not found' });
+    assertActiveWorkspace(ws.lifecycleStatus);
+
+    if (desiredRole === 'MANAGER' && (await isExplicitNonOwnerManager(actorId, globalRole, workspaceId))) {
+      return res.status(403).json({ success: false, message: 'Managers may only add members or guests (not managers)' });
+    }
+
+    const existingUsers = await prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
+    });
+    if (existingUsers.length !== ids.length) {
+      return res.status(400).json({ success: false, message: 'One or more user ids are unknown' });
+    }
+
+    let created = 0;
+    let skipped = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const newMemberId of ids) {
+        if (newMemberId === ws.ownerUserId) {
+          skipped += 1;
+          continue;
+        }
+        try {
+          await tx.workspaceMembership.create({
+            data: {
+              workspaceId,
+              userId: newMemberId,
+              role: desiredRole,
+              createdBy: actorId,
+            },
+          });
+          created += 1;
+        } catch (e: any) {
+          if (e?.code === 'P2002') {
+            skipped += 1;
+          } else {
+            throw e;
+          }
+        }
+      }
+    });
+
+    return res.status(201).json({ success: true, created, skipped });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Batch add members error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// PATCH /api/workspaces/:id/members/:userId
+router.patch('/:id/members/:userId', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const targetUserId = req.params.userId;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const { role } = req.body as { role?: WorkspaceRole };
+
+    const nextRole = parseMembershipRole(role);
+    if (!nextRole) {
+      return res.status(400).json({ success: false, message: 'role must be GUEST, MEMBER, or MANAGER' });
+    }
+
+    await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+    await assertManagerMayTouchTargetMembership(actorId, globalRole, workspaceId, targetUserId);
+
+    const ws = await loadWorkspaceGate(workspaceId);
+    if (!ws) return res.status(404).json({ success: false, message: 'Workspace not found' });
+    assertActiveWorkspace(ws.lifecycleStatus);
+
+    if (targetUserId === ws.ownerUserId) {
+      return res.status(400).json({ success: false, message: 'Cannot change role of the workspace owner' });
+    }
+
+    if (nextRole === 'MANAGER' && (await isExplicitNonOwnerManager(actorId, globalRole, workspaceId))) {
+      return res.status(403).json({ success: false, message: 'Managers cannot assign the MANAGER role' });
+    }
+
+    const updated = await prisma.workspaceMembership.updateMany({
+      where: { workspaceId, userId: targetUserId, role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+      data: { role: nextRole },
+    });
+    if (updated.count === 0) {
+      return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    return res.json({ success: true });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Patch member error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// DELETE /api/workspaces/:id/members/:userId
+router.delete('/:id/members/:userId', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const targetUserId = req.params.userId;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
+    await assertManagerMayTouchTargetMembership(actorId, globalRole, workspaceId, targetUserId);
+
+    const ws = await loadWorkspaceGate(workspaceId);
+    if (!ws) return res.status(404).json({ success: false, message: 'Workspace not found' });
+    assertActiveWorkspace(ws.lifecycleStatus);
+
+    if (targetUserId === ws.ownerUserId) {
+      return res.status(400).json({ success: false, message: 'Cannot remove the workspace owner' });
+    }
+
+    const del = await prisma.workspaceMembership.deleteMany({
+      where: { workspaceId, userId: targetUserId, role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+    });
+    if (del.count === 0) {
+      return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    return res.json({ success: true });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Remove member error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// POST /api/workspaces/:id/ownership/transfer
+router.post('/:id/ownership/transfer', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const actorId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const { newOwnerUserId } = req.body as { newOwnerUserId?: string };
+
+    if (!newOwnerUserId || typeof newOwnerUserId !== 'string') {
+      return res.status(400).json({ success: false, message: 'newOwnerUserId is required' });
+    }
+
+    await assertCanTransferOwnership(actorId, globalRole, workspaceId);
+
+    const newUser = await prisma.user.findUnique({
+      where: { id: newOwnerUserId },
+      select: { id: true, globalRole: true },
+    });
+    if (!newUser) {
+      return res.status(400).json({ success: false, message: 'Unknown user' });
+    }
+
+    const ws = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { ownerUserId: true, lifecycleStatus: true },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+    try {
+      assertActiveWorkspace(ws.lifecycleStatus);
+    } catch (e) {
+      if (sendAuthzError(res, e)) return;
+      throw e;
+    }
+
+    const oldOwnerId = ws.ownerUserId;
+    if (oldOwnerId === newOwnerUserId) {
+      return res.status(400).json({ success: false, message: 'User is already the workspace owner' });
+    }
+
+    const newOwnerMembership = await prisma.workspaceMembership.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: newOwnerUserId } },
+      select: { role: true },
+    });
+    const gr = newUser.globalRole as string | undefined;
+    const isGlobalPrivileged = isAdmin(gr) || isSystemAdmin(gr);
+    const isWorkspaceManager = newOwnerMembership?.role === 'MANAGER';
+    if (!isGlobalPrivileged && !isWorkspaceManager) {
+      return res.status(400).json({
+        success: false,
+        message: 'New owner must be a workspace manager or an instance administrator',
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workspace.update({
+        where: { id: workspaceId },
+        data: { ownerUserId: newOwnerUserId },
+      });
+
+      await tx.workspaceMembership.deleteMany({
+        where: { workspaceId, userId: newOwnerUserId },
+      });
+
+      const oldRow = await tx.workspaceMembership.findUnique({
+        where: { workspaceId_userId: { workspaceId, userId: oldOwnerId } },
+      });
+      if (!oldRow) {
+        await tx.workspaceMembership.create({
+          data: {
+            workspaceId,
+            userId: oldOwnerId,
+            role: 'MANAGER',
+            createdBy: actorId,
+          },
+        });
+      } else if (oldRow.role === 'MEMBER') {
+        await tx.workspaceMembership.update({
+          where: { workspaceId_userId: { workspaceId, userId: oldOwnerId } },
+          data: { role: 'MANAGER' },
+        });
+      }
+    });
+
+    return res.json({ success: true });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('Ownership transfer error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+export default router;

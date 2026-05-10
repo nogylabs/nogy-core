@@ -4,8 +4,22 @@ import { getWorkspaceTemplate } from '../../../platform/config/workspace-templat
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
 import { ensureDefaultMatrixForWorkspace } from '../../../platform/seeding/seeds/workspace-permission-matrix.seed.js';
+import {
+  assertCan,
+  assertWorkspaceReadable,
+  listDiscoverableWorkspaceIds,
+} from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
 const router = Router();
+
+function sendAuthzError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
 
 async function resolveOwnerUserId(preferredUserId?: string | null): Promise<string> {
   if (preferredUserId) return preferredUserId;
@@ -16,10 +30,19 @@ async function resolveOwnerUserId(preferredUserId?: string | null): Promise<stri
   return fallback.id;
 }
 
-// Get all workspaces (for now, return all - TODO: filter by user membership)
-router.get('/', async (req, res) => {
+// Get all workspaces — NG-044 discovery filter (omit PRIVATE / non-member)
+router.get('/', async (req: any, res) => {
   try {
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
+    const discoverableIds = await listDiscoverableWorkspaceIds(userId, globalRole);
+    if (discoverableIds.length === 0) {
+      return res.json([]);
+    }
+
     const rows = await prisma.workspace.findMany({
+      where: { id: { in: discoverableIds } },
       select: {
         id: true,
         name: true,
@@ -55,7 +78,7 @@ router.get('/', async (req, res) => {
 
     const workspaces = rows.map(({ memberships, ...w }) => ({
       ...w,
-      administrator: memberships[0]?.user ?? null,
+      owner: memberships[0]?.user ?? null,
     }));
 
     res.json(workspaces);
@@ -66,15 +89,18 @@ router.get('/', async (req, res) => {
 });
 
 // Create new workspace
-router.post('/', async (req, res) => {
+router.post('/', async (req: any, res) => {
   try {
-    const { name, key, type, description, parentId, administratorId, visibility } = req.body as {
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
+    const { name, key, type, description, parentId, ownerId, visibility } = req.body as {
       name?: string;
       key?: string;
       type?: string;
       description?: string;
       parentId?: string;
-      administratorId?: string;
+      ownerId?: string;
       /** NG-088 — OPEN | PRIVATE; defaults OPEN */
       visibility?: 'OPEN' | 'PRIVATE';
     };
@@ -109,13 +135,19 @@ router.post('/', async (req, res) => {
       if (!parent) {
         return res.status(404).json({ success: false, message: 'Parent workspace not found' });
       }
+      try {
+        await assertWorkspaceReadable(userId, globalRole, parentId);
+      } catch (err) {
+        if (sendAuthzError(res, err)) return;
+        throw err;
+      }
       path = `${parent.path}/${key.toLowerCase()}`;
       rootId = parent.rootId || parent.id;
     }
 
     const workspaceType = (type as any) || 'DEVELOPMENT';
 
-    const ownerUserId = await resolveOwnerUserId(administratorId ?? undefined);
+    const ownerUserId = await resolveOwnerUserId(ownerId ?? undefined);
 
     const visibilityEnum =
       visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
@@ -135,14 +167,14 @@ router.post('/', async (req, res) => {
       },
     });
 
-    if (administratorId) {
+    if (ownerId) {
       await prisma.workspaceMembership.upsert({
         where: {
-          workspaceId_userId: { workspaceId: workspace.id, userId: administratorId },
+          workspaceId_userId: { workspaceId: workspace.id, userId: ownerId },
         },
         create: {
           workspaceId: workspace.id,
-          userId: administratorId,
+          userId: ownerId,
           role: 'MANAGER',
         },
         update: { role: 'MANAGER' },
@@ -204,10 +236,12 @@ router.post('/', async (req, res) => {
 });
 
 // Get workspace by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req: any, res) => {
   try {
     const { id } = req.params;
-    
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
     const workspace = await prisma.workspace.findUnique({
       where: { id },
       select: {
@@ -238,10 +272,17 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
+    try {
+      await assertWorkspaceReadable(userId, globalRole, id);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
     const { memberships, ...rest } = workspace;
     res.json({
       ...rest,
-      administrator: memberships[0]?.user ?? null,
+      owner: memberships[0]?.user ?? null,
     });
   } catch (error) {
     console.error('Get workspace error:', error);
@@ -250,15 +291,24 @@ router.get('/:id', async (req, res) => {
 });
 
 // Update workspace
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', async (req: any, res) => {
   try {
     const { id } = req.params;
-    const { name, key, description, parentId, administratorId, visibility, lifecycleStatus } = req.body as {
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
+    try {
+      await assertCan(userId, globalRole, id, 'CONFIGURE_WORKSPACE', { directResource: true });
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+    const { name, key, description, parentId, ownerId, visibility, lifecycleStatus } = req.body as {
       name?: string;
       key?: string;
       description?: string;
       parentId?: string | null;
-      administratorId?: string;
+      ownerId?: string;
       visibility?: 'OPEN' | 'PRIVATE';
       lifecycleStatus?: 'ACTIVE' | 'ARCHIVED';
     };
@@ -358,7 +408,7 @@ router.patch('/:id', async (req, res) => {
 
     if (
       Object.keys(updateData).length === 0 &&
-      administratorId === undefined &&
+      ownerId === undefined &&
       visibility === undefined &&
       lifecycleStatus === undefined
     ) {
@@ -377,7 +427,7 @@ router.patch('/:id', async (req, res) => {
           })
         : existing;
 
-    if (administratorId !== undefined) {
+    if (ownerId !== undefined) {
       await prisma.$transaction(async (tx) => {
         const prevSlot = await tx.workspaceMembership.findFirst({
           where: { workspaceId: id, role: 'MANAGER' },
@@ -387,12 +437,12 @@ router.patch('/:id', async (req, res) => {
         if (prevSlot) {
           await tx.workspaceMembership.delete({ where: { id: prevSlot.id } });
         }
-        if (administratorId) {
+        if (ownerId) {
           await tx.workspaceMembership.upsert({
             where: {
-              workspaceId_userId: { workspaceId: id, userId: administratorId },
+              workspaceId_userId: { workspaceId: id, userId: ownerId },
             },
-            create: { workspaceId: id, userId: administratorId, role: 'MANAGER' },
+            create: { workspaceId: id, userId: ownerId, role: 'MANAGER' },
             update: { role: 'MANAGER' },
           });
         }
@@ -411,9 +461,18 @@ router.patch('/:id', async (req, res) => {
 });
 
 // Delete workspace
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', async (req: any, res) => {
   try {
     const { id } = req.params;
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
+    try {
+      await assertCan(userId, globalRole, id, 'CONFIGURE_WORKSPACE', { directResource: true });
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
 
     // Check if workspace has children
     const children = await prisma.workspace.count({
@@ -442,7 +501,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // Get available screen schemes for workspace
-router.get('/:id/screen-schemes', async (req, res) => {
+router.get('/:id/screen-schemes', async (req: any, res) => {
   try {
     const { id } = req.params;
 
@@ -453,6 +512,13 @@ router.get('/:id/screen-schemes', async (req, res) => {
 
     if (!workspace) {
       return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
     }
 
     const screenSchemes = await prisma.screenScheme.findMany({
@@ -486,7 +552,7 @@ router.get('/:id/screen-schemes', async (req, res) => {
 });
 
 // Get workspace schemes configuration (current schemes with details)
-router.get('/:id/schemes', async (req, res) => {
+router.get('/:id/schemes', async (req: any, res) => {
   try {
     const { id } = req.params;
 
@@ -601,6 +667,13 @@ router.get('/:id/schemes', async (req, res) => {
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
     res.json({
       screenScheme: workspace.screenScheme,
       activityTypeScheme: workspace.screenScheme?.activityTypeScheme || null,
@@ -615,10 +688,19 @@ router.get('/:id/schemes', async (req, res) => {
 });
 
 // Update workspace schemes configuration
-router.put('/:id/schemes', async (req, res) => {
+router.put('/:id/schemes', async (req: any, res) => {
   try {
     const { id } = req.params;
     const { screenSchemeId, activityFlowSchemaId, activityTypeSchemeId, fieldSchemeId } = req.body;
+
+    try {
+      await assertCan(req.user.userId, req.user.globalRole, id, 'CONFIGURE_WORKSPACE', {
+        directResource: true,
+      });
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
 
     console.log('PUT /api/workspaces/:id/schemes - Request body:', req.body);
     

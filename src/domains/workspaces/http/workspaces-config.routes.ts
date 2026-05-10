@@ -1,13 +1,29 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
-import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
 const router = Router();
 
+function sendAuthz(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ success: false, message: err.message });
+    return true;
+  }
+  return false;
+}
+
 // Get workspace preferences
-router.get('/:id/preferences', authenticateToken, async (req, res) => {
+router.get('/:id/preferences', async (req: any, res) => {
   try {
     const { id } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const preferences = await prisma.workspacePreference.findMany({
       where: { workspaceId: id },
@@ -30,10 +46,22 @@ router.get('/:id/preferences', authenticateToken, async (req, res) => {
 });
 
 // Update workspace preferences
-router.patch('/:id/preferences', authenticateToken, async (req, res) => {
+router.patch('/:id/preferences', async (req: any, res) => {
   try {
     const { id } = req.params;
     const { preferenceType, preferenceValue } = req.body;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
+
+    const mayEdit = await can(req.user.userId, req.user.globalRole, id, 'EDIT_ACTIVITIES');
+    if (!mayEdit) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
 
     if (!preferenceType) {
       return res.status(400).json({ error: 'preferenceType is required' });
@@ -74,9 +102,16 @@ function statusIdsFromColumnMappings(columns: { statusMappings: { statusId: stri
 }
 
 // GET /api/workspaces/:workspaceId/boards - Get all boards for a workspace
-router.get('/:workspaceId/boards', authenticateToken, async (req, res) => {
+router.get('/:workspaceId/boards', async (req: any, res) => {
   try {
     const { workspaceId } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: workspaceId },
@@ -155,9 +190,16 @@ router.get('/:workspaceId/boards', authenticateToken, async (req, res) => {
 });
 
 // GET /api/workspaces/:workspaceId/workflow-statuses - Get all unique statuses from workflows
-router.get('/:workspaceId/workflow-statuses', authenticateToken, async (req, res) => {
+router.get('/:workspaceId/workflow-statuses', async (req: any, res) => {
   try {
     const { workspaceId } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
 
     // Load assigned flows for this workspace's flow schema
     const schema = await prisma.workspace.findUnique({
