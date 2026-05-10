@@ -2,7 +2,7 @@
 export class WorkspaceAuthzError extends Error {
   constructor(
     message: string,
-    public readonly statusCode: 403 | 404 = 403
+    public readonly statusCode: 400 | 403 | 404 = 403
   ) {
     super(message);
     this.name = 'WorkspaceAuthzError';

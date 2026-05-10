@@ -4,10 +4,15 @@ import { getWorkspaceTemplate } from '../../../platform/config/workspace-templat
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
 import { ensureDefaultMatrixForWorkspace } from '../../../platform/seeding/seeds/workspace-permission-matrix.seed.js';
+import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import {
   assertCan,
+  assertCanPurgeWorkspace,
+  assertCanRestoreWorkspace,
   assertWorkspaceReadable,
   listDiscoverableWorkspaceIds,
+  listWorkspaceIdsForGovernanceListing,
+  type GovernanceLifecycleFilter,
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
@@ -15,7 +20,8 @@ const router = Router();
 
 function sendAuthzError(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {
-    res.status(err.statusCode).json({ success: false, message: err.message });
+    const code = err.statusCode === 404 ? 404 : err.statusCode === 400 ? 400 : 403;
+    res.status(code).json({ success: false, message: err.message });
     return true;
   }
   return false;
@@ -30,56 +36,95 @@ async function resolveOwnerUserId(preferredUserId?: string | null): Promise<stri
   return fallback.id;
 }
 
-// Get all workspaces — NG-044 discovery filter (omit PRIVATE / non-member)
+function parseGovernanceLifecycleQuery(req: any): GovernanceLifecycleFilter | null {
+  const raw = String(req.query?.lifecycle ?? '').toLowerCase();
+  if (raw === 'all' || raw === 'active' || raw === 'archived') {
+    return raw === 'all' ? 'ALL' : raw === 'active' ? 'ACTIVE' : 'ARCHIVED';
+  }
+  return null;
+}
+
+// Get all workspaces — NG-044 discovery filter; NG-091 governance ?lifecycle= for admins
 router.get('/', async (req: any, res) => {
   try {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
 
-    const discoverableIds = await listDiscoverableWorkspaceIds(userId, globalRole);
-    if (discoverableIds.length === 0) {
+    const governanceLifecycle = parseGovernanceLifecycleQuery(req);
+    const isGovernanceList =
+      Boolean(governanceLifecycle) && (isSystemAdmin(globalRole) || isAdmin(globalRole));
+    const ids = isGovernanceList
+      ? await listWorkspaceIdsForGovernanceListing(userId, globalRole, governanceLifecycle!)
+      : await listDiscoverableWorkspaceIds(userId, globalRole);
+    if (ids.length === 0) {
       return res.json([]);
     }
 
-    const rows = await prisma.workspace.findMany({
-      where: { id: { in: discoverableIds } },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        type: true,
-        parentId: true,
-        parent: { select: { id: true, name: true } },
-        path: true,
-        description: true,
-        createdAt: true,
-        updatedAt: true,
-        _count: {
-          select: {
-            activities: true,
-            memberships: true,
-          },
+    const baseSelect = {
+      id: true,
+      name: true,
+      slug: true,
+      type: true,
+      parentId: true,
+      parent: { select: { id: true, name: true } },
+      path: true,
+      description: true,
+      createdAt: true,
+      updatedAt: true,
+      _count: {
+        select: {
+          activities: true,
+          memberships: true,
+          boards: true,
         },
-        ownerUserId: true,
-        visibility: true,
-        lifecycleStatus: true,
-        memberships: {
-          where: { role: 'MANAGER' },
-          take: 1,
-          select: {
-            user: {
-              select: { id: true, fullName: true, email: true },
-            },
+      },
+      ownerUserId: true,
+      visibility: true,
+      lifecycleStatus: true,
+      memberships: {
+        where: { role: 'MANAGER' },
+        take: 1,
+        select: {
+          user: {
+            select: { id: true, fullName: true, email: true },
           },
         },
       },
+    } as const;
+
+    const rows = await prisma.workspace.findMany({
+      where: { id: { in: ids } },
+      select: isGovernanceList
+        ? {
+            ...baseSelect,
+            activityTypeScheme: { select: { id: true, name: true } },
+            screenScheme: { select: { id: true, name: true } },
+            activityFlowSchema: { select: { id: true, name: true } },
+          }
+        : baseSelect,
       orderBy: { createdAt: 'asc' },
     });
 
-    const workspaces = rows.map(({ memberships, ...w }) => ({
-      ...w,
-      owner: memberships[0]?.user ?? null,
-    }));
+    const workspaces = rows.map((row: any) => {
+      const { memberships, activityTypeScheme, screenScheme, activityFlowSchema, ...w } = row;
+      return {
+        ...w,
+        owner: memberships[0]?.user ?? null,
+        ...(isGovernanceList
+          ? {
+              linkedSchemes: {
+                activityTypeScheme: activityTypeScheme
+                  ? { id: activityTypeScheme.id, name: activityTypeScheme.name }
+                  : null,
+                screenScheme: screenScheme ? { id: screenScheme.id, name: screenScheme.name } : null,
+                activityFlowSchema: activityFlowSchema
+                  ? { id: activityFlowSchema.id, name: activityFlowSchema.name }
+                  : null,
+              },
+            }
+          : {}),
+      };
+    });
 
     res.json(workspaces);
   } catch (error) {
@@ -297,12 +342,6 @@ router.patch('/:id', async (req: any, res) => {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
 
-    try {
-      await assertCan(userId, globalRole, id, 'CONFIGURE_WORKSPACE', { directResource: true });
-    } catch (err) {
-      if (sendAuthzError(res, err)) return;
-      throw err;
-    }
     const { name, key, description, parentId, ownerId, visibility, lifecycleStatus } = req.body as {
       name?: string;
       key?: string;
@@ -316,6 +355,40 @@ router.patch('/:id', async (req: any, res) => {
     const existing = await prisma.workspace.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+
+    const restoring =
+      lifecycleStatus === 'ACTIVE' && existing.lifecycleStatus === 'ARCHIVED';
+    const archiving =
+      lifecycleStatus === 'ARCHIVED' && existing.lifecycleStatus === 'ACTIVE';
+
+    if (restoring) {
+      try {
+        await assertCanRestoreWorkspace(userId, globalRole, id);
+      } catch (err) {
+        if (sendAuthzError(res, err)) return;
+        throw err;
+      }
+      const hasOtherUpdates =
+        name !== undefined ||
+        key !== undefined ||
+        description !== undefined ||
+        parentId !== undefined ||
+        ownerId !== undefined ||
+        visibility !== undefined;
+      if (hasOtherUpdates) {
+        return res.status(400).json({
+          success: false,
+          message: 'Restore may not be combined with other workspace updates in one request',
+        });
+      }
+    } else {
+      try {
+        await assertCan(userId, globalRole, id, 'CONFIGURE_WORKSPACE', { directResource: true });
+      } catch (err) {
+        if (sendAuthzError(res, err)) return;
+        throw err;
+      }
     }
 
     const finalSlug = key !== undefined ? key : existing.slug;
@@ -419,6 +492,7 @@ router.patch('/:id', async (req: any, res) => {
       });
     }
 
+    const prevLifecycle = existing.lifecycleStatus;
     const workspace =
       Object.keys(updateData).length > 0
         ? await prisma.workspace.update({
@@ -426,6 +500,29 @@ router.patch('/:id', async (req: any, res) => {
             data: updateData,
           })
         : existing;
+
+    if (updateData.lifecycleStatus && prevLifecycle !== workspace.lifecycleStatus) {
+      const action =
+        workspace.lifecycleStatus === 'ARCHIVED'
+          ? 'WORKSPACE_ARCHIVED'
+          : workspace.lifecycleStatus === 'ACTIVE'
+            ? 'WORKSPACE_RESTORED'
+            : 'WORKSPACE_LIFECYCLE_CHANGED';
+      await prisma.auditLog.create({
+        data: {
+          actorId: userId,
+          action,
+          targetType: 'WORKSPACE',
+          targetId: id,
+          data: {
+            previousLifecycle: prevLifecycle,
+            nextLifecycle: workspace.lifecycleStatus,
+            name: existing.name,
+            slug: existing.slug,
+          },
+        },
+      });
+    }
 
     if (ownerId !== undefined) {
       await prisma.$transaction(async (tx) => {
@@ -460,7 +557,7 @@ router.patch('/:id', async (req: any, res) => {
   }
 });
 
-// Delete workspace
+// Delete workspace — NG-091 permanent purge (ARCHIVED only; ADMIN + SYSTEM_ADMIN)
 router.delete('/:id', async (req: any, res) => {
   try {
     const { id } = req.params;
@@ -468,31 +565,65 @@ router.delete('/:id', async (req: any, res) => {
     const globalRole = req.user.globalRole;
 
     try {
-      await assertCan(userId, globalRole, id, 'CONFIGURE_WORKSPACE', { directResource: true });
+      await assertCanPurgeWorkspace(userId, globalRole, id);
     } catch (err) {
       if (sendAuthzError(res, err)) return;
       throw err;
     }
 
-    // Check if workspace has children
+    const ws = await prisma.workspace.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        lifecycleStatus: true,
+      },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+    if (ws.lifecycleStatus !== 'ARCHIVED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Only archived workspaces can be permanently deleted',
+      });
+    }
+
     const children = await prisma.workspace.count({
       where: { parentId: id },
     });
 
     if (children > 0) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'Cannot delete workspace with child workspaces' 
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot delete workspace with child workspaces',
       });
     }
 
-    await prisma.workspace.delete({
-      where: { id },
+    await prisma.$transaction(async (tx) => {
+      await tx.auditLog.create({
+        data: {
+          actorId: userId,
+          action: 'WORKSPACE_PURGED',
+          targetType: 'WORKSPACE',
+          targetId: id,
+          data: {
+            previousLifecycle: ws.lifecycleStatus,
+            name: ws.name,
+            slug: ws.slug,
+          },
+        },
+      });
+      await tx.favorite.deleteMany({
+        where: { targetType: 'WORKSPACE', targetId: id },
+      });
+      await tx.workspace.delete({ where: { id } });
     });
 
     res.json({
       success: true,
-      message: 'Workspace deleted successfully',
+      message: 'Workspace permanently deleted',
     });
   } catch (error) {
     console.error('Delete workspace error:', error);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import prisma from '../../../platform/persistence/prisma.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import {
   assertWorkspaceReadable,
@@ -26,23 +27,33 @@ router.get('/:id/capabilities', async (req: any, res) => {
 
     await assertWorkspaceReadable(userId, globalRole, workspaceId);
 
+    const gate = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { lifecycleStatus: true },
+    });
+    const archived = gate?.lifecycleStatus === 'ARCHIVED';
+
     if (isSystemAdmin(globalRole) || isAdmin(globalRole)) {
       return res.json({
+        lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
         canAccessWorkspaceSettings: true,
-        canConfigureWorkspace: true,
-        canManageBoards: true,
+        canConfigureWorkspace: !archived,
+        canManageBoards: !archived,
       });
     }
 
     const effective = await getEffectiveWorkspaceRole(userId, globalRole, workspaceId);
     const canAccessWorkspaceSettings = effective !== 'NONE' && effective !== 'WORKSPACE_GUEST_IMPLICIT';
 
-    const [canConfigureWorkspace, canManageBoards] = await Promise.all([
-      can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
-      can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
-    ]);
+    const [canConfigureWorkspace, canManageBoards] = archived
+      ? [false, false]
+      : await Promise.all([
+          can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
+          can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
+        ]);
 
     return res.json({
+      lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
       canAccessWorkspaceSettings,
       canConfigureWorkspace,
       canManageBoards,

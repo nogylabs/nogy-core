@@ -188,3 +188,72 @@ export async function assertWorkspaceReadable(
     throw new WorkspaceAuthzError('Access denied', 403);
   }
 }
+
+export type GovernanceLifecycleFilter = 'ALL' | 'ACTIVE' | 'ARCHIVED';
+
+/** Admin/system-admin listing for governance UIs (includes ARCHIVED). Others → discoverable ACTIVE only (NG-091). */
+export async function listWorkspaceIdsForGovernanceListing(
+  userId: string,
+  globalRole: GlobalRole,
+  lifecycle: GovernanceLifecycleFilter
+): Promise<string[]> {
+  if (isSystemAdmin(globalRole) || isAdmin(globalRole)) {
+    const where =
+      lifecycle === 'ALL'
+        ? {}
+        : { lifecycleStatus: lifecycle === 'ACTIVE' ? ('ACTIVE' as const) : ('ARCHIVED' as const) };
+    const rows = await prisma.workspace.findMany({
+      where,
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((r) => r.id);
+  }
+  return listDiscoverableWorkspaceIds(userId, globalRole);
+}
+
+/** Restore ARCHIVED → ACTIVE: Owner or INSTANCE_ADMIN / INSTANCE_SYSTEM_ADMIN (NG-091 Critical 4). */
+export async function assertCanRestoreWorkspace(
+  userId: string,
+  globalRole: GlobalRole,
+  workspaceId: string
+): Promise<void> {
+  const ws = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { lifecycleStatus: true, ownerUserId: true },
+  });
+  if (!ws) {
+    throw new WorkspaceAuthzError('Workspace not found', 404);
+  }
+  if (ws.lifecycleStatus !== 'ARCHIVED') {
+    throw new WorkspaceAuthzError('Workspace is not archived', 400);
+  }
+  if (isSystemAdmin(globalRole) || isAdmin(globalRole)) {
+    return;
+  }
+  if (ws.ownerUserId === userId) {
+    return;
+  }
+  throw new WorkspaceAuthzError('Access denied', 403);
+}
+
+/** Permanent delete: ADMIN + SYSTEM_ADMIN only; workspace must already be ARCHIVED (NG-091 Q91.1). */
+export async function assertCanPurgeWorkspace(
+  userId: string,
+  globalRole: GlobalRole,
+  workspaceId: string
+): Promise<void> {
+  if (!isSystemAdmin(globalRole) && !isAdmin(globalRole)) {
+    throw new WorkspaceAuthzError('Access denied', 403);
+  }
+  const ws = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { lifecycleStatus: true },
+  });
+  if (!ws) {
+    throw new WorkspaceAuthzError('Workspace not found', 404);
+  }
+  if (ws.lifecycleStatus !== 'ARCHIVED') {
+    throw new WorkspaceAuthzError('Only archived workspaces can be permanently deleted', 400);
+  }
+}
