@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
-import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
+import { assertWorkspaceReadable, listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { activityRowSelect } from '../shared/activity-row-select.js';
 import { cursorWhere, decodeCursor, encodeCursor } from '../shared/cursor.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
 import { clampPageSize, parseCsv, parseSort } from '../shared/query-params.js';
+import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
+import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
 
 const router = Router();
 
@@ -17,24 +19,20 @@ router.get('/options', authenticateToken, async (req, res) => {
     const userId = (req as any).user.userId as string;
     const globalRole = (req as any).user.globalRole as string | undefined;
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
+    const scopeIds = parseCsv(req.query.workspaceIds);
+    const allowed = new Set(discoverable);
+    const workspaceScope =
+      scopeIds.length > 0 ? scopeIds.filter((id) => allowed.has(id)) : discoverable;
 
     const [workspaces, users, statuses, allTypes] = await Promise.all([
-      discoverable.length
+      workspaceScope.length
         ? prisma.workspace.findMany({
-            where: { id: { in: discoverable } },
+            where: { id: { in: workspaceScope } },
             select: { id: true, slug: true, name: true, type: true },
             orderBy: { name: 'asc' },
           })
         : Promise.resolve([]),
-      discoverable.length
-        ? prisma.user.findMany({
-            where: { memberships: { some: { workspaceId: { in: discoverable } } } },
-            // Bounded list only. Evolve to autocomplete if needed.
-            select: { id: true, email: true, fullName: true },
-            orderBy: { createdAt: 'desc' },
-            take: 250,
-          })
-        : Promise.resolve([]),
+      workspaceScope.length ? fetchSearchOptionsUsersForWorkspaces(workspaceScope) : Promise.resolve([]),
       prisma.activityStatus.findMany({
         select: { key: true, name: true, category: true, color: true },
         orderBy: { createdAt: 'asc' },
@@ -72,7 +70,7 @@ router.get('/options', authenticateToken, async (req, res) => {
           kind: 'discoverable-workspaces',
           note: 'NG-089: same predicate as workspace lists / activity query / home (OPEN + membership + owner; ARCHIVED excluded)',
         },
-        users: { bounded: true, take: 250 },
+        users: { bounded: true, take: 250, policy: 'NG-095-B2: MEMBER|MANAGER+Owner+ADMIN|SYSTEM_ADMIN, tier sort' },
         typesSource: { kind: 'catalogue' },
       },
     });
@@ -179,52 +177,25 @@ router.get('/', authenticateToken, async (req, res) => {
   }
 });
 
-// GET /api/search/export?format=csv
-router.get('/export', authenticateToken, async (req, res) => {
+// NG-095: POST /api/search/export — selection-only CSV (`{ "ids": string[] }` activity UUIDs).
+// GET /api/search/export removed (avoid unbounded exports + URL length limits).
+router.post('/export', authenticateToken, async (req, res) => {
   try {
     const userId = (req as any).user.userId as string;
     const globalRole = (req as any).user.globalRole as string | undefined;
-    const { format = 'csv' } = req.query;
-    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const { sortBy, sortOrder } = parseSort(req.query.sort);
-
-    const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
-    const statusKeys = parseCsv(req.query.statusKeys);
-    const typeKeys = parseCsv(req.query.typeKeys);
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
-    const ids = parseCsv(req.query.ids);
-
-    if (format !== 'csv') return res.status(400).json({ error: 'Only CSV format is supported' });
+    const uniqueIds = normalizeExportIds(req.body);
+    if (!uniqueIds) {
+      return res.status(400).json({ error: 'Request body must include a non-empty "ids" array of activity UUIDs' });
+    }
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
     const allowed = new Set(discoverable);
-    const effectiveWorkspaceIds =
-      filterWorkspaceIds.length > 0 ? filterWorkspaceIds.filter((id) => allowed.has(id)) : discoverable;
 
-    if (effectiveWorkspaceIds.length === 0) {
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
-      return res.send('Workspace,Key,Summary,Type,Status,Reporter,Assignee,Updated\n');
-    }
-
-    const where = {
-      ...buildActivitySearchWhere({
-        effectiveWorkspaceIds,
-        q,
-        assigneeIds,
-        reporterIds,
-        typeKeys,
-        statusKeys,
-      }),
-      ...(ids.length > 0 ? { id: { in: ids } } : {}),
-    };
-
-    const orderBy = buildActivitySearchOrderBy(sortBy, sortOrder);
-
-    const activities = await prisma.activity.findMany({
-      where,
+    const rows = await prisma.activity.findMany({
+      where: { id: { in: uniqueIds } },
       select: {
+        id: true,
+        workspaceId: true,
         key: true,
         summary: true,
         updatedAt: true,
@@ -234,27 +205,27 @@ router.get('/export', authenticateToken, async (req, res) => {
         reporter: { select: { email: true, fullName: true } },
         assignee: { select: { email: true, fullName: true } },
       },
-      orderBy,
-      take: 1000,
     });
 
-    const headers = ['Workspace', 'Key', 'Summary', 'Type', 'Status', 'Reporter', 'Assignee', 'Updated'];
-    const rows = activities.map((a) => [
-      `${a.workspace.slug} — ${a.workspace.name}`,
-      a.key,
-      a.summary,
-      a.activityType.name,
-      a.currentStatus.name,
-      a.reporter.fullName || a.reporter.email,
-      a.assignee ? a.assignee.fullName || a.assignee.email : 'Unassigned',
-      a.updatedAt.toISOString(),
-    ]);
+    if (rows.length !== uniqueIds.length) {
+      return res.status(400).json({ error: 'One or more activity ids were not found' });
+    }
 
-    const csv = [
-      headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
-    ].join('\n');
+    for (const r of rows) {
+      if (!allowed.has(r.workspaceId)) {
+        return res.status(403).json({ error: 'One or more activities are not in an accessible workspace' });
+      }
+      try {
+        await assertWorkspaceReadable(userId, globalRole, r.workspaceId);
+      } catch {
+        return res.status(403).json({ error: 'One or more activities are not accessible for export' });
+      }
+    }
 
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const ordered = uniqueIds.map((id) => byId.get(id)).filter(Boolean) as typeof rows;
+
+    const csv = activitiesToCsv(ordered, true);
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
     return res.send(csv);
