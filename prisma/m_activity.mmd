@@ -3,6 +3,7 @@ erDiagram
   WORKSPACE ||--o{ ACTIVITY : "has activities"
   ACTIVITY_TYPE ||--o{ ACTIVITY : "typed by"
   ACTIVITY_STATUS ||--o{ ACTIVITY : "current status"
+  ACTIVITY_STATUS ||--o{ BOARD_COLUMN_STATUS_MAPPING : "kanban column map"
   USER ||--o{ ACTIVITY : "created by"
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
@@ -90,6 +91,7 @@ erDiagram
   USER {}
   ACTIVITY_TYPE {}
   ACTIVITY_STATUS {}
+  BOARD_COLUMN_STATUS_MAPPING {}
   STORED_FILE {
     string id
     string originalFileName

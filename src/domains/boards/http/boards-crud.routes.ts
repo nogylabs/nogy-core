@@ -1,125 +1,14 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { boardToApiJson, columnIncludeMappings, type BoardWithColumnsForApi } from '../shared/board-column-api.js';
+import {
+  createColumnWithMappings,
+  createDefaultKanbanColumns,
+  ensurePlaceholderKanbanColumnsIfEmpty,
+} from '../shared/board-default-kanban-columns.js';
 
 const router = Router();
-
-async function getWorkspaceStatuses(workspaceId: string): Promise<string[]> {
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    include: {
-      activityFlowSchema: {
-        include: {
-          assignments: {
-            include: {
-              flow: true,
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!workspace || !workspace.activityFlowSchema) {
-    return [];
-  }
-
-  const statusIds = new Set<string>();
-  for (const assignment of workspace.activityFlowSchema.assignments) {
-    if (assignment.flow.latestPublishedVersionId) {
-      const flowVersion = await prisma.activityFlowVersion.findUnique({
-        where: { id: assignment.flow.latestPublishedVersionId },
-        include: {
-          nodes: {
-            include: {
-              status: true,
-            },
-          },
-        },
-      });
-      
-      if (flowVersion) {
-        for (const node of flowVersion.nodes) {
-          if (node.statusId) {
-            statusIds.add(node.statusId);
-          }
-        }
-      }
-    }
-  }
-
-  return Array.from(statusIds);
-}
-
-async function createDefaultKanbanColumns(boardId: string, workspaceId: string): Promise<void> {
-  const statusIds = await getWorkspaceStatuses(workspaceId);
-  
-  if (statusIds.length === 0) {
-    return;
-  }
-
-  const statuses = await prisma.activityStatus.findMany({
-    where: { id: { in: statusIds } },
-  });
-
-  const todoStatus = statuses.find(s => s.key === 'TODO');
-  const blueStatuses = statuses.filter(s => s.category === 'IN_PROGRESS').map(s => s.id);
-  const grayStatuses = statuses.filter(s => s.category === 'TODO' && s.key !== 'TODO').map(s => s.id);
-  const greenStatuses = statuses.filter(s => s.category === 'DONE').map(s => s.id);
-
-  const columns = [];
-
-  if (todoStatus) {
-    columns.push({
-      boardId,
-      name: 'To Do',
-      orderIndex: 0,
-      statusMapping: [todoStatus.id],
-      wipLimit: null,
-      maxLimit: null,
-    });
-  }
-
-  if (blueStatuses.length > 0) {
-    columns.push({
-      boardId,
-      name: 'In Progress',
-      orderIndex: 1,
-      statusMapping: blueStatuses,
-      wipLimit: null,
-      maxLimit: null,
-    });
-  }
-
-  if (grayStatuses.length > 0) {
-    columns.push({
-      boardId,
-      name: 'On Hold',
-      orderIndex: 2,
-      statusMapping: grayStatuses,
-      wipLimit: null,
-      maxLimit: null,
-    });
-  }
-
-  if (greenStatuses.length > 0) {
-    columns.push({
-      boardId,
-      name: 'Done',
-      color: '#D5E8D4',
-      orderIndex: 3,
-      statusMapping: greenStatuses,
-      wipLimit: null,
-      maxLimit: null,
-    });
-  }
-
-  if (columns.length > 0) {
-    await prisma.boardColumn.createMany({
-      data: columns,
-    });
-  }
-}
 
 // GET /api/boards - List boards for workspace
 router.get('/', authenticateToken, async (req, res) => {
@@ -138,12 +27,13 @@ router.get('/', authenticateToken, async (req, res) => {
       include: {
         columns: {
           orderBy: { orderIndex: 'asc' },
+          include: columnIncludeMappings,
         },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    res.json(boards);
+    res.json(boards.map((b) => boardToApiJson(b as BoardWithColumnsForApi)));
   } catch (error: any) {
     console.error('Get boards error:', error);
     res.status(500).json({ error: 'Failed to fetch boards' });
@@ -160,6 +50,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
       include: {
         columns: {
           orderBy: { orderIndex: 'asc' },
+          include: columnIncludeMappings,
         },
       },
     });
@@ -168,12 +59,82 @@ router.get('/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Board not found' });
     }
 
-    res.json(board);
+    res.json(boardToApiJson(board as BoardWithColumnsForApi));
   } catch (error: any) {
     console.error('Get board error:', error);
     res.status(500).json({ error: 'Failed to fetch board' });
   }
 });
+
+// POST /api/boards/:id/clone — duplicate board in same workspace (name suffix " (copy)")
+router.post(
+  '/:id/clone',
+  authenticateToken,
+  requireWorkspaceAdminOrSystemAdmin(),
+  async (req, res) => {
+    try {
+      const { id: sourceId } = req.params;
+
+      const source = await prisma.board.findUnique({
+        where: { id: sourceId },
+        include: {
+          columns: {
+            orderBy: { orderIndex: 'asc' },
+            include: columnIncludeMappings,
+          },
+        },
+      });
+
+      if (!source || source.archived) {
+        return res.status(404).json({ error: 'Board not found' });
+      }
+
+      const newName = `${source.name} (copy)`;
+
+      const board = await prisma.board.create({
+        data: {
+          name: newName,
+          type: source.type,
+          workspaceId: source.workspaceId,
+          configuration: (source.configuration as object) ?? {},
+          archived: false,
+        },
+      });
+
+      if (source.type === 'KANBAN' && source.columns.length > 0) {
+        for (const col of source.columns) {
+          const ordered = [...col.statusMappings].sort((a, b) => a.orderIndex - b.orderIndex);
+          await createColumnWithMappings(board.id, {
+            name: col.name,
+            orderIndex: col.orderIndex,
+            statusIds: ordered.map((m) => m.statusId),
+            color: col.color,
+            wipLimit: col.wipLimit,
+            maxLimit: col.maxLimit,
+          });
+        }
+      } else if (source.type === 'KANBAN') {
+        await createDefaultKanbanColumns(board.id, source.workspaceId);
+        await ensurePlaceholderKanbanColumnsIfEmpty(board.id);
+      }
+
+      const boardWithColumns = await prisma.board.findUnique({
+        where: { id: board.id },
+        include: {
+          columns: {
+            orderBy: { orderIndex: 'asc' },
+            include: columnIncludeMappings,
+          },
+        },
+      });
+
+      res.status(201).json(boardToApiJson(boardWithColumns as BoardWithColumnsForApi));
+    } catch (error: any) {
+      console.error('Clone board error:', error);
+      res.status(500).json({ error: 'Failed to clone board' });
+    }
+  }
+);
 
 // POST /api/boards - Create board (Workspace Admin or System Admin only)
 router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
@@ -203,6 +164,7 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
 
     if (type === 'KANBAN') {
       await createDefaultKanbanColumns(board.id, workspaceId);
+      await ensurePlaceholderKanbanColumnsIfEmpty(board.id);
     }
 
     const boardWithColumns = await prisma.board.findUnique({
@@ -210,11 +172,12 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
       include: {
         columns: {
           orderBy: { orderIndex: 'asc' },
+          include: columnIncludeMappings,
         },
       },
     });
 
-    res.status(201).json(boardWithColumns);
+    res.status(201).json(boardToApiJson(boardWithColumns as BoardWithColumnsForApi));
   } catch (error: any) {
     console.error('Create board error:', error);
     res.status(500).json({ error: 'Failed to create board' });

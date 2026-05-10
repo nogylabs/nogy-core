@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { getWorkspaceTemplate } from '../../../platform/config/workspace-templates.js';
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
+import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
 
 const router = Router();
 
@@ -151,6 +152,12 @@ router.post('/', async (req, res) => {
       }
     } else {
       console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
+    }
+
+    try {
+      await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug);
+    } catch (seedErr) {
+      console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
 
     res.status(201).json({

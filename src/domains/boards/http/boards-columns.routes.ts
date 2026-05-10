@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import {
+  columnIncludeMappings,
+  columnToApiJson,
+  validateStatusMappingForBoard,
+} from '../shared/board-column-api.js';
 
 const router = Router();
 
@@ -12,9 +17,10 @@ router.get('/:id/columns', authenticateToken, async (req, res) => {
     const columns = await prisma.boardColumn.findMany({
       where: { boardId: id },
       orderBy: { orderIndex: 'asc' },
+      include: columnIncludeMappings,
     });
 
-    res.json(columns);
+    res.json(columns.map(columnToApiJson));
   } catch (error: any) {
     console.error('Get columns error:', error);
     res.status(500).json({ error: 'Failed to fetch columns' });
@@ -25,27 +31,64 @@ router.get('/:id/columns', authenticateToken, async (req, res) => {
 router.post('/:id/columns', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, statusMapping, wipLimit, maxLimit, orderIndex } = req.body;
+    const { name, statusMapping, wipLimit, maxLimit, orderIndex, color } = req.body;
 
     if (!name || !Array.isArray(statusMapping) || orderIndex === undefined) {
       return res.status(400).json({ error: 'name, statusMapping, and orderIndex are required' });
     }
 
+    const err = await validateStatusMappingForBoard(id, null, statusMapping as string[]);
+    if (err) return res.status(400).json({ error: err });
+
     const column = await prisma.boardColumn.create({
       data: {
         boardId: id,
         name,
-        statusMapping,
         wipLimit: wipLimit || null,
         maxLimit: maxLimit || null,
         orderIndex,
+        ...(color !== undefined && { color: color || null }),
+        statusMappings: {
+          create: (statusMapping as string[]).map((statusId, idx) => ({
+            boardId: id,
+            statusId,
+            orderIndex: idx,
+          })),
+        },
       },
+      include: columnIncludeMappings,
     });
 
-    res.status(201).json(column);
+    res.status(201).json(columnToApiJson(column));
   } catch (error: any) {
     console.error('Create column error:', error);
     res.status(500).json({ error: 'Failed to create column' });
+  }
+});
+
+// PATCH /api/boards/:id/columns/reorder — register before `/:columnId` so "reorder" is not captured as a column id
+router.patch('/:id/columns/reorder', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { columnIds } = req.body;
+
+    if (!Array.isArray(columnIds)) {
+      return res.status(400).json({ error: 'columnIds must be an array' });
+    }
+
+    await prisma.$transaction(
+      columnIds.map((columnId: string, index: number) =>
+        prisma.boardColumn.update({
+          where: { id: columnId },
+          data: { orderIndex: index },
+        })
+      )
+    );
+
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Reorder columns error:', error);
+    res.status(500).json({ error: 'Failed to reorder columns' });
   }
 });
 
@@ -63,18 +106,42 @@ router.patch('/:id/columns/:columnId', authenticateToken, requireWorkspaceAdminO
       return res.status(404).json({ error: 'Column not found' });
     }
 
-    const updatedColumn = await prisma.boardColumn.update({
-      where: { id: columnId },
-      data: {
-        ...(name && { name }),
-        ...(statusMapping && { statusMapping }),
-        ...(wipLimit !== undefined && { wipLimit: wipLimit || null }),
-        ...(maxLimit !== undefined && { maxLimit: maxLimit || null }),
-        ...(color !== undefined && { color: color || null }),
-      },
+    if (statusMapping !== undefined) {
+      if (!Array.isArray(statusMapping)) {
+        return res.status(400).json({ error: 'statusMapping must be an array' });
+      }
+      const err = await validateStatusMappingForBoard(id, columnId, statusMapping as string[]);
+      if (err) return res.status(400).json({ error: err });
+    }
+
+    const updatedColumn = await prisma.$transaction(async (tx) => {
+      if (statusMapping !== undefined) {
+        await tx.boardColumnStatusMapping.deleteMany({ where: { boardColumnId: columnId } });
+        if ((statusMapping as string[]).length > 0) {
+          await tx.boardColumnStatusMapping.createMany({
+            data: (statusMapping as string[]).map((statusId, idx) => ({
+              boardColumnId: columnId,
+              boardId: id,
+              statusId,
+              orderIndex: idx,
+            })),
+          });
+        }
+      }
+
+      return tx.boardColumn.update({
+        where: { id: columnId },
+        data: {
+          ...(name && { name }),
+          ...(wipLimit !== undefined && { wipLimit: wipLimit || null }),
+          ...(maxLimit !== undefined && { maxLimit: maxLimit || null }),
+          ...(color !== undefined && { color: color || null }),
+        },
+        include: columnIncludeMappings,
+      });
     });
 
-    res.json(updatedColumn);
+    res.json(columnToApiJson(updatedColumn));
   } catch (error: any) {
     console.error('Update column error:', error);
     res.status(500).json({ error: 'Failed to update column' });
@@ -102,32 +169,6 @@ router.delete('/:id/columns/:columnId', authenticateToken, requireWorkspaceAdmin
   } catch (error: any) {
     console.error('Delete column error:', error);
     res.status(500).json({ error: 'Failed to delete column' });
-  }
-});
-
-// PATCH /api/boards/:id/columns/reorder - Reorder columns (Workspace Admin or System Admin only)
-router.patch('/:id/columns/reorder', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { columnIds } = req.body;
-
-    if (!Array.isArray(columnIds)) {
-      return res.status(400).json({ error: 'columnIds must be an array' });
-    }
-
-    await prisma.$transaction(
-      columnIds.map((columnId: string, index: number) =>
-        prisma.boardColumn.update({
-          where: { id: columnId },
-          data: { orderIndex: index },
-        })
-      )
-    );
-
-    res.json({ success: true });
-  } catch (error: any) {
-    console.error('Reorder columns error:', error);
-    res.status(500).json({ error: 'Failed to reorder columns' });
   }
 });
 

@@ -4,6 +4,7 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE : "children"
   WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : "has members"
   USER ||--o{ WORKSPACE_MEMBERSHIP : "member"
+  WORKSPACE ||--o{ BOARD : "has boards"
 
   %% Detailed: WORKSPACE
   WORKSPACE {
@@ -41,3 +42,4 @@ erDiagram
   %% Names only (linked)
   ORG {}
   USER {}
+  BOARD {}

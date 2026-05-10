@@ -159,7 +159,7 @@ model User {
   reviewedAccessRequests AccessRequest[]
   preferences            UserPreference?
   savedFilters           SavedFilter[]
-  savedFilterShares      SavedFilterShare[] @relation("SavedFilterShareRecipient")
+  savedFilterShares      SavedFilterShare[]     @relation("SavedFilterShareRecipient")
   favorites              Favorite[]
 
   // Activity relations
@@ -189,19 +189,19 @@ model UserPreference {
 }
 
 model SavedFilter {
-  id           String               @id @default(uuid())
-  ownerUser    User                 @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  ownerUserId  String
-  name         String
-  slug         String?              @unique
-  description  String?
-  visibility   SavedFilterVisibility @default(PRIVATE)
-  queryJson    Json
-  canonicalUrl String
-  columnsJson  Json?
+  id             String                @id @default(uuid())
+  ownerUser      User                  @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  ownerUserId    String
+  name           String
+  slug           String?               @unique
+  description    String?
+  visibility     SavedFilterVisibility @default(PRIVATE)
+  queryJson      Json
+  canonicalUrl   String
+  columnsJson    Json?
   selectedFields Json?
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
 
   shares SavedFilterShare[]
 
@@ -211,12 +211,12 @@ model SavedFilter {
 }
 
 model SavedFilterShare {
-  id              String     @id @default(uuid())
-  savedFilter     SavedFilter @relation(fields: [savedFilterId], references: [id], onDelete: Cascade)
-  savedFilterId   String
-  sharedWithUser  User       @relation("SavedFilterShareRecipient", fields: [sharedWithUserId], references: [id], onDelete: Cascade)
+  id               String      @id @default(uuid())
+  savedFilter      SavedFilter @relation(fields: [savedFilterId], references: [id], onDelete: Cascade)
+  savedFilterId    String
+  sharedWithUser   User        @relation("SavedFilterShareRecipient", fields: [sharedWithUserId], references: [id], onDelete: Cascade)
   sharedWithUserId String
-  createdAt       DateTime   @default(now())
+  createdAt        DateTime    @default(now())
 
   @@unique([savedFilterId, sharedWithUserId])
   @@index([sharedWithUserId])
@@ -375,9 +375,10 @@ model Board {
   workspaceId   String
   archived      Boolean       @default(false)
   configuration Json? // Board-level settings (sorting, etc.)
-  columns       BoardColumn[]
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  columns                 BoardColumn[]
+  columnStatusMappings    BoardColumnStatusMapping[]
+  createdAt               DateTime                    @default(now())
+  updatedAt               DateTime                    @updatedAt
 
   @@index([workspaceId])
   @@index([workspaceId, type])
@@ -385,20 +386,37 @@ model Board {
 }
 
 model BoardColumn {
-  id            String   @id @default(uuid())
-  board         Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
-  boardId       String
-  name          String
-  color         String? // Optional column color (default: neutral, Done: green, exceeded WIP: red)
-  orderIndex    Int
-  statusMapping Json // Array of status IDs mapped to this column
-  wipLimit      Int? // Optional WIP limit per column
-  maxLimit      Int? // Optional max limit per column
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id               String                     @id @default(uuid())
+  board            Board                      @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  boardId          String
+  name             String
+  color            String? // Optional column color (default: neutral, Done: green, exceeded WIP: red)
+  orderIndex       Int
+  wipLimit         Int? // Optional WIP limit per column
+  maxLimit         Int? // Optional max limit per column
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+  statusMappings   BoardColumnStatusMapping[]
 
   @@index([boardId])
   @@index([boardId, orderIndex])
+}
+
+/// Maps an ActivityStatus to exactly one column per board (enforced by @@unique([boardId, statusId])).
+model BoardColumnStatusMapping {
+  id            String         @id @default(uuid())
+  boardColumnId String
+  boardId       String
+  statusId      String
+  orderIndex    Int            @default(0)
+  boardColumn   BoardColumn    @relation(fields: [boardColumnId], references: [id], onDelete: Cascade)
+  board         Board          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  status        ActivityStatus @relation(fields: [statusId], references: [id], onDelete: Restrict)
+
+  @@unique([boardId, statusId])
+  @@unique([boardColumnId, statusId])
+  @@index([boardColumnId])
+  @@index([boardId])
 }
 
 // ========== Password Tokens ==========
@@ -538,6 +556,7 @@ model ActivityStatus {
   nodes                   ActivityFlowNode[]
   activities              Activity[]
   ActivityFlowNodeVersion ActivityFlowNodeVersion[]
+  boardColumnMappings     BoardColumnStatusMapping[]
 
   @@index([key])
   @@index([category])
@@ -1037,7 +1056,7 @@ model StoredFileLink {
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
 
+  @@unique([fileId, ownerType, ownerId, kind])
   @@index([ownerType, ownerId, kind])
   @@index([fileId])
-  @@unique([fileId, ownerType, ownerId, kind])
 }
