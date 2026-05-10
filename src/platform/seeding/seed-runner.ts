@@ -8,3 +8,8 @@ export { seedCustomFields } from './seeds/custom-fields.seed.js';
 export { seedActivityFlowSchemas } from './seeds/activity-flow-schemas.seed.js';
 export { seedActivityFlows } from './seeds/activity-flows.seed.js';
 export { seedActivityTypeSchemes } from './seeds/activity-type-schemes.seed.js';
+export { seedPermissionsCatalog } from './seeds/permissions-catalog.seed.js';
+export {
+  ensureDefaultMatrixForWorkspace,
+  ensureDefaultMatricesForAllWorkspaces,
+} from './seeds/workspace-permission-matrix.seed.js';

@@ -51,7 +51,7 @@ async function viewerCanDeleteAnyAttachment(params: {
     select: { role: true },
   });
 
-  return membership?.role === WorkspaceRole.ADMIN;
+  return membership?.role === WorkspaceRole.MANAGER;
 }
 
 function toListItem(params: {

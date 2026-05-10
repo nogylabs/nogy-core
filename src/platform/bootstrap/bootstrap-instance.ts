@@ -10,6 +10,8 @@ import { seedActivityTypeSchemes } from '../seeding/seeds/activity-type-schemes.
 import { seedActivityFlowSchemas } from '../seeding/seeds/activity-flow-schemas.seed.js';
 import { seedScreens } from '../seeding/seeds/screens.seed.js';
 import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
+import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.seed.js';
+import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 
 function generateRandom(length: number, charset: string): string {
   let result = '';
@@ -32,6 +34,9 @@ function generatePassword(): string {
 
 export async function bootstrapInstance() {
   console.log('🔍 Checking instance initialization...');
+
+  await seedPermissionsCatalog();
+  await ensureDefaultMatricesForAllWorkspaces();
 
   const settings = await prisma.instanceSettings.findUnique({
     where: { id: 'INSTANCE' },

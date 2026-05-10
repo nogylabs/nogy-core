@@ -171,7 +171,7 @@ export const requireWorkspaceAdminOrSystemAdmin = () => {
             where: {
               workspaceId: board.workspaceId,
               userId: req.user.userId,
-              role: 'ADMIN',
+              role: 'MANAGER',
             },
           });
           if (membership) {
@@ -189,7 +189,7 @@ export const requireWorkspaceAdminOrSystemAdmin = () => {
       where: {
         workspaceId,
         userId: req.user.userId,
-        role: 'ADMIN',
+        role: 'MANAGER',
       },
     });
 

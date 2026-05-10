@@ -3,8 +3,18 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { getWorkspaceTemplate } from '../../../platform/config/workspace-templates.js';
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
+import { ensureDefaultMatrixForWorkspace } from '../../../platform/seeding/seeds/workspace-permission-matrix.seed.js';
 
 const router = Router();
+
+async function resolveOwnerUserId(preferredUserId?: string | null): Promise<string> {
+  if (preferredUserId) return preferredUserId;
+  const fallback = await prisma.user.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true } });
+  if (!fallback) {
+    throw new Error('NG-088: cannot resolve workspace owner — no users exist');
+  }
+  return fallback.id;
+}
 
 // Get all workspaces (for now, return all - TODO: filter by user membership)
 router.get('/', async (req, res) => {
@@ -27,8 +37,11 @@ router.get('/', async (req, res) => {
             memberships: true,
           },
         },
+        ownerUserId: true,
+        visibility: true,
+        lifecycleStatus: true,
         memberships: {
-          where: { role: 'ADMIN' },
+          where: { role: 'MANAGER' },
           take: 1,
           select: {
             user: {
@@ -55,13 +68,15 @@ router.get('/', async (req, res) => {
 // Create new workspace
 router.post('/', async (req, res) => {
   try {
-    const { name, key, type, description, parentId, administratorId } = req.body as {
+    const { name, key, type, description, parentId, administratorId, visibility } = req.body as {
       name?: string;
       key?: string;
       type?: string;
       description?: string;
       parentId?: string;
       administratorId?: string;
+      /** NG-088 — OPEN | PRIVATE; defaults OPEN */
+      visibility?: 'OPEN' | 'PRIVATE';
     };
 
     if (!name || !key) {
@@ -100,6 +115,11 @@ router.post('/', async (req, res) => {
 
     const workspaceType = (type as any) || 'DEVELOPMENT';
 
+    const ownerUserId = await resolveOwnerUserId(administratorId ?? undefined);
+
+    const visibilityEnum =
+      visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
+
     // Create workspace
     const workspace = await prisma.workspace.create({
       data: {
@@ -110,6 +130,8 @@ router.post('/', async (req, res) => {
         rootId,
         path,
         description: description?.trim() || null,
+        ownerUserId,
+        ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
       },
     });
 
@@ -121,11 +143,13 @@ router.post('/', async (req, res) => {
         create: {
           workspaceId: workspace.id,
           userId: administratorId,
-          role: 'ADMIN',
+          role: 'MANAGER',
         },
-        update: { role: 'ADMIN' },
+        update: { role: 'MANAGER' },
       });
     }
+
+    await ensureDefaultMatrixForWorkspace(workspace.id);
 
     // Check if this workspace type has a template
     const template = getWorkspaceTemplate(workspaceType);
@@ -155,7 +179,7 @@ router.post('/', async (req, res) => {
     }
 
     try {
-      await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug);
+      await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug, ownerUserId);
     } catch (seedErr) {
       console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
@@ -194,10 +218,13 @@ router.get('/:id', async (req, res) => {
         parentId: true,
         path: true,
         description: true,
+        ownerUserId: true,
+        visibility: true,
+        lifecycleStatus: true,
         createdAt: true,
         updatedAt: true,
         memberships: {
-          where: { role: 'ADMIN' },
+          where: { role: 'MANAGER' },
           take: 1,
           select: {
             userId: true,
@@ -226,12 +253,14 @@ router.get('/:id', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, key, description, parentId, administratorId } = req.body as {
+    const { name, key, description, parentId, administratorId, visibility, lifecycleStatus } = req.body as {
       name?: string;
       key?: string;
       description?: string;
       parentId?: string | null;
       administratorId?: string;
+      visibility?: 'OPEN' | 'PRIVATE';
+      lifecycleStatus?: 'ACTIVE' | 'ARCHIVED';
     };
 
     const existing = await prisma.workspace.findUnique({ where: { id } });
@@ -320,7 +349,19 @@ router.patch('/:id', async (req, res) => {
       updateData.path = nextPath;
     }
 
-    if (Object.keys(updateData).length === 0 && administratorId === undefined) {
+    if (visibility === 'OPEN' || visibility === 'PRIVATE') {
+      updateData.visibility = visibility;
+    }
+    if (lifecycleStatus === 'ACTIVE' || lifecycleStatus === 'ARCHIVED') {
+      updateData.lifecycleStatus = lifecycleStatus;
+    }
+
+    if (
+      Object.keys(updateData).length === 0 &&
+      administratorId === undefined &&
+      visibility === undefined &&
+      lifecycleStatus === undefined
+    ) {
       return res.json({
         success: true,
         message: 'No changes',
@@ -338,16 +379,21 @@ router.patch('/:id', async (req, res) => {
 
     if (administratorId !== undefined) {
       await prisma.$transaction(async (tx) => {
-        await tx.workspaceMembership.deleteMany({
-          where: { workspaceId: id, role: 'ADMIN' },
+        const prevSlot = await tx.workspaceMembership.findFirst({
+          where: { workspaceId: id, role: 'MANAGER' },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true },
         });
+        if (prevSlot) {
+          await tx.workspaceMembership.delete({ where: { id: prevSlot.id } });
+        }
         if (administratorId) {
           await tx.workspaceMembership.upsert({
             where: {
               workspaceId_userId: { workspaceId: id, userId: administratorId },
             },
-            create: { workspaceId: id, userId: administratorId, role: 'ADMIN' },
-            update: { role: 'ADMIN' },
+            create: { workspaceId: id, userId: administratorId, role: 'MANAGER' },
+            update: { role: 'MANAGER' },
           });
         }
       });

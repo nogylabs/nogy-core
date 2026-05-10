@@ -36,6 +36,7 @@ export function boardToApiJson(board: BoardWithColumnsForApi) {
     name: board.name,
     type: board.type,
     workspaceId: board.workspaceId,
+    ownerUserId: board.ownerUserId ?? null,
     archived: board.archived,
     configuration: board.configuration,
     createdAt: board.createdAt,

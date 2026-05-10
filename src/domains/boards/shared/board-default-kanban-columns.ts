@@ -151,7 +151,12 @@ export async function ensurePlaceholderKanbanColumnsIfEmpty(boardId: string): Pr
 }
 
 /** Default `<SPACEKEY> Kanban` on new workspace (idempotent by board name). */
-export async function seedDefaultSpaceKanbanBoard(workspaceId: string, spaceKey: string): Promise<void> {
+export async function seedDefaultSpaceKanbanBoard(
+  workspaceId: string,
+  spaceKey: string,
+  /** NG-088 — metadata default = creator user when known */
+  boardOwnerUserId?: string | null
+): Promise<void> {
   const name = `${spaceKey} Kanban`;
   const existing = await prisma.board.findFirst({
     where: { workspaceId, name, archived: false },
@@ -166,6 +171,7 @@ export async function seedDefaultSpaceKanbanBoard(workspaceId: string, spaceKey:
       workspaceId,
       configuration: {},
       archived: false,
+      ...(boardOwnerUserId ? { ownerUserId: boardOwnerUserId } : {}),
     },
   });
 

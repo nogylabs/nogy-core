@@ -71,7 +71,7 @@ router.post(
   '/:id/clone',
   authenticateToken,
   requireWorkspaceAdminOrSystemAdmin(),
-  async (req, res) => {
+  async (req: any, res) => {
     try {
       const { id: sourceId } = req.params;
 
@@ -91,6 +91,8 @@ router.post(
 
       const newName = `${source.name} (copy)`;
 
+      const ownerUserId = req.user?.userId ?? null;
+
       const board = await prisma.board.create({
         data: {
           name: newName,
@@ -98,6 +100,7 @@ router.post(
           workspaceId: source.workspaceId,
           configuration: (source.configuration as object) ?? {},
           archived: false,
+          ...(ownerUserId ? { ownerUserId } : {}),
         },
       });
 
@@ -137,7 +140,7 @@ router.post(
 );
 
 // POST /api/boards - Create board (Workspace Admin or System Admin only)
-router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req, res) => {
+router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req: any, res) => {
   try {
     const { name, type, workspaceId } = req.body;
 
@@ -153,12 +156,15 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
+    const ownerUserId = req.user?.userId;
+
     const board = await prisma.board.create({
       data: {
         name,
         type,
         workspaceId,
         configuration: {},
+        ...(ownerUserId ? { ownerUserId } : {}),
       },
     });
 

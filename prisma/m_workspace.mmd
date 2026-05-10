@@ -1,16 +1,16 @@
 erDiagram
-  %% Relationships
-  ORG ||--o{ WORKSPACE : "contains"
+  %% NG-088: governance owner, visibility/lifecycle, permission catalog + per-workspace matrix
   WORKSPACE ||--o{ WORKSPACE : "children"
+  USER ||--o{ WORKSPACE : "owns (governance)"
   WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : "has members"
   USER ||--o{ WORKSPACE_MEMBERSHIP : "member"
+  WORKSPACE ||--o{ WORKSPACE_ROLE_PERMISSION : "RBAC matrix rows"
+  PERMISSION ||--o{ WORKSPACE_ROLE_PERMISSION : "catalog"
   WORKSPACE ||--o{ BOARD : "has boards"
 
   %% Detailed: WORKSPACE
   WORKSPACE {
     string id
-    %% FK -> ORG.id
-    string orgId
     string name
     string slug
     %% PORTFOLIO | PROGRAM | DEVELOPMENT | SERVICE_DESK | CUSTOM
@@ -21,6 +21,19 @@ erDiagram
     string rootId
     %% e.g. /P1/PG1/D1
     string path
+    string description
+    %% FK -> ActivityTypeScheme (optional)
+    string activityTypeSchemeId
+    %% FK -> ActivityFlowSchema (optional)
+    string activityFlowSchemaId
+    %% FK -> ScreenScheme (optional)
+    string screenSchemeId
+    %% FK -> USER.id — governance owner (NG-088)
+    string ownerUserId
+    %% OPEN | PRIVATE
+    string visibility
+    %% ACTIVE | ARCHIVED
+    string lifecycleStatus
     datetime createdAt
     datetime updatedAt
   }
@@ -32,14 +45,36 @@ erDiagram
     string workspaceId
     %% FK -> USER.id
     string userId
-    %% ADMIN | USER | GUEST
+    %% MANAGER | MEMBER | GUEST
     string role
     %% userId of grantor (optional)
     string createdBy
     datetime createdAt
   }
 
+  PERMISSION {
+    string id
+    string code
+    string label
+    %% workspace | activity
+    string category
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKSPACE_ROLE_PERMISSION {
+    string id
+    %% FK -> WORKSPACE.id
+    string workspaceId
+    %% MANAGER | MEMBER | GUEST (mirrors membership role enum)
+    string role
+    %% FK -> PERMISSION.id
+    string permissionId
+    boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }
+
   %% Names only (linked)
-  ORG {}
   USER {}
   BOARD {}
