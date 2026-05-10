@@ -1,18 +1,12 @@
 import type { WorkspaceRole } from '@prisma/client';
 import { WORKSPACE_PERMISSION_CODES } from '../../../platform/authz/workspace-authz.types.js';
 
-/** Permission codes that must never be enabled for the Guest column (NG-090 Critical 10 / Q90.3-A). */
-export const GUEST_FORBIDDEN_CODES = new Set<string>([
-  'CONFIGURE_WORKSPACE',
-  'MANAGE_MEMBERS',
-  'MANAGE_BOARDS',
-  'CREATE_ACTIVITIES',
-  'EDIT_ACTIVITIES',
-  'DELETE_ACTIVITIES',
-  'TRANSITION_ACTIVITIES',
-  'ASSIGN_ACTIVITIES',
-  'ADD_ATTACHMENTS',
-]);
+/**
+ * Guest column: only **workspace-admin** keys stay forbidden (NG-090 governance for OPEN/implicit guests).
+ * **Activity** keys (create/edit/delete/transition/assign/attachments) are **configurable** for Guest — NG-046
+ * stakeholder override (2026-05-10): owners/managers/admins may grant them via the matrix; risk is explicit opt-in.
+ */
+export const GUEST_FORBIDDEN_CODES = new Set<string>(['CONFIGURE_WORKSPACE', 'MANAGE_MEMBERS', 'MANAGE_BOARDS']);
 
 export type MatrixRoleFlags = {
   guest: boolean;

@@ -115,10 +115,13 @@ router.get('/:workspaceId/boards', async (req: any, res) => {
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { id: true, name: true, slug: true },
+      select: { id: true, name: true, slug: true, lifecycleStatus: true },
     });
 
     if (!workspace) {
+      return res.status(404).json({ error: 'Workspace not found' });
+    }
+    if (workspace.lifecycleStatus === 'ARCHIVED') {
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
