@@ -2,6 +2,8 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import prisma from '../../../platform/persistence/prisma.js';
+import { isSystemNotificationEmailEnabled } from '../../notifications/notification-policy.service.js';
+import { sendUserActivatedEmail } from '../../../platform/email/email.service.js';
 
 const router = Router();
 
@@ -242,6 +244,22 @@ router.post('/activate', async (req, res) => {
     });
 
     console.log(`[AUTH] Account activated for user: ${user.email}`);
+
+    try {
+      const postActivateSettings = await prisma.instanceSettings.findUnique({
+        where: { id: 'INSTANCE' },
+        select: { smtpEnabled: true, notificationPolicy: true },
+      });
+      if (
+        postActivateSettings?.smtpEnabled &&
+        isSystemNotificationEmailEnabled(postActivateSettings.notificationPolicy, 'USER_ACTIVATED')
+      ) {
+        await sendUserActivatedEmail(user.email, user.fullName || user.email);
+        console.log(`[AUTH] USER_ACTIVATED email sent to ${user.email}`);
+      }
+    } catch (activatedEmailErr) {
+      console.warn('[AUTH] USER_ACTIVATED email failed (activation still succeeded):', activatedEmailErr);
+    }
 
     // Generate JWT token for auto-login
     const secret = process.env.JWT_SECRET || 'dev-secret';

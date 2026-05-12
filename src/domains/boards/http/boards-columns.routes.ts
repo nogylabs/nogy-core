@@ -1,5 +1,10 @@
+import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { buildEmailBranding } from '../../../platform/email/branding/build-email-branding.js';
+import { getFrontendBaseUrl } from '../../../platform/email/frontend-url.js';
+import { composeBoardSharedEmail } from '../../../platform/email/templates/board-shared.js';
+import { emitPendingDomainEvent } from '../../notifications/domain-event.service.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
@@ -242,33 +247,48 @@ router.post('/:id/share', authenticateToken, async (req: any, res) => {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3003';
-    const boardUrl = `${frontendUrl}/workspaces/${board.workspaceId}/boards/${board.id}`;
+    const base = getFrontendBaseUrl();
+    const boardUrl = `${base}/workspaces/${board.workspaceId}/boards/${board.id}`;
+    const sharerEmail = (req as any).user.email as string;
 
-    const { sendEmail } = await import('../../../platform/email/email.service.js');
-    const emailSent = await sendEmail({
-      to: user.email,
-      subject: `${(req as any).user.email} shared a Kanban board with you`,
-      text: `${(req as any).user.email} shared the board "${board.name}" with you.\n\nView board: ${boardUrl}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #111827;">Board Shared</h2>
-          <p style="color: #344054; font-size: 14px;">
-            ${(req as any).user.email} shared the board <strong>"${board.name}"</strong> with you.
-          </p>
-          <p style="color: #344054; font-size: 14px;">
-            <a href="${boardUrl}" style="color: #3B82F6; text-decoration: none;">View Board →</a>
-          </p>
-          <p style="color: #667085; font-size: 12px; margin-top: 24px;">
-            This board is in the workspace: ${board.workspace.name}
-          </p>
-        </div>
-      `,
+    const settingsRow = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: {
+        logoData: true,
+        logoMimeType: true,
+        fromName: true,
+        fromEmail: true,
+        replyToEmail: true,
+      },
     });
+    const branding = buildEmailBranding(settingsRow, base);
+    const emailResult = composeBoardSharedEmail(
+      {
+        sharerEmail,
+        boardName: board.name,
+        boardUrl,
+        workspaceName: board.workspace.name,
+      },
+      branding,
+    );
 
-    if (!emailSent) {
-      return res.status(500).json({ error: 'Failed to send email notification' });
-    }
+    const integrationEventId = randomUUID();
+    await prisma.$transaction((tx) =>
+      emitPendingDomainEvent(tx, {
+        type: 'BOARD_SHARED_WITH_USER',
+        integrationEventId,
+        workspaceId: board.workspaceId,
+        boardId: board.id,
+        actorUserId: req.user.userId,
+        dedupeKey: `board-share:${id}:${userId}:${integrationEventId}`,
+        payload: {
+          to: user.email,
+          subject: emailResult.subject,
+          text: emailResult.text,
+          html: emailResult.html,
+        },
+      }),
+    );
 
     res.json({ success: true, message: 'Board shared successfully' });
   } catch (error: any) {
