@@ -26,6 +26,7 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
       createdAt: true,
       updatedAt: true,
       fullName: true,
+      isAccountEnabled: true,
     } as const;
 
     let users;
@@ -227,11 +228,22 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
   try {
     const { id } = req.params;
     const currentUser = (req as any).user as { userId: string; globalRole: string; email: string };
-    const { email, globalRole, emailVerified } = req.body as {
+    const { email, globalRole, emailVerified, isAccountEnabled } = req.body as {
       email?: string;
       globalRole?: string;
       emailVerified?: boolean;
+      isAccountEnabled?: boolean;
     };
+
+    if (
+      isAccountEnabled === false &&
+      id === currentUser.userId
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'You cannot disable your own account',
+      });
+    }
 
     // If ADMIN, check if trying to assign SYSTEM_ADMIN role
     if (currentUser.globalRole === 'ADMIN' && globalRole === 'SYSTEM_ADMIN') {
@@ -264,10 +276,15 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
     }
 
     const updateData: any = {};
-    
+
     if (email) updateData.email = email;
     if (globalRole) updateData.globalRole = (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any;
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
+    if (isAccountEnabled !== undefined) updateData.isAccountEnabled = Boolean(isAccountEnabled);
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid fields to update' });
+    }
 
     const user = await prisma.user.update({
       where: { id },
@@ -277,6 +294,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
         email: true,
         globalRole: true,
         emailVerified: true,
+        isAccountEnabled: true,
       },
     });
 
