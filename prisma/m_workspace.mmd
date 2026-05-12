@@ -8,6 +8,10 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE_ROLE_PERMISSION : "RBAC matrix rows"
   PERMISSION ||--o{ WORKSPACE_ROLE_PERMISSION : "catalog"
   WORKSPACE ||--o{ BOARD : "has boards"
+  %% NG-071: workspace /plan timeline markers (no Activity FK in MVP0)
+  WORKSPACE ||--o{ WORKSPACE_MILESTONE : "plan milestones"
+  WORKSPACE ||--o{ WORKSPACE_RELEASE : "plan releases"
+  USER ||--o{ WORKSPACE_RELEASE : "release driver (optional)"
 
   %% Detailed: WORKSPACE
   WORKSPACE {
@@ -72,6 +76,32 @@ erDiagram
     %% FK -> PERMISSION.id
     string permissionId
     boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NG-071: WorkspaceMilestone / WorkspaceRelease (see schema.prisma)
+  WORKSPACE_MILESTONE {
+    string id
+    string workspaceId
+    string name
+    string description
+    datetime targetDate
+    string lineColor
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKSPACE_RELEASE {
+    string id
+    string workspaceId
+    string name
+    string description
+    datetime startDate
+    datetime releaseDate
+    string lineColor
+    %% FK -> USER.id (nullable)
+    string driverId
     datetime createdAt
     datetime updatedAt
   }
