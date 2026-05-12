@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import type { WorkspaceLifecycleStatus, WorkspaceRole } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  emitWorkspaceOwnerChanged,
+  emitWorkspaceRoleChanged,
+  emitWorkspaceUserAdded,
+  emitWorkspaceUserRemoved,
+} from '../../notifications/workspace-notification-emitters.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
@@ -372,13 +378,21 @@ router.post('/:id/members', async (req: any, res) => {
     }
 
     try {
-      await prisma.workspaceMembership.create({
-        data: {
+      await prisma.$transaction(async (tx) => {
+        await tx.workspaceMembership.create({
+          data: {
+            workspaceId,
+            userId: newMemberId,
+            role: desiredRole,
+            createdBy: actorId,
+          },
+        });
+        await emitWorkspaceUserAdded(tx, {
           workspaceId,
-          userId: newMemberId,
+          actorUserId: actorId,
+          affectedUserId: newMemberId,
           role: desiredRole,
-          createdBy: actorId,
-        },
+        });
       });
     } catch (e: any) {
       if (e?.code === 'P2002') {
@@ -449,6 +463,12 @@ router.post('/:id/members/batch', async (req: any, res) => {
               createdBy: actorId,
             },
           });
+          await emitWorkspaceUserAdded(tx, {
+            workspaceId,
+            actorUserId: actorId,
+            affectedUserId: newMemberId,
+            role: desiredRole,
+          });
           created += 1;
         } catch (e: any) {
           if (e?.code === 'P2002') {
@@ -497,12 +517,32 @@ router.patch('/:id/members/:userId', async (req: any, res) => {
       return res.status(403).json({ success: false, message: 'Managers cannot assign the MANAGER role' });
     }
 
+    const before = await prisma.workspaceMembership.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
+      select: { role: true },
+    });
+    if (!before || !['GUEST', 'MEMBER', 'MANAGER'].includes(before.role)) {
+      return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
     const updated = await prisma.workspaceMembership.updateMany({
       where: { workspaceId, userId: targetUserId, role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
       data: { role: nextRole },
     });
     if (updated.count === 0) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    if (before.role !== nextRole) {
+      await prisma.$transaction(async (tx) => {
+        await emitWorkspaceRoleChanged(tx, {
+          workspaceId,
+          actorUserId: actorId,
+          affectedUserId: targetUserId,
+          previousRole: before.role,
+          newRole: nextRole,
+        });
+      });
     }
 
     return res.json({ success: true });
@@ -532,10 +572,20 @@ router.delete('/:id/members/:userId', async (req: any, res) => {
       return res.status(400).json({ success: false, message: 'Cannot remove the workspace owner' });
     }
 
-    const del = await prisma.workspaceMembership.deleteMany({
-      where: { workspaceId, userId: targetUserId, role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+    const del = await prisma.$transaction(async (tx) => {
+      const removed = await tx.workspaceMembership.deleteMany({
+        where: { workspaceId, userId: targetUserId, role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+      });
+      if (removed.count > 0) {
+        await emitWorkspaceUserRemoved(tx, {
+          workspaceId,
+          actorUserId: actorId,
+          affectedUserId: targetUserId,
+        });
+      }
+      return removed.count;
     });
-    if (del.count === 0) {
+    if (del === 0) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
     }
 
@@ -630,6 +680,13 @@ router.post('/:id/ownership/transfer', async (req: any, res) => {
           data: { role: 'MANAGER' },
         });
       }
+
+      await emitWorkspaceOwnerChanged(tx, {
+        workspaceId,
+        actorUserId: actorId,
+        previousOwnerUserId: oldOwnerId,
+        newOwnerUserId,
+      });
     });
 
     return res.json({ success: true });

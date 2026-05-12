@@ -126,6 +126,8 @@ model InstanceSettings {
   notificationJobsFailedRetentionDays Int     @default(90)
   /// NG-097: versioned `{ version, groups }` — see `notification-policy.service.ts`
   notificationPolicy        Json?
+  /// NG-098: versioned `{ version, rows[] }` — default workspace notification role matrix (instance-wide)
+  workspaceNotificationDefaults Json?
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
 }
@@ -944,26 +946,27 @@ model NotificationScheme {
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name        String
   isDefault   Boolean   @default(true)
+  /// NG-098: when false, effective matrix comes from `InstanceSettings.workspaceNotificationDefaults`
+  usesCustomNotificationMatrix Boolean @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   rules NotificationRule[]
 }
 
+/// NG-098: one row per (scheme, event type, matrix role column).
 model NotificationRule {
-  id         String             @id @default(uuid())
-  schemeId   String
-  scheme     NotificationScheme @relation(fields: [schemeId], references: [id], onDelete: Cascade)
-  ruleKey    String
-  roleKey    String
-  eventTypes String[]           @default([])
-  enabled    Boolean            @default(true)
-  channels   Json               @default("[]")
-  settings   Json?
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
+  id        String             @id @default(uuid())
+  schemeId  String
+  scheme    NotificationScheme @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  eventType String
+  /// guest | member | manager | owner (Owner column = workspace owner only — NG-098)
+  roleKey   String
+  enabled   Boolean            @default(true)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
 
-  @@unique([schemeId, ruleKey])
+  @@unique([schemeId, eventType, roleKey])
   @@index([schemeId])
 }
 

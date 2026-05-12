@@ -4,6 +4,13 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { generateJiraRank, getHighestRank, calculateRankBetween } from '../lib/rank.js';
 import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
+import {
+  emitActivityAssigned,
+  emitActivityCompleted,
+  emitActivityCreated,
+  emitActivityDeleted,
+  emitActivityStatusChange,
+} from '../../notifications/activity-notification-emitters.js';
 
 const router = Router();
 
@@ -153,7 +160,7 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
             parentId: newParentId,
             rank: nextRank,
           },
-          select: { id: true, key: true, summary: true },
+          select: { id: true, key: true, summary: true, workspaceId: true, reporterId: true, assigneeId: true },
         });
 
         idMap.set(item.srcId, createdRow.id);
@@ -163,6 +170,16 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
           actorId: currentUserId,
           type: ActivityEventType.CREATED,
           meta: { key: createdRow.key, clonedFromId: source.id },
+        });
+
+        await emitActivityCreated(tx, {
+          activityId: createdRow.id,
+          workspaceId: createdRow.workspaceId,
+          key: createdRow.key,
+          summary: createdRow.summary,
+          reporterId: createdRow.reporterId,
+          assigneeId: createdRow.assigneeId,
+          actorUserId: currentUserId,
         });
 
         // bump rank for subsequent inserts (keeps deterministic ordering)
@@ -298,30 +315,45 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     const newRank = getHighestRank(existingRanks);
     const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
 
-    const created = await prisma.activity.create({
-      data: {
-        key: activityKey,
-        workspaceId: parent.workspaceId,
-        activityTypeId: childAssignment.typeId,
-        currentStatusId: todoStatus.id,
-        summary: summary.trim(),
-        creatorId: currentUserId,
-        reporterId,
-        parentId: parent.id,
-        rank: newRank,
-        completedAt,
-      },
-      select: {
-        id: true,
-        key: true,
-        summary: true,
-        updatedAt: true,
-        parentId: true,
-        activityType: { select: { key: true, name: true, icon: true, color: true } },
-        assignee: { select: { id: true, email: true, fullName: true } },
-        reporter: { select: { id: true, email: true, fullName: true } },
-        currentStatus: { select: { key: true, name: true, color: true, category: true } },
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const row = await tx.activity.create({
+        data: {
+          key: activityKey,
+          workspaceId: parent.workspaceId,
+          activityTypeId: childAssignment.typeId,
+          currentStatusId: todoStatus.id,
+          summary: summary.trim(),
+          creatorId: currentUserId,
+          reporterId,
+          parentId: parent.id,
+          rank: newRank,
+          completedAt,
+        },
+        select: {
+          id: true,
+          key: true,
+          summary: true,
+          workspaceId: true,
+          reporterId: true,
+          assigneeId: true,
+          updatedAt: true,
+          parentId: true,
+          activityType: { select: { key: true, name: true, icon: true, color: true } },
+          assignee: { select: { id: true, email: true, fullName: true } },
+          reporter: { select: { id: true, email: true, fullName: true } },
+          currentStatus: { select: { key: true, name: true, color: true, category: true } },
+        },
+      });
+      await emitActivityCreated(tx, {
+        activityId: row.id,
+        workspaceId: row.workspaceId,
+        key: row.key,
+        summary: row.summary,
+        reporterId: row.reporterId,
+        assigneeId: row.assigneeId,
+        actorUserId: currentUserId,
+      });
+      return row;
     });
 
     res.json(created);
@@ -463,11 +495,37 @@ router.delete('/:id', authenticateToken, async (req, res) => {
       });
     }
 
+    const snap = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        workspaceId: true,
+        key: true,
+        summary: true,
+        reporterId: true,
+        assigneeId: true,
+      },
+    });
+    if (!snap) {
+      return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const actorId = (req as any).user.userId as string;
+
     await prisma.$transaction(async (tx) => {
       await tx.storedFileLink.deleteMany({
         where: { ownerType: 'ACTIVITY', ownerId: id, kind: 'ATTACHMENT' },
       });
       await tx.activity.delete({ where: { id } });
+      await emitActivityDeleted(tx, {
+        activityId: snap.id,
+        workspaceId: snap.workspaceId,
+        key: snap.key,
+        summary: snap.summary,
+        reporterId: snap.reporterId,
+        assigneeId: snap.assigneeId,
+        actorUserId: actorId,
+      });
     });
 
     return res.json({ ok: true });
@@ -709,6 +767,16 @@ router.post('/', authenticateToken, async (req, res) => {
         actorId: currentUserId,
         toValue: todoStatus,
         meta: { key: createdActivity.key },
+      });
+
+      await emitActivityCreated(tx, {
+        activityId: createdActivity.id,
+        workspaceId,
+        key: createdActivity.key,
+        summary: createdActivity.summary,
+        reporterId: reporterId,
+        assigneeId: createdActivity.assigneeId,
+        actorUserId: currentUserId,
       });
 
       return createdActivity;
@@ -1099,13 +1167,39 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
         toValue: targetStatus,
       });
 
-      for (const completionEvent of buildCompletionEvents({
+      if (activity.currentStatusId !== statusId) {
+        await emitActivityStatusChange(tx, {
+          activityId: id,
+          workspaceId: activity.workspaceId,
+          key: activity.key,
+          summary: activity.summary,
+          reporterId: activity.reporterId,
+          assigneeId: activity.assigneeId,
+          actorUserId: actorId,
+          fromStatusName: activity.currentStatus.name,
+          toStatusName: targetStatus.name,
+        });
+      }
+
+      const completionEventsList = buildCompletionEvents({
         activityId: id,
         actorId,
         previousCompletedAt: activity.completedAt,
         nextCompletedAt,
-      })) {
+      });
+      for (const completionEvent of completionEventsList) {
         await createActivityEvent(tx, completionEvent);
+      }
+      if (completionEventsList.some((e) => e.type === ActivityEventType.COMPLETED_SET)) {
+        await emitActivityCompleted(tx, {
+          activityId: updated.id,
+          workspaceId: activity.workspaceId,
+          key: updated.key,
+          summary: updated.summary,
+          reporterId: updated.reporter.id,
+          assigneeId: updated.assignee?.id ?? null,
+          actorUserId: actorId,
+        });
       }
 
       return updated;
@@ -1179,6 +1273,17 @@ router.patch('/:id', authenticateToken, async (req, res) => {
           fieldKey: 'assigneeId',
           fromValue: activity.assignee,
           toValue: nextAssignee,
+        });
+        const nextAssigneeId = assigneeId ? assigneeId : null;
+        await emitActivityAssigned(tx, {
+          activityId: id,
+          workspaceId: activity.workspaceId,
+          key: activity.key,
+          summary: activity.summary,
+          reporterId: activity.reporterId,
+          assigneeId: nextAssigneeId,
+          actorUserId: actorId,
+          previousAssigneeId: activity.assigneeId,
         });
       }
 

@@ -30,6 +30,12 @@ const INSTANCE_BRANDING_SELECT = {
   replyToEmail: true,
 } as const;
 
+/** DB-backed SMTP + `verify()` — used by `notification-worker` startup (NG-201). */
+export async function verifyInstanceSmtpTransport(): Promise<void> {
+  const transporter = await getTransporter();
+  await transporter.verify();
+}
+
 async function getTransporter() {
   const settings = await prisma.instanceSettings.findUnique({
     where: { id: 'INSTANCE' },

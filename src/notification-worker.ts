@@ -1,9 +1,15 @@
 import 'dotenv/config';
+import { Prisma } from '@prisma/client';
+import type { DomainEvent } from '@prisma/client';
 import prisma from './platform/persistence/prisma.js';
-import { sendEmail } from './platform/email/email.service.js';
+import { sendEmail, verifyInstanceSmtpTransport } from './platform/email/email.service.js';
+import { getFrontendBaseUrl } from './platform/email/frontend-url.js';
+import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
+import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
 
 const POLL_MS = Number(process.env.NOTIFICATION_WORKER_POLL_MS || 2000);
 const BATCH = Number(process.env.NOTIFICATION_WORKER_BATCH || 10);
+const SKIP_SMTP_VERIFY = process.env.NOTIFICATION_WORKER_SKIP_SMTP_VERIFY === '1';
 
 type PipelineTestPayload = { toEmail?: string };
 
@@ -14,6 +20,56 @@ type EmailDeliveryPayload = {
   text?: string;
 };
 
+function operatorNotificationsUrl(): string {
+  return `${getFrontendBaseUrl()}/settings/notifications`;
+}
+
+function logOperatorRunbookLine(context: string): void {
+  console.error(
+    `[notification-worker] ${context} Configure SMTP and review delivery logs in the UI: ${operatorNotificationsUrl()}`,
+  );
+}
+
+function isFatalPrismaConnectivityError(e: unknown): boolean {
+  if (e instanceof Prisma.PrismaClientInitializationError) {
+    return true;
+  }
+  if (e instanceof Prisma.PrismaClientRustPanicError) {
+    return true;
+  }
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
+    return ['P1000', 'P1001', 'P1002', 'P1011', 'P1017'].includes(e.code);
+  }
+  return false;
+}
+
+async function assertWorkerInfrastructure(): Promise<void> {
+  await prisma.$connect();
+  if (SKIP_SMTP_VERIFY) {
+    console.warn(
+      '[notification-worker] NOTIFICATION_WORKER_SKIP_SMTP_VERIFY=1 — skipping SMTP verify (local/dev only).',
+    );
+    return;
+  }
+  try {
+    await verifyInstanceSmtpTransport();
+  } catch (e) {
+    console.error('[notification-worker] SMTP startup check failed:', e);
+    logOperatorRunbookLine('Outbound SMTP is missing, disabled, or failed verification.');
+    process.exit(1);
+  }
+}
+
+async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<EmailDeliveryPayload[]> {
+  if (ev.type.startsWith('WORKSPACE_')) {
+    return resolveWorkspaceNotificationEvent(ev);
+  }
+  if (ev.type.startsWith('ACTIVITY_')) {
+    return resolveActivityNotificationEvent(ev);
+  }
+  return [];
+}
+
 async function materializePendingDomainEvents(): Promise<void> {
   const events = await prisma.domainEvent.findMany({
     where: { dispatchStatus: 'PENDING' },
@@ -22,6 +78,24 @@ async function materializePendingDomainEvents(): Promise<void> {
   });
 
   for (const ev of events) {
+    if (ev.workspaceId) {
+      const ws = await prisma.workspace.findUnique({
+        where: { id: ev.workspaceId },
+        select: { lifecycleStatus: true },
+      });
+      if (ws?.lifecycleStatus === 'ARCHIVED') {
+        await prisma.domainEvent.update({
+          where: { id: ev.id },
+          data: {
+            dispatchStatus: 'DISPATCHED',
+            dispatchedAt: new Date(),
+            dispatchError: null,
+          },
+        });
+        continue;
+      }
+    }
+
     let emailPayload: EmailDeliveryPayload | null = null;
 
     if (ev.type === 'NOTIFICATION_PIPELINE_TEST') {
@@ -63,6 +137,55 @@ async function materializePendingDomainEvents(): Promise<void> {
         html: payload.html,
         text: payload.text,
       };
+    } else if (ev.type.startsWith('WORKSPACE_') || ev.type.startsWith('ACTIVITY_')) {
+      try {
+        const payloads = await resolveCollaborationEmailPayloads(ev);
+        await prisma.$transaction(async (tx) => {
+          const existingCount = await tx.notificationJob.count({ where: { domainEventId: ev.id } });
+          if (existingCount > 0) {
+            await tx.domainEvent.update({
+              where: { id: ev.id },
+              data: { dispatchStatus: 'DISPATCHED', dispatchedAt: new Date(), dispatchError: null },
+            });
+            return;
+          }
+          const valid = payloads.filter((p) => p.to && p.subject && p.html);
+          if (valid.length === 0) {
+            await tx.domainEvent.update({
+              where: { id: ev.id },
+              data: { dispatchStatus: 'DISPATCHED', dispatchedAt: new Date(), dispatchError: null },
+            });
+            return;
+          }
+          for (const p of valid) {
+            await tx.notificationJob.create({
+              data: {
+                type: 'EMAIL_DELIVERY',
+                status: 'PENDING',
+                domainEventId: ev.id,
+                dedupeKey: `materialize-email:${ev.id}:${p.to}`,
+                payload: { to: p.to, subject: p.subject, html: p.html, text: p.text ?? '' } as object,
+              },
+            });
+          }
+          await tx.domainEvent.update({
+            where: { id: ev.id },
+            data: { dispatchStatus: 'DISPATCHED', dispatchedAt: new Date(), dispatchError: null },
+          });
+        });
+      } catch (e) {
+        console.error('[notification-worker] collaboration materialize failed', ev.id, e);
+        const message = e instanceof Error ? e.message : String(e);
+        await prisma.domainEvent.update({
+          where: { id: ev.id },
+          data: {
+            dispatchStatus: 'FAILED',
+            dispatchError: message.slice(0, 2000),
+            dispatchedAt: new Date(),
+          },
+        });
+      }
+      continue;
     } else {
       continue;
     }
@@ -187,11 +310,16 @@ async function tick(): Promise<void> {
 
 async function main(): Promise<void> {
   console.log('[notification-worker] starting (poll ms=%s batch=%s)', POLL_MS, BATCH);
+  await assertWorkerInfrastructure();
   for (;;) {
     try {
       await tick();
     } catch (e) {
       console.error('[notification-worker] tick error', e);
+      if (isFatalPrismaConnectivityError(e)) {
+        logOperatorRunbookLine('Database connection error.');
+        process.exit(1);
+      }
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
@@ -199,5 +327,6 @@ async function main(): Promise<void> {
 
 main().catch((e) => {
   console.error('[notification-worker] fatal', e);
+  logOperatorRunbookLine('Worker failed before entering poll loop.');
   process.exit(1);
 });

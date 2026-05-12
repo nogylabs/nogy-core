@@ -94,6 +94,15 @@ erDiagram
   ORG ||--o{ AUDIT_LOG : "org-scoped targets (by target)"
   WORKSPACE ||--o{ AUDIT_LOG : "workspace targets (by target)"
 
+  %% --- NG-096 / NG-098: domain events, notification jobs, workspace notification matrix ---
+  WORKSPACE ||--o{ DOMAIN_EVENT : "scoped domain events (optional FK)"
+  ACTIVITY ||--o{ DOMAIN_EVENT : "scoped domain events"
+  BOARD ||--o{ DOMAIN_EVENT : "scoped domain events"
+  USER ||--o{ DOMAIN_EVENT : "actor (optional)"
+  DOMAIN_EVENT ||--o{ NOTIFICATION_JOB : "delivery jobs"
+  WORKSPACE ||--|| NOTIFICATION_SCHEME : "1:1 notification scheme (unique workspaceId)"
+  NOTIFICATION_SCHEME ||--o{ NOTIFICATION_RULE : "matrix rows (eventType x roleKey)"
+
 
   %% =======================
   %% TABLES (FULL DETAILS)
@@ -719,4 +728,68 @@ erDiagram
     %% JSON payload (old/new values, ip, user-agent, etc.)
     string data
     datetime createdAt
+  }
+
+  DOMAIN_EVENT {
+    string id
+    string type
+    %% FK -> WORKSPACE.id (nullable)
+    string workspaceId
+    %% FK -> ACTIVITY.id (nullable)
+    string activityId
+    %% FK -> BOARD.id (nullable)
+    string boardId
+    %% FK -> USER.id (nullable)
+    string actorUserId
+    string integrationEventId
+    json payload
+    string dedupeKey
+    %% PENDING | DISPATCHED | …
+    string dispatchStatus
+    string dispatchError
+    datetime dispatchedAt
+    datetime createdAt
+  }
+
+  NOTIFICATION_JOB {
+    string id
+    %% EMAIL_DELIVERY | …
+    string type
+    %% PENDING | PROCESSING | DONE | FAILED
+    string status
+    %% FK -> DOMAIN_EVENT.id (nullable)
+    string domainEventId
+    json payload
+    string dedupeKey
+    int attempts
+    datetime availableAt
+    datetime startedAt
+    datetime completedAt
+    string lastError
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  NOTIFICATION_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (unique)
+    string workspaceId
+    string name
+    boolean isDefault
+    %% when false, effective matrix follows InstanceSettings.workspaceNotificationDefaults
+    boolean usesCustomNotificationMatrix
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  NOTIFICATION_RULE {
+    string id
+    %% FK -> NOTIFICATION_SCHEME.id
+    string schemeId
+    string eventType
+    %% guest | member | manager | owner (semantic recipient column — NG-098)
+    string roleKey
+    boolean enabled
+    datetime createdAt
+    datetime updatedAt
   }

@@ -7,3 +7,8 @@ export function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/** Safe `<strong>` wrapper for transactional mail (NG-098). */
+export function htmlStrong(value: string): string {
+  return `<strong>${escapeHtml(value)}</strong>`;
+}

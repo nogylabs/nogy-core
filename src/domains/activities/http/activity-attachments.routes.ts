@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import multer from 'multer';
+import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { emitActivityAttachmentAdded } from '../../notifications/activity-notification-emitters.js';
 import { getStoredFileBufferById } from '../../../platform/storage/stored-file.service.js';
 import {
   deleteActivityAttachment,
@@ -89,6 +91,32 @@ router.post(
 
       if (!created) {
         return res.status(404).json({ error: 'Activity not found' });
+      }
+
+      const snap = await prisma.activity.findUnique({
+        where: { id: activityId },
+        select: {
+          id: true,
+          workspaceId: true,
+          key: true,
+          summary: true,
+          reporterId: true,
+          assigneeId: true,
+        },
+      });
+      if (snap) {
+        await prisma.$transaction(async (tx) => {
+          await emitActivityAttachmentAdded(tx, {
+            activityId: snap.id,
+            workspaceId: snap.workspaceId,
+            key: snap.key,
+            summary: snap.summary,
+            reporterId: snap.reporterId,
+            assigneeId: snap.assigneeId,
+            actorUserId: user.userId,
+            fileName: originalFileName,
+          });
+        });
       }
 
       return res.status(201).json(created);

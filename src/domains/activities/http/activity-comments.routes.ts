@@ -3,6 +3,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { emitActivityCommented } from '../../notifications/activity-notification-emitters.js';
 import {
   createActivityComment,
   listActivityComments,
@@ -82,6 +83,33 @@ router.post('/activities/:activityId/comments', authenticateToken, async (req, r
       authorId: (req as any).user.userId,
       body,
     });
+
+    const snap = await prisma.activity.findUnique({
+      where: { id: activityId },
+      select: {
+        id: true,
+        workspaceId: true,
+        key: true,
+        summary: true,
+        reporterId: true,
+        assigneeId: true,
+      },
+    });
+    if (snap) {
+      const preview = body.length > 280 ? `${body.slice(0, 277)}…` : body;
+      await prisma.$transaction(async (tx) => {
+        await emitActivityCommented(tx, {
+          activityId: snap.id,
+          workspaceId: snap.workspaceId,
+          key: snap.key,
+          summary: snap.summary,
+          reporterId: snap.reporterId,
+          assigneeId: snap.assigneeId,
+          actorUserId: userId,
+          commentPreview: preview,
+        });
+      });
+    }
 
     return res.status(201).json(created);
   } catch (error: any) {
