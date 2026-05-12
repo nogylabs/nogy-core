@@ -5,6 +5,28 @@ import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { generateJiraRank, getHighestRank, calculateRankBetween } from '../lib/rank.js';
 import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
 
+/**
+ * Coerce activity planning dates for Prisma `DateTime`.
+ * UI and curl often send calendar `YYYY-MM-DD`; Prisma requires a full ISO instant — normalize to UTC midnight.
+ * Also accepts full ISO-8601 datetime strings.
+ */
+function coerceActivityPlanningDateTime(input: unknown): Date | null | 'invalid' {
+  if (input == null || input === '') return null;
+  if (input instanceof Date) {
+    return Number.isNaN(input.getTime()) ? 'invalid' : input;
+  }
+  if (typeof input !== 'string') return 'invalid';
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const ymd = trimmed.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    const d = new Date(`${ymd}T00:00:00.000Z`);
+    return Number.isNaN(d.getTime()) ? 'invalid' : d;
+  }
+  const d = new Date(trimmed);
+  return Number.isNaN(d.getTime()) ? 'invalid' : d;
+}
+
 const router = Router();
 
 // POST /api/activities/:id/clone - Clone activity (optionally subtree and attachments)
@@ -600,6 +622,18 @@ router.post('/', authenticateToken, async (req, res) => {
 
     const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
 
+    const coercedStart = coerceActivityPlanningDateTime(startDate ?? null);
+    if (coercedStart === 'invalid') {
+      return res.status(400).json({ error: 'Invalid startDate' });
+    }
+    const coercedDue = coerceActivityPlanningDateTime(dueDate ?? null);
+    if (coercedDue === 'invalid') {
+      return res.status(400).json({ error: 'Invalid dueDate' });
+    }
+    if (coercedStart && coercedDue && coercedDue < coercedStart) {
+      return res.status(400).json({ error: 'Due date must be on or after start date' });
+    }
+
     const activity = await prisma.$transaction(async (tx) => {
       // Create activity
       const createdActivity = await tx.activity.create({
@@ -615,8 +649,8 @@ router.post('/', authenticateToken, async (req, res) => {
           assigneeId: assigneeId || null,
           parentId: normalizedParentId,
           rank: newRank,
-          startDate: startDate || null,
-          dueDate: dueDate || null,
+          startDate: coercedStart,
+          dueDate: coercedDue,
           completedAt,
           tags: Array.isArray(tags) ? tags : undefined,
         },
@@ -1146,9 +1180,47 @@ router.patch('/:id', authenticateToken, async (req, res) => {
     if (description !== undefined) updateData.description = description;
     if (assigneeId !== undefined) updateData.assigneeId = assigneeId || null;
     if (reporterId !== undefined) updateData.reporterId = reporterId;
-    if (startDate !== undefined) updateData.startDate = startDate || null;
-    if (dueDate !== undefined) updateData.dueDate = dueDate || null;
+    if (startDate !== undefined) {
+      if (startDate === null || startDate === '') {
+        updateData.startDate = null;
+      } else {
+        const c = coerceActivityPlanningDateTime(startDate);
+        if (c === 'invalid') {
+          return res.status(400).json({ error: 'Invalid startDate' });
+        }
+        updateData.startDate = c;
+      }
+    }
+    if (dueDate !== undefined) {
+      if (dueDate === null || dueDate === '') {
+        updateData.dueDate = null;
+      } else {
+        const c = coerceActivityPlanningDateTime(dueDate);
+        if (c === 'invalid') {
+          return res.status(400).json({ error: 'Invalid dueDate' });
+        }
+        updateData.dueDate = c;
+      }
+    }
     if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags : [];
+
+    const ymdFromPatch = (v: unknown): string | null => {
+      if (v == null || v === '') return null;
+      if (typeof v === 'string') {
+        const s = v.length >= 10 ? v.slice(0, 10) : '';
+        return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+      }
+      if (v instanceof Date && !Number.isNaN(v.getTime())) {
+        return v.toISOString().slice(0, 10);
+      }
+      return null;
+    };
+    const effectiveStartYmd =
+      startDate !== undefined ? ymdFromPatch(startDate) : ymdFromPatch(activity.startDate);
+    const effectiveDueYmd = dueDate !== undefined ? ymdFromPatch(dueDate) : ymdFromPatch(activity.dueDate);
+    if (effectiveStartYmd && effectiveDueYmd && effectiveDueYmd < effectiveStartYmd) {
+      return res.status(400).json({ error: 'Due date must be on or after start date' });
+    }
 
     const actorId = (req as any).user.userId;
     const shouldTrackAssignee = assigneeId !== undefined && (assigneeId || null) !== activity.assigneeId;
