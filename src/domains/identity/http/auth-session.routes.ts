@@ -5,7 +5,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 const router = Router();
 
 // Middleware to authenticate JWT token
-function authenticateToken(req: any, res: any, next: any) {
+async function authenticateToken(req: any, res: any, next: any) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
 
@@ -16,6 +16,16 @@ function authenticateToken(req: any, res: any, next: any) {
   try {
     const secret = process.env.JWT_SECRET || 'dev-secret';
     const decoded = jwt.verify(token, secret) as any;
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { id: true, isAccountEnabled: true },
+    });
+    if (!dbUser) {
+      return res.status(403).json({ success: false, message: 'User not found' });
+    }
+    if (!dbUser.isAccountEnabled) {
+      return res.status(401).json({ success: false, message: 'Account disabled' });
+    }
     req.user = decoded;
     next();
   } catch (error) {
@@ -61,6 +71,10 @@ router.post('/login', async (req, res) => {
     const passwordValid = await bcrypt.compare(password, user.password);
     if (!passwordValid) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
+    }
+
+    if (!user.isAccountEnabled) {
+      return res.status(401).json({ success: false, message: 'Account disabled' });
     }
 
     // Generate JWT with 48h expiry
@@ -180,6 +194,7 @@ router.get('/me', authenticateToken, async (req: any, res) => {
         timezone: true,
         emailVerified: true,
         globalRole: true,
+        isAccountEnabled: true,
         createdAt: true,
         updatedAt: true,
         directoryAccounts: {
@@ -207,6 +222,7 @@ router.get('/me', authenticateToken, async (req: any, res) => {
       timezone: user.timezone,
       emailVerified: user.emailVerified,
       globalRole: user.globalRole,
+      isAccountEnabled: user.isAccountEnabled,
       directoryType,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,

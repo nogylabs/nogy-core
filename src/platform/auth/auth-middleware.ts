@@ -36,6 +36,7 @@ export const authenticateToken = async (req: any, res: any, next: any) => {
           globalRole: true,
           emailVerified: true,
           fullName: true,
+          isAccountEnabled: true,
         },
       });
 
@@ -43,6 +44,14 @@ export const authenticateToken = async (req: any, res: any, next: any) => {
         return res.status(403).json({
           success: false,
           error: 'User not found'
+        });
+      }
+
+      if (!user.isAccountEnabled) {
+        return res.status(401).json({
+          success: false,
+          message: 'Account disabled',
+          error: 'Account disabled',
         });
       }
 
