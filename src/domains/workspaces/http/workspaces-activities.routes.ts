@@ -99,6 +99,7 @@ router.get('/:id/activities', async (req: any, res) => {
         key: true,
         summary: true,
         rank: true,
+        createdAt: true,
         updatedAt: true,
         parentId: true,
         activityType: {
