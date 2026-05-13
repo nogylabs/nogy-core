@@ -8,6 +8,9 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE_ROLE_PERMISSION : "RBAC matrix rows"
   PERMISSION ||--o{ WORKSPACE_ROLE_PERMISSION : "catalog"
   WORKSPACE ||--o{ BOARD : "has boards"
+  WORKSPACE ||--o{ DOMAIN_EVENT : "domain events (optional FK)"
+  WORKSPACE ||--|| NOTIFICATION_SCHEME : "1:1 notification scheme (NG-098)"
+  NOTIFICATION_SCHEME ||--o{ NOTIFICATION_RULE : "event x roleKey rows"
   %% NG-071: workspace /plan timeline markers (no Activity FK in MVP0)
   WORKSPACE ||--o{ WORKSPACE_MILESTONE : "plan milestones"
   WORKSPACE ||--o{ WORKSPACE_RELEASE : "plan releases"
@@ -109,3 +112,23 @@ erDiagram
   %% Names only (linked)
   USER {}
   BOARD {}
+  DOMAIN_EVENT {}
+  NOTIFICATION_SCHEME {
+    string id
+    string workspaceId
+    string name
+    boolean isDefault
+    boolean usesCustomNotificationMatrix
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  NOTIFICATION_RULE {
+    string id
+    string schemeId
+    string eventType
+    string roleKey
+    boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }

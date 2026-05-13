@@ -4,6 +4,24 @@ import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/au
 
 const router = Router();
 
+/** PATCH /api/system/settings/smtp/enabled — flip `smtpEnabled` without wiping host/credentials (NG-097). */
+router.patch('/enabled', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { smtpEnabled } = req.body as { smtpEnabled?: unknown };
+    if (typeof smtpEnabled !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'smtpEnabled boolean required' });
+    }
+    await prisma.instanceSettings.update({
+      where: { id: 'INSTANCE' },
+      data: { smtpEnabled },
+    });
+    res.json({ success: true, smtpEnabled });
+  } catch (error) {
+    console.error('SMTP enabled toggle error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // PATCH /api/system/settings/smtp - Update SMTP configuration (System Admin only)
 router.patch('/', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
