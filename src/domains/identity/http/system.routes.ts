@@ -5,12 +5,20 @@ import { sendActivationEmail } from '../../../platform/email/email.service.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import settingsRoutes from './system-settings.routes.js';
 import smtpRoutes from './system-smtp.routes.js';
+import systemNotificationRoutes from '../../notifications/http/system-notification.routes.js';
+import systemNotificationJobsRoutes from '../../notifications/http/system-notification-jobs.routes.js';
+import systemNotificationPolicyRoutes from '../../notifications/http/system-notification-policy.routes.js';
+import systemWorkspaceNotificationDefaultsRoutes from '../../notifications/http/system-workspace-notification-defaults.routes.js';
 
 const router = Router();
 
 // Mount settings sub-routers (smtp first to avoid prefix collision)
 router.use('/settings/smtp', smtpRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/notifications', systemNotificationRoutes);
+router.use('/notifications', systemNotificationJobsRoutes);
+router.use('/notification-policy', systemNotificationPolicyRoutes);
+router.use('/workspace-notification-defaults', systemWorkspaceNotificationDefaultsRoutes);
 
 // Users - List users (SYSADMIN full, ADMIN self + same-domain)
 // GET /api/system/users - List users

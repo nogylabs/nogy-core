@@ -40,6 +40,7 @@ model User {
   preferences             UserPreference?
   ownedWorkspaces         Workspace[]              @relation("WorkspaceOwner")
   memberships             WorkspaceMembership[]
+  domainEventsAsActor     DomainEvent[]             @relation("DomainEventActor")
   drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
 }
 
@@ -122,6 +123,14 @@ model InstanceSettings {
   logoFileName                String?
   selfRegistrationEnabled     Boolean   @default(false)
   accessRequestExpirationDays Int       @default(30)
+  domainEventsRetentionDays           Int     @default(30)
+  domainEventsRetainIndefinitely      Boolean @default(false)
+  notificationJobsDoneRetentionDays   Int     @default(30)
+  notificationJobsFailedRetentionDays Int     @default(90)
+  /// NG-097: versioned `{ version, groups }` — see `notification-policy.service.ts`
+  notificationPolicy        Json?
+  /// NG-098: versioned `{ version, rows[] }` — default workspace notification role matrix (instance-wide)
+  workspaceNotificationDefaults Json?
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
 }
@@ -185,6 +194,8 @@ model Workspace {
   memberships          WorkspaceMembership[]
   preferences          WorkspacePreference[]
   rolePermissions      WorkspaceRolePermission[]
+  notificationSchemes  NotificationScheme[]
+  domainEvents         DomainEvent[]
   planMilestones       WorkspaceMilestone[]
   planReleases         WorkspaceRelease[]
 
@@ -306,6 +317,7 @@ model Board {
   workspace            Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   columns              BoardColumn[]
   columnStatusMappings BoardColumnStatusMapping[]
+  domainEvents          DomainEvent[]
 
   @@index([workspaceId])
   @@index([workspaceId, type])
@@ -656,6 +668,7 @@ model Activity {
   comments        ActivityComment[]
   events          ActivityEvent[]
   fieldValues     ActivityFieldValue[]
+  domainEvents    DomainEvent[]
 
   @@index([workspaceId, activityTypeId])
   @@index([currentStatusId])
@@ -920,6 +933,83 @@ model StoredFileLink {
   @@index([fileId])
 }
 
+// ========== NG-096: domain events & notification queue ==========
+model DomainEvent {
+  id                 String                    @id @default(uuid())
+  type               String
+  workspaceId        String?
+  workspace          Workspace?                @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  activityId         String?
+  activity           Activity?                 @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  boardId            String?
+  board              Board?                    @relation(fields: [boardId], references: [id], onDelete: SetNull)
+  actorUserId        String?
+  actor              User?                     @relation("DomainEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  integrationEventId String
+  payload            Json
+  dedupeKey          String?                   @unique
+  dispatchStatus     DomainEventDispatchStatus @default(PENDING)
+  dispatchError      String?
+  dispatchedAt       DateTime?
+  createdAt          DateTime                  @default(now())
+
+  notificationJobs NotificationJob[]
+
+  @@index([dispatchStatus, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([type, createdAt])
+}
+
+model NotificationJob {
+  id            String                @id @default(uuid())
+  type          NotificationJobType
+  status        NotificationJobStatus @default(PENDING)
+  domainEventId String?
+  domainEvent   DomainEvent?          @relation(fields: [domainEventId], references: [id], onDelete: SetNull)
+  payload       Json
+  dedupeKey     String?               @unique
+  attempts      Int                   @default(0)
+  availableAt   DateTime              @default(now())
+  startedAt     DateTime?
+  completedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([status, availableAt])
+  @@index([type, status])
+}
+
+model NotificationScheme {
+  id          String    @id @default(uuid())
+  workspaceId String    @unique
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  isDefault   Boolean   @default(true)
+  /// NG-098: when false, effective matrix comes from `InstanceSettings.workspaceNotificationDefaults`
+  usesCustomNotificationMatrix Boolean @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  rules NotificationRule[]
+}
+
+/// NG-098: one row per (scheme, event type, matrix role column).
+model NotificationRule {
+  id        String             @id @default(uuid())
+  schemeId  String
+  scheme    NotificationScheme @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  eventType String
+  /// guest | member | manager | owner (Owner column = workspace owner only — NG-098)
+  roleKey   String
+  enabled   Boolean            @default(true)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([schemeId, eventType, roleKey])
+  @@index([schemeId])
+}
+
 enum GlobalRole {
   USER
   ADMIN
@@ -1059,4 +1149,21 @@ enum FavoriteTargetType {
   SAVED_FILTER
   BOARD
   DASHBOARD
+}
+
+enum DomainEventDispatchStatus {
+  PENDING
+  DISPATCHED
+  FAILED
+}
+
+enum NotificationJobStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum NotificationJobType {
+  EMAIL_DELIVERY
 }
