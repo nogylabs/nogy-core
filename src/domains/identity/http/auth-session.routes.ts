@@ -5,13 +5,9 @@ import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { getMaxUploadBytes } from '../../activities/attachments/activity-attachment.service.js';
-import {
-  createStoredFile,
-  getStoredFileBufferById,
-  linkStoredFile,
-  unlinkStoredFileLink,
-} from '../../../platform/storage/stored-file.service.js';
+import { createStoredFile, linkStoredFile, unlinkStoredFileLink } from '../../../platform/storage/stored-file.service.js';
 import { getStorageAdapter } from '../../../platform/storage/storage.service.js';
+import { streamUserAvatarToResponse } from '../user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -358,57 +354,12 @@ router.get('/me/avatar', authenticateToken, async (req: any, res) => {
   try {
     const userId = req.user.userId as string;
     const v = typeof req.query.v === 'string' ? req.query.v : undefined;
-
-    const link = await prisma.storedFileLink.findFirst({
-      where: {
-        ownerType: StoredFileOwnerType.USER,
-        ownerId: userId,
-        kind: StoredFileKind.AVATAR,
-      },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        file: {
-          select: {
-            id: true,
-            mimeType: true,
-            originalFileName: true,
-            deletedAt: true,
-            updatedAt: true,
-            checksumSha256: true,
-          },
-        },
-      },
-    });
-
-    if (!link?.file || link.file.deletedAt) {
-      return res.status(404).end();
-    }
-
-    if (v && v !== link.fileId) {
-      res.setHeader('Cache-Control', 'no-store');
-      return res.status(404).json({ error: 'avatar_version_mismatch' });
-    }
-
-    const inm = req.headers['if-none-match'];
-    const etag = `"${link.file.checksumSha256}"`;
-    if (inm === etag) {
-      res.status(304).end();
-      return;
-    }
-
-    const buf = await getStoredFileBufferById(link.fileId);
-    if (!buf) {
-      return res.status(404).end();
-    }
-
-    res.setHeader('Content-Type', link.file.mimeType || 'application/octet-stream');
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'private, max-age=3600, stale-while-revalidate=86400');
-    res.send(buf);
+    await streamUserAvatarToResponse(res, userId, v);
   } catch (error) {
     console.error('Get me avatar error:', error);
-    res.status(500).json({ success: false, error: 'Internal server error' });
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
   }
 });
 

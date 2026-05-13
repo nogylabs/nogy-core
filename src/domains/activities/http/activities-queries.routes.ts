@@ -5,6 +5,7 @@ import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
+import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -675,6 +676,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       });
       activityTypeLevel = assignment?.schemeLevel?.level ?? null;
     }
+
+    await enrichActivityGraphUsers(activity);
 
     const result = {
       id: activity.id,

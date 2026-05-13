@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { streamUserAvatarToResponse, viewerMayLoadUserAvatar } from '../user-avatar-enrichment.service.js';
 
 const router = Router();
+
+/** NGB-020: only UUID user ids (avoids shadowing `/me/...`). */
+const USER_ID_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const MAX_PREFERENCES_BYTES = 128 * 1024;
 
@@ -93,6 +97,29 @@ router.patch('/me/preferences', authenticateToken, async (req, res) => {
     }
     console.error('User preferences PATCH error:', error);
     return res.status(500).json({ error: 'Failed to save preferences' });
+  }
+});
+
+// GET /api/users/:userId/avatar — cross-user avatar stream (NGB-020); must stay after `/me/*` routes.
+router.get('/:userId/avatar', authenticateToken, async (req: any, res) => {
+  try {
+    const targetUserId = req.params.userId as string;
+    if (!USER_ID_UUID.test(targetUserId)) {
+      return res.status(404).end();
+    }
+    const viewerId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const allowed = await viewerMayLoadUserAvatar(viewerId, globalRole, targetUserId);
+    if (!allowed) {
+      return res.status(404).end();
+    }
+    const v = typeof req.query.v === 'string' ? req.query.v : undefined;
+    await streamUserAvatarToResponse(res, targetUserId, v);
+  } catch (error) {
+    console.error('User avatar GET error:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   }
 });
 

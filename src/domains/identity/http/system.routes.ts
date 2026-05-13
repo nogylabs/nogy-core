@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
+import { loadAvatarMetaByUserIds, toUserLiteDto } from '../user-avatar-enrichment.service.js';
 import { sendActivationEmail } from '../../../platform/email/email.service.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import settingsRoutes from './system-settings.routes.js';
@@ -54,8 +55,19 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
         orderBy: { createdAt: 'desc' },
       });
     }
-    
-    res.json(users);
+
+    const avatarByUserId = await loadAvatarMetaByUserIds(users.map((u) => u.id));
+    const enriched = users.map((u) => {
+      const lite = toUserLiteDto({ id: u.id, email: u.email, fullName: u.fullName }, avatarByUserId);
+      return {
+        ...u,
+        avatarFileId: lite.avatarFileId,
+        avatarVersion: lite.avatarVersion,
+        avatarUrl: lite.avatarUrl,
+      };
+    });
+
+    res.json(enriched);
   } catch (error) {
     console.error('Get users error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });

@@ -8,6 +8,11 @@ import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/
 import { clampPageSize, parseCsv, parseSort } from '../shared/query-params.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
+import {
+  collectReporterAssigneeIds,
+  enrichActivityListRows,
+  loadAvatarMetaByUserIds,
+} from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -138,6 +143,8 @@ router.get('/', authenticateToken, async (req, res) => {
     const hasMore = rows.length > pageSize;
     const items = hasMore ? rows.slice(0, pageSize) : rows;
     const last = items[items.length - 1];
+    const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
+    const enrichedItems = enrichActivityListRows(items, avatarMap);
 
     const nextCursor =
       hasMore && last
@@ -166,7 +173,7 @@ router.get('/', authenticateToken, async (req, res) => {
         : null;
 
     return res.json({
-      items: items.map((a: any) => ({ ...a, updatedAt: a.updatedAt.toISOString() })),
+      items: enrichedItems.map((a: any) => ({ ...a, updatedAt: a.updatedAt.toISOString() })),
       nextCursor,
       pageSize,
       totalCount,

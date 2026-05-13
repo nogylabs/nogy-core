@@ -11,6 +11,7 @@ import {
   emitActivityDeleted,
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
+import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -378,6 +379,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       return row;
     });
 
+    await enrichActivityShallowUsers(created);
     res.json(created);
   } catch (error) {
     console.error('Create child activity error:', error);
@@ -816,6 +818,7 @@ router.post('/', authenticateToken, async (req, res) => {
       return createdActivity;
     });
 
+    await enrichActivityShallowUsers(activity);
     res.status(201).json({
       success: true,
       activity,
@@ -1239,6 +1242,7 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
       return updated;
     });
 
+    await enrichActivityShallowUsers(updatedActivity);
     res.json(updatedActivity);
   } catch (error: any) {
     console.error('Move activity to status error:', error);
@@ -1461,6 +1465,7 @@ router.patch('/:id', authenticateToken, async (req, res) => {
       },
     });
 
+    await enrichActivityShallowUsers(updatedActivity);
     res.json(updatedActivity);
   } catch (error: any) {
     console.error('Update activity error:', error);

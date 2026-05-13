@@ -2,6 +2,11 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
+import {
+  collectReporterAssigneeIds,
+  enrichActivityListRows,
+  loadAvatarMetaByUserIds,
+} from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -264,6 +269,8 @@ router.get('/query', authenticateToken, async (req, res) => {
     const hasMore = rows.length > take;
     const items = hasMore ? rows.slice(0, take) : rows;
     const last = items[items.length - 1];
+    const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
+    const enrichedItems = enrichActivityListRows(items, avatarMap);
     const nextCursor =
       hasMore && last
         ? encodeCursor({
@@ -291,7 +298,7 @@ router.get('/query', authenticateToken, async (req, res) => {
         : null;
 
     return res.json({
-      items: items.map((a) => ({
+      items: enrichedItems.map((a) => ({
         ...a,
         updatedAt: a.updatedAt.toISOString(),
       })),

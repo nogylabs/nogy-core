@@ -5,6 +5,11 @@ import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.err
 import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
 import { parseCsv } from '../../search/shared/query-params.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
+import {
+  collectReporterAssigneeIds,
+  enrichActivityListRows,
+  loadAvatarMetaByUserIds,
+} from '../../identity/user-avatar-enrichment.service.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
 function collectSubtreeIds(
@@ -254,7 +259,10 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
       ({ _count, ...rest }: any) => rest,
     );
 
-    return res.json({ items });
+    const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
+    const enriched = enrichActivityListRows(items, avatarMap);
+
+    return res.json({ items: enriched });
   } catch (error) {
     console.error('Get activity children error:', error);
     return res.status(500).json({ error: 'Failed to fetch child activities' });
@@ -325,9 +333,12 @@ router.get('/:id/activities', async (req: any, res) => {
         ({ _count, ...rest }: any) => rest,
       );
 
+      const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(mapped));
+      const enriched = enrichActivityListRows(mapped, avatarMap);
+
       return res.json({
-        items: mapped,
-        activities: mapped,
+        items: enriched,
+        activities: enriched,
         total,
         totalMode: 'roots',
         limit: take,
@@ -349,9 +360,12 @@ router.get('/:id/activities', async (req: any, res) => {
       where: filterWhere,
     });
 
+    const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
+    const enriched = enrichActivityListRows(activitiesWithLevel, avatarMap);
+
     res.json({
-      items: activitiesWithLevel,
-      activities: activitiesWithLevel,
+      items: enriched,
+      activities: enriched,
       total,
       totalMode: 'flat',
       limit: take,
