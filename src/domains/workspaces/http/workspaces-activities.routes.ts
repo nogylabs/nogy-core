@@ -41,6 +41,52 @@ function collectSubtreeIds(
 
 const router = Router();
 
+/** NG-113: root page size caps (Activities list). Flat mode keeps a higher cap for Kanban (`limit=1000`). */
+const ROOT_LIST_DEFAULT = 50;
+const ROOT_LIST_MAX = 100;
+const FLAT_LIST_MAX = 5000;
+
+const ACTIVITY_LIST_SELECT = {
+  id: true,
+  key: true,
+  summary: true,
+  rank: true,
+  createdAt: true,
+  updatedAt: true,
+  parentId: true,
+  activityType: {
+    select: {
+      id: true,
+      key: true,
+      name: true,
+      icon: true,
+      color: true,
+    },
+  },
+  currentStatus: {
+    select: {
+      key: true,
+      name: true,
+      color: true,
+      category: true,
+    },
+  },
+  reporter: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+    },
+  },
+  assignee: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+    },
+  },
+} as const;
+
 function sendAuthz(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {
     res.status(err.statusCode).json({ success: false, message: err.message });
@@ -49,11 +95,191 @@ function sendAuthz(res: any, err: unknown): boolean {
   return false;
 }
 
-// Get activities for a workspace (paginated) — NG-044 workspace read gate
+async function loadTypeIdToLevel(workspaceId: string): Promise<Map<string, number>> {
+  const typeIdToLevel = new Map<string, number>();
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { activityTypeSchemeId: true },
+  });
+  if (workspace?.activityTypeSchemeId) {
+    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+      where: {
+        schemeLevel: { schemeId: workspace.activityTypeSchemeId },
+      },
+      include: { schemeLevel: true },
+    });
+    assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+  }
+  return typeIdToLevel;
+}
+
+function mapRowsWithLevel(
+  rows: any[],
+  typeIdToLevel: Map<string, number>,
+  treeHasChildrenFromCount?: (row: any) => boolean,
+): any[] {
+  return rows.map((a: any) => ({
+    ...a,
+    parentId: a.parentId ?? null,
+    activityTypeLevel: typeIdToLevel.get(a.activityType?.id) ?? null,
+    ...(treeHasChildrenFromCount ? { treeHasChildren: treeHasChildrenFromCount(a) } : {}),
+  }));
+}
+
+/** NG-113: resolve root id for an activity in a workspace (walk parent chain). */
+async function resolveRootActivityId(workspaceId: string, activityId: string): Promise<string | null> {
+  let cur = activityId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const row = await prisma.activity.findFirst({
+      where: { id: cur, workspaceId },
+      select: { id: true, parentId: true },
+    });
+    if (!row) return null;
+    if (!row.parentId) return row.id;
+    cur = row.parentId;
+  }
+  return null;
+}
+
+// NG-113: GET offset for roots list so a highlighted activity's root appears on-page (hierarchy mode, no text `q`).
+router.get('/:id/activities/highlight-offset', async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    const activityId = typeof req.query.activityId === 'string' ? req.query.activityId.trim() : '';
+    const rawLimit = parseInt(String(req.query.limit ?? ROOT_LIST_DEFAULT), 10);
+    const pageSize = Number.isFinite(rawLimit)
+      ? Math.min(ROOT_LIST_MAX, Math.max(1, rawLimit))
+      : ROOT_LIST_DEFAULT;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
+
+    if (!activityId) {
+      return res.status(400).json({ error: 'activityId query parameter is required' });
+    }
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length > 0) {
+      return res.json({ offset: 0, limit: pageSize, totalMode: 'flat' });
+    }
+
+    const assigneeIds = parseCsv(req.query.assigneeIds);
+    const reporterIds = parseCsv(req.query.reporterIds);
+    const typeKeys = parseCsv(req.query.typeKeys);
+    const statusKeys = parseCsv(req.query.statusKeys);
+
+    const filterWhere = buildActivitySearchWhere({
+      effectiveWorkspaceIds: [id],
+      q: '',
+      assigneeIds,
+      reporterIds,
+      typeKeys,
+      statusKeys,
+    });
+
+    const rootId = await resolveRootActivityId(id, activityId);
+    if (!rootId) {
+      return res.status(404).json({ error: 'Activity not found in workspace' });
+    }
+
+    const target = await prisma.activity.findFirst({
+      where: { AND: [filterWhere, { parentId: null }, { id: rootId }] },
+      select: { id: true, createdAt: true },
+    });
+    if (!target) {
+      return res.json({ offset: 0, limit: pageSize, totalMode: 'roots' });
+    }
+
+    const newerCount = await prisma.activity.count({
+      where: {
+        AND: [
+          filterWhere,
+          { parentId: null },
+          {
+            OR: [
+              { createdAt: { gt: target.createdAt } },
+              { AND: [{ createdAt: target.createdAt }, { id: { gt: target.id } }] },
+            ],
+          },
+        ],
+      },
+    });
+
+    const offset = Math.floor(newerCount / pageSize) * pageSize;
+    return res.json({ offset, limit: pageSize, totalMode: 'roots' });
+  } catch (error) {
+    console.error('Highlight offset error:', error);
+    return res.status(500).json({ error: 'Failed to resolve highlight page' });
+  }
+});
+
+// NG-113: lazy-load direct children for expand (workspace-scoped).
+router.get('/:id/activities/:activityId/children', async (req: any, res) => {
+  try {
+    const { id, activityId } = req.params;
+
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
+
+    const parent = await prisma.activity.findFirst({
+      where: { id: activityId, workspaceId: id },
+      select: { id: true },
+    });
+    if (!parent) {
+      return res.status(404).json({ error: 'Parent activity not found in this workspace' });
+    }
+
+    const typeIdToLevel = await loadTypeIdToLevel(id);
+
+    const rows = await prisma.activity.findMany({
+      where: { workspaceId: id, parentId: activityId },
+      select: {
+        ...ACTIVITY_LIST_SELECT,
+        _count: { select: { children: true } },
+      },
+      orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+    });
+
+    const items = mapRowsWithLevel(rows, typeIdToLevel, (row) => (row._count?.children ?? 0) > 0).map(
+      ({ _count, ...rest }: any) => rest,
+    );
+
+    return res.json({ items });
+  } catch (error) {
+    console.error('Get activity children error:', error);
+    return res.status(500).json({ error: 'Failed to fetch child activities' });
+  }
+});
+
+// Get activities for a workspace (paginated) — NG-044 read gate · NG-113 roots vs flat listMode
 router.get('/:id/activities', async (req: any, res) => {
   try {
     const { id } = req.params;
-    const { limit = '20', offset = '0' } = req.query;
+    const listModeRaw = typeof req.query.listMode === 'string' ? req.query.listMode.trim().toLowerCase() : 'flat';
+    const listMode = listModeRaw === 'roots' ? 'roots' : 'flat';
+
+    const rawLimit = parseInt(String(req.query.limit ?? ''), 10);
+    const rawOffset = parseInt(String(req.query.offset ?? '0'), 10);
+    const skip = Number.isFinite(rawOffset) && rawOffset > 0 ? rawOffset : 0;
+
+    let take: number;
+    if (listMode === 'roots') {
+      take = Number.isFinite(rawLimit) ? Math.min(ROOT_LIST_MAX, Math.max(1, rawLimit)) : ROOT_LIST_DEFAULT;
+    } else {
+      const def = 20;
+      take = Number.isFinite(rawLimit) ? Math.min(FLAT_LIST_MAX, Math.max(1, rawLimit)) : def;
+    }
+
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const assigneeIds = parseCsv(req.query.assigneeIds);
     const reporterIds = parseCsv(req.query.reporterIds);
@@ -67,21 +293,7 @@ router.get('/:id/activities', async (req: any, res) => {
       throw err;
     }
 
-    const workspace = await prisma.workspace.findUnique({
-      where: { id },
-      select: { activityTypeSchemeId: true },
-    });
-
-    const typeIdToLevel = new Map<string, number>();
-    if (workspace?.activityTypeSchemeId) {
-      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
-        where: {
-          schemeLevel: { schemeId: workspace.activityTypeSchemeId },
-        },
-        include: { schemeLevel: true },
-      });
-      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
-    }
+    const typeIdToLevel = await loadTypeIdToLevel(id);
 
     const filterWhere = buildActivitySearchWhere({
       effectiveWorkspaceIds: [id],
@@ -92,71 +304,58 @@ router.get('/:id/activities', async (req: any, res) => {
       statusKeys,
     });
 
+    if (listMode === 'roots') {
+      const rootWhere = { AND: [filterWhere, { parentId: null }] };
+
+      const [rows, total] = await Promise.all([
+        prisma.activity.findMany({
+          where: rootWhere,
+          select: {
+            ...ACTIVITY_LIST_SELECT,
+            _count: { select: { children: true } },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take,
+          skip,
+        }),
+        prisma.activity.count({ where: rootWhere }),
+      ]);
+
+      const mapped = mapRowsWithLevel(rows, typeIdToLevel, (row) => (row._count?.children ?? 0) > 0).map(
+        ({ _count, ...rest }: any) => rest,
+      );
+
+      return res.json({
+        items: mapped,
+        activities: mapped,
+        total,
+        totalMode: 'roots',
+        limit: take,
+        offset: skip,
+      });
+    }
+
     const activities = await prisma.activity.findMany({
       where: filterWhere,
-      select: {
-        id: true,
-        key: true,
-        summary: true,
-        rank: true,
-        createdAt: true,
-        updatedAt: true,
-        parentId: true,
-        activityType: {
-          select: {
-            id: true,
-            key: true,
-            name: true,
-            icon: true,
-            color: true,
-          },
-        },
-        currentStatus: {
-          select: {
-            key: true,
-            name: true,
-            color: true,
-            category: true,
-          },
-        },
-        reporter: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-          },
-        },
-        assignee: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-          },
-        },
-      },
-      orderBy: [
-        { rank: 'asc' },
-        { createdAt: 'desc' },
-      ],
-      take: parseInt(limit as string),
-      skip: parseInt(offset as string),
+      select: { ...ACTIVITY_LIST_SELECT },
+      orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      take,
+      skip,
     });
 
-    const activitiesWithLevel = activities.map((a: any) => ({
-      ...a,
-      parentId: a.parentId ?? null,
-      activityTypeLevel: typeIdToLevel.get(a.activityType?.id) ?? null,
-    }));
+    const activitiesWithLevel = mapRowsWithLevel(activities, typeIdToLevel);
 
     const total = await prisma.activity.count({
       where: filterWhere,
     });
 
     res.json({
+      items: activitiesWithLevel,
       activities: activitiesWithLevel,
       total,
-      limit: parseInt(limit as string),
-      offset: parseInt(offset as string),
+      totalMode: 'flat',
+      limit: take,
+      offset: skip,
     });
   } catch (error) {
     console.error('Get activities error:', error);
