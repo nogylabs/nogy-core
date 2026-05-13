@@ -39,6 +39,7 @@ model User {
   ownedWorkspaces         Workspace[]              @relation("WorkspaceOwner")
   memberships             WorkspaceMembership[]
   domainEventsAsActor     DomainEvent[]             @relation("DomainEventActor")
+  drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
 }
 
 model UserPreference {
@@ -193,6 +194,8 @@ model Workspace {
   rolePermissions      WorkspaceRolePermission[]
   notificationSchemes  NotificationScheme[]
   domainEvents         DomainEvent[]
+  planMilestones       WorkspaceMilestone[]
+  planReleases         WorkspaceRelease[]
 
   @@index([parentId])
   @@index([rootId])
@@ -260,6 +263,41 @@ model WorkspacePreference {
 
   @@unique([workspaceId, preferenceType])
   @@index([workspaceId])
+}
+
+/// Timeline-only markers (NG-071) — no activity linkage in MVP0.
+model WorkspaceMilestone {
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  description String    @default("")
+  targetDate  DateTime
+  /// Vertical guide color — Kanban column palette hex (see workspace-plan-marker-palette.ts).
+  lineColor   String    @default("#98A2B3")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, targetDate])
+}
+
+/// Timeline-only markers (NG-071) — UI copy: \"Release\"; start/release window + optional driver.
+model WorkspaceRelease {
+  id           String    @id @default(uuid())
+  workspaceId  String
+  name         String
+  description  String    @default("")
+  startDate    DateTime
+  releaseDate  DateTime
+  lineColor    String    @default("#98A2B3")
+  driverId     String?
+  driver       User?      @relation("WorkspaceReleaseDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  workspace    Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, releaseDate])
+  @@index([driverId])
 }
 
 model Board {
