@@ -93,7 +93,7 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
     }
 
     if (!activity.workspace.activityFlowSchema) {
-      return res.json({ validStatuses: [] });
+      return res.json({ validStatuses: [], explicitTransitionCount: 0 });
     }
 
     // Find assignment for this activity type
@@ -102,7 +102,7 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
     );
 
     if (!assignment || !assignment.flow.latestPublishedVersionId) {
-      return res.json({ validStatuses: [] });
+      return res.json({ validStatuses: [], explicitTransitionCount: 0 });
     }
 
     // Get latest published version
@@ -132,7 +132,7 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
     });
 
     if (!flowVersion) {
-      return res.json({ validStatuses: [] });
+      return res.json({ validStatuses: [], explicitTransitionCount: 0 });
     }
 
     // Find current status node
@@ -141,7 +141,7 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
     );
 
     if (!currentStatusNode) {
-      return res.json({ validStatuses: [] });
+      return res.json({ validStatuses: [], explicitTransitionCount: 0 });
     }
 
     // Get all transitions from current node
@@ -149,20 +149,53 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
       t => t.fromNodeId === currentStatusNode.id
     );
 
-    // Extract unique target status IDs
-    const validStatusIds = new Set<string>();
+    // Explicit targets (drawn edges) vs global-entry targets (NG-098) — ordered for UI: explicit α, then global-only α.
+    const explicitStatusIds = new Set<string>();
     for (const transition of transitions) {
       if (transition.toNode.statusId) {
-        validStatusIds.add(transition.toNode.statusId);
+        explicitStatusIds.add(transition.toNode.statusId);
+      }
+    }
+    const globalStatusIds = new Set<string>();
+    for (const node of flowVersion.nodes) {
+      if (
+        node.isGlobalEntry &&
+        node.statusId &&
+        node.statusId !== activity.currentStatusId
+      ) {
+        globalStatusIds.add(node.statusId);
       }
     }
 
-    // Get status details
-    const statuses = await prisma.activityStatus.findMany({
-      where: { id: { in: Array.from(validStatusIds) } },
-    });
+    const unionIds = new Set<string>([...explicitStatusIds, ...globalStatusIds]);
+    if (unionIds.size === 0) {
+      return res.json({ validStatuses: [], explicitTransitionCount: 0 });
+    }
 
-    res.json({ validStatuses: statuses });
+    const statuses = await prisma.activityStatus.findMany({
+      where: { id: { in: Array.from(unionIds) } },
+    });
+    const byId = new Map(statuses.map(s => [s.id, s]));
+    const sortByName = (a: (typeof statuses)[0], b: (typeof statuses)[0]) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+
+    const explicitOrdered = [...explicitStatusIds]
+      .map(id => byId.get(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .sort(sortByName);
+
+    const globalOnlyOrdered = [...globalStatusIds]
+      .filter(id => !explicitStatusIds.has(id))
+      .map(id => byId.get(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .sort(sortByName);
+
+    const validStatuses = [...explicitOrdered, ...globalOnlyOrdered];
+
+    res.json({
+      validStatuses,
+      explicitTransitionCount: explicitOrdered.length,
+    });
   } catch (error: any) {
     console.error('Get valid transitions error:', error);
     res.status(500).json({ error: 'Failed to fetch valid transitions' });

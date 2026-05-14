@@ -528,6 +528,8 @@ model ActivityFlowNodeVersion {
   flowVersionId   String
   statusId        String?
   isInitial       Boolean                         @default(false)
+  /// When true, activity may move to this status from any other status in the same published flow (NG-098).
+  isGlobalEntry   Boolean                         @default(false)
   label           String                          @default("")
   description     String                          @default("")
   posX            Int                             @default(0)
@@ -551,7 +553,7 @@ model ActivityFlowTransitionVersion {
   fromPort      FlowPort                @default(RIGHT_CENTER)
   toPort        FlowPort                @default(LEFT_CENTER)
   label         String                  @default("")
-  style         FlowEdgeStyle           @default(DASHED)
+  style         FlowEdgeStyle           @default(SOLID)
   createdAt     DateTime                @default(now())
   updatedAt     DateTime                @updatedAt
   flowVersion   ActivityFlowVersion     @relation(fields: [flowVersionId], references: [id], onDelete: Cascade)
@@ -594,7 +596,7 @@ model ActivityFlowTransition {
   toNodeId   String
   toPort     FlowPort
   label      String?
-  style      FlowEdgeStyle    @default(DASHED)
+  style      FlowEdgeStyle    @default(SOLID)
   rules      Json?
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt

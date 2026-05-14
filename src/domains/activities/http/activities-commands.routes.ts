@@ -1133,14 +1133,17 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
           );
 
           if (currentStatusNode) {
+            const targetNode = flowVersion.nodes.find((n) => n.statusId === statusId);
             const hasValidTransition = flowVersion.transitions.some(
-              t => t.fromNodeId === currentStatusNode.id && 
-                   t.toNode.statusId === statusId
+              (t) =>
+                t.fromNodeId === currentStatusNode.id && t.toNode.statusId === statusId
             );
+            const globalEntryOk = Boolean(targetNode?.isGlobalEntry);
 
-            if (!hasValidTransition) {
-              return res.status(400).json({ 
-                error: 'Invalid status transition: no workflow transition exists from current status to target status' 
+            if (!hasValidTransition && !globalEntryOk) {
+              return res.status(400).json({
+                error:
+                  'Invalid status transition: no workflow transition exists from current status to target status',
               });
             }
           }

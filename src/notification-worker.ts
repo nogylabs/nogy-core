@@ -2,14 +2,13 @@ import 'dotenv/config';
 import { Prisma } from '@prisma/client';
 import type { DomainEvent } from '@prisma/client';
 import prisma from './platform/persistence/prisma.js';
-import { sendEmail, verifyInstanceSmtpTransport } from './platform/email/email.service.js';
+import { sendEmail, isInstanceSmtpOutboundReady } from './platform/email/email.service.js';
 import { getFrontendBaseUrl } from './platform/email/frontend-url.js';
 import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
 import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
 
 const POLL_MS = Number(process.env.NOTIFICATION_WORKER_POLL_MS || 2000);
 const BATCH = Number(process.env.NOTIFICATION_WORKER_BATCH || 10);
-const SKIP_SMTP_VERIFY = process.env.NOTIFICATION_WORKER_SKIP_SMTP_VERIFY === '1';
 
 type PipelineTestPayload = { toEmail?: string };
 
@@ -45,19 +44,6 @@ function isFatalPrismaConnectivityError(e: unknown): boolean {
 
 async function assertWorkerInfrastructure(): Promise<void> {
   await prisma.$connect();
-  if (SKIP_SMTP_VERIFY) {
-    console.warn(
-      '[notification-worker] NOTIFICATION_WORKER_SKIP_SMTP_VERIFY=1 — skipping SMTP verify (local/dev only).',
-    );
-    return;
-  }
-  try {
-    await verifyInstanceSmtpTransport();
-  } catch (e) {
-    console.error('[notification-worker] SMTP startup check failed:', e);
-    logOperatorRunbookLine('Outbound SMTP is missing, disabled, or failed verification.');
-    process.exit(1);
-  }
 }
 
 async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<EmailDeliveryPayload[]> {
@@ -243,6 +229,18 @@ async function processEmailDeliveryJob(jobId: string, payload: EmailDeliveryPayl
     return;
   }
 
+  if (!(await isInstanceSmtpOutboundReady())) {
+    await prisma.notificationJob.update({
+      where: { id: jobId },
+      data: {
+        status: 'DONE',
+        completedAt: new Date(),
+        lastError: 'SKIPPED: outbound SMTP disabled or incomplete; no email sent.',
+      },
+    });
+    return;
+  }
+
   try {
     const ok = await sendEmail({
       to: payload.to,
@@ -309,8 +307,15 @@ async function tick(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  console.log('[notification-worker] starting (poll ms=%s batch=%s)', POLL_MS, BATCH);
   await assertWorkerInfrastructure();
+  const smtpReady = await isInstanceSmtpOutboundReady();
+  if (!smtpReady) {
+    console.warn(
+      '[notification-worker] Outbound SMTP is disabled or incomplete; poll loop will materialize domain events and drain email jobs without sending until SMTP is configured.',
+    );
+    logOperatorRunbookLine('Outbound SMTP is not configured; jobs are skipped (no send) until fixed.');
+  }
+  console.log('[notification-worker] starting (poll ms=%s batch=%s)', POLL_MS, BATCH);
   for (;;) {
     try {
       await tick();
