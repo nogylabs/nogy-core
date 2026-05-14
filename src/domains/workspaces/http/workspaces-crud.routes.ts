@@ -15,6 +15,8 @@ import {
   type GovernanceLifecycleFilter,
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { buildWorkspacePurgePreview } from '../services/workspace-purge-preview.service.js';
+import { executeWorkspacePurge } from '../services/workspace-purge.service.js';
 
 const router = Router();
 
@@ -557,6 +559,28 @@ router.patch('/:id', async (req: any, res) => {
   }
 });
 
+// GET purge preview — NG-114 Q114.4 (read-only; same authz as permanent delete)
+router.get('/:id/purge-preview', async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.userId;
+    const globalRole = req.user.globalRole;
+
+    try {
+      await assertCanPurgeWorkspace(userId, globalRole, id);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
+    const preview = await buildWorkspacePurgePreview(id);
+    res.json({ success: true, preview });
+  } catch (error) {
+    console.error('Purge preview error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // Delete workspace — NG-091 permanent purge (ARCHIVED only; ADMIN + SYSTEM_ADMIN)
 router.delete('/:id', async (req: any, res) => {
   try {
@@ -601,29 +625,16 @@ router.delete('/:id', async (req: any, res) => {
       });
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.auditLog.create({
-        data: {
-          actorId: userId,
-          action: 'WORKSPACE_PURGED',
-          targetType: 'WORKSPACE',
-          targetId: id,
-          data: {
-            previousLifecycle: ws.lifecycleStatus,
-            name: ws.name,
-            slug: ws.slug,
-          },
-        },
-      });
-      await tx.favorite.deleteMany({
-        where: { targetType: 'WORKSPACE', targetId: id },
-      });
-      await tx.workspace.delete({ where: { id } });
+    const steps = await executeWorkspacePurge(id, userId, {
+      name: ws.name,
+      slug: ws.slug,
+      lifecycleStatus: ws.lifecycleStatus,
     });
 
     res.json({
       success: true,
       message: 'Workspace permanently deleted',
+      steps,
     });
   } catch (error) {
     console.error('Delete workspace error:', error);
