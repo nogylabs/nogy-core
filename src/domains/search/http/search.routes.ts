@@ -6,6 +6,7 @@ import { activityRowSelect } from '../shared/activity-row-select.js';
 import { cursorWhere, decodeCursor, encodeCursor } from '../shared/cursor.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
 import { clampPageSize, parseCsv, parseSort } from '../shared/query-params.js';
+import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
 import {
@@ -98,8 +99,7 @@ router.get('/', authenticateToken, async (req, res) => {
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
     const typeKeys = parseCsv(req.query.typeKeys);
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
+    const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, userId);
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
     const allowed = new Set(discoverable);

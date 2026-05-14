@@ -10,7 +10,7 @@ import {
   applyOnboardingDeskGuestMemberActivityOverrides,
   ensureDefaultMatrixForWorkspace,
 } from '../seeding/seeds/workspace-permission-matrix.seed.js';
-import { seedDefaultSpaceKanbanBoard } from '../../domains/boards/shared/board-default-kanban-columns.js';
+import { seedOnboardingDeskSpaceKanbanBoard } from '../../domains/boards/shared/board-default-kanban-columns.js';
 
 const WORKSPACE_KEY = 'ONBOARDING';
 const WORKSPACE_NAME = 'Onboarding Desk';
@@ -153,7 +153,7 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
   await applyOnboardingDeskGuestMemberActivityOverrides(workspace.id);
 
   try {
-    await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug, ownerUserId);
+    await seedOnboardingDeskSpaceKanbanBoard(workspace.id, workspace.slug, ownerUserId);
   } catch (e) {
     console.error('⚠️  NG-099: default Kanban seed failed:', e);
   }

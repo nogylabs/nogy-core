@@ -7,19 +7,13 @@ import {
   enrichActivityListRows,
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
+import { parseCsv } from '../../search/shared/query-params.js';
+import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 
 const router = Router();
 
 type SortBy = 'updatedAt' | 'key' | 'summary' | 'workspace' | 'type' | 'status' | 'assignee' | 'reporter';
 type SortOrder = 'asc' | 'desc';
-
-function parseCsv(raw: unknown): string[] {
-  if (typeof raw !== 'string') return [];
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
 
 function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder } {
   if (typeof raw !== 'string' || !raw.trim()) return { sortBy: 'updatedAt', sortOrder: 'desc' };
@@ -182,8 +176,7 @@ router.get('/query', authenticateToken, async (req, res) => {
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
     const typeKeys = parseCsv(req.query.typeKeys);
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
+    const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, actorId);
 
     const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
     if (discoverable.length === 0) {

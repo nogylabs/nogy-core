@@ -12,6 +12,7 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -320,8 +321,18 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     const currentUserId = (req as any).user.userId;
     const reporterId = currentUserId;
 
+    const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
+      workspaceId: parent.workspaceId,
+      activityTypeId: childAssignment.typeId,
+    });
     const todoStatus = await prisma.activityStatus.findFirst({ where: { key: 'TODO' } });
-    if (!todoStatus) {
+    const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
+    if (!preferredStatusId) {
+      return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
+    }
+    const initialStatusRow =
+      (await prisma.activityStatus.findUnique({ where: { id: preferredStatusId } })) ?? todoStatus;
+    if (!initialStatusRow) {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
@@ -336,7 +347,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     });
     const existingRanks = existingActivities.map((a) => a.rank).filter((r) => r !== null) as string[];
     const newRank = getHighestRank(existingRanks);
-    const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
+    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     const created = await prisma.$transaction(async (tx) => {
       const row = await tx.activity.create({
@@ -344,7 +355,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
           key: activityKey,
           workspaceId: parent.workspaceId,
           activityTypeId: childAssignment.typeId,
-          currentStatusId: todoStatus.id,
+          currentStatusId: initialStatusRow.id,
           summary: summary.trim(),
           creatorId: currentUserId,
           reporterId,
@@ -656,12 +667,20 @@ router.post('/', authenticateToken, async (req, res) => {
       }
     }
 
-    // Get default "To Do" status
+    const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
+      workspaceId,
+      activityTypeId,
+    });
     const todoStatus = await prisma.activityStatus.findFirst({
       where: { key: 'TODO' },
     });
-
-    if (!todoStatus) {
+    const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
+    if (!preferredStatusId) {
+      return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
+    }
+    const initialStatusRow =
+      (await prisma.activityStatus.findUnique({ where: { id: preferredStatusId } })) ?? todoStatus;
+    if (!initialStatusRow) {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
@@ -680,7 +699,7 @@ router.post('/', authenticateToken, async (req, res) => {
     const existingRanks = existingActivities.map(a => a.rank).filter(r => r !== null) as string[];
     const newRank = getHighestRank(existingRanks);
 
-    const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
+    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     const coercedStart = coerceActivityPlanningDateTime(startDate ?? null);
     if (coercedStart === 'invalid') {
@@ -701,7 +720,7 @@ router.post('/', authenticateToken, async (req, res) => {
           key: activityKey,
           workspaceId,
           activityTypeId,
-          currentStatusId: todoStatus.id,
+          currentStatusId: initialStatusRow.id,
           summary,
           description: description || null,
           creatorId: currentUserId,
@@ -801,7 +820,7 @@ router.post('/', authenticateToken, async (req, res) => {
         activityId: createdActivity.id,
         type: ActivityEventType.CREATED,
         actorId: currentUserId,
-        toValue: todoStatus,
+        toValue: initialStatusRow,
         meta: { key: createdActivity.key },
       });
 

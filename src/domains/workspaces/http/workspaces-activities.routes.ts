@@ -4,6 +4,7 @@ import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
 import { parseCsv } from '../../search/shared/query-params.js';
+import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
 import {
   collectReporterAssigneeIds,
@@ -174,8 +175,7 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
       return res.json({ offset: 0, limit: pageSize, totalMode: 'flat' });
     }
 
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
+    const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
 
@@ -289,8 +289,7 @@ router.get('/:id/activities', async (req: any, res) => {
     }
 
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
+    const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
 
