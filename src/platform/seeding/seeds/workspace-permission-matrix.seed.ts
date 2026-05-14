@@ -65,3 +65,34 @@ export async function ensureDefaultMatricesForAllWorkspaces(): Promise<void> {
     await ensureDefaultMatrixForWorkspace(w.id);
   }
 }
+
+/** NG-099 Onboarding Desk: Guest + Member get all activity permissions except DELETE_ACTIVITIES. */
+export async function applyOnboardingDeskGuestMemberActivityOverrides(workspaceId: string): Promise<void> {
+  const activityPerms = await prisma.permission.findMany({
+    where: { category: 'activity' },
+    select: { id: true, code: true },
+  });
+  const roles = ['GUEST', 'MEMBER'] as const;
+
+  for (const perm of activityPerms) {
+    const enabled = perm.code !== 'DELETE_ACTIVITIES';
+    for (const role of roles) {
+      await prisma.workspaceRolePermission.upsert({
+        where: {
+          workspaceId_role_permissionId: {
+            workspaceId,
+            role,
+            permissionId: perm.id,
+          },
+        },
+        create: {
+          workspaceId,
+          role,
+          permissionId: perm.id,
+          enabled,
+        },
+        update: { enabled },
+      });
+    }
+  }
+}

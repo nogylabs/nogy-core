@@ -1,4 +1,147 @@
 import prisma from '../../../platform/persistence/prisma.js';
+import type { Prisma } from '@prisma/client';
+
+/**
+ * Clone a single global flow’s latest **PUBLISHED** graph to a new **`ActivityFlow`** row (v1 + v0 draft).
+ * Used by **NG-099** Onboarding Desk when only one flow must be copied (not an entire flow schema).
+ */
+export async function clonePublishedActivityFlowWithName(
+  sourceFlowName: string,
+  targetFlowName: string
+): Promise<string> {
+  const flow = await prisma.activityFlow.findFirst({
+    where: { name: sourceFlowName },
+    include: {
+      versions: {
+        where: { status: 'PUBLISHED' },
+        include: { nodes: true, transitions: true },
+        orderBy: { versionNumber: 'desc' },
+        take: 1,
+      },
+    },
+  });
+
+  if (!flow?.versions?.[0]) {
+    throw new Error(`NG-099: no published version for flow "${sourceFlowName}"`);
+  }
+
+  const sourceVersion = flow.versions[0];
+
+  const clonedFlow = await prisma.activityFlow.create({
+    data: {
+      name: targetFlowName,
+      description: flow.description,
+      latestPublishedVersionNumber: 0,
+      currentDraftVersionId: null,
+    },
+  });
+
+  const clonedVersion = await prisma.activityFlowVersion.create({
+    data: {
+      flowId: clonedFlow.id,
+      versionNumber: 1,
+      status: 'PUBLISHED',
+      definitionJson: sourceVersion.definitionJson as Prisma.InputJsonValue,
+      publishedByUserId: null,
+      lastEditedByUserId: null,
+      publishedAt: new Date(),
+    },
+  });
+
+  const v0 = await prisma.activityFlowVersion.create({
+    data: {
+      flowId: clonedFlow.id,
+      versionNumber: 0,
+      status: 'DRAFT',
+    },
+  });
+
+  const v0NodeIdMap = new Map<string, string>();
+  for (const node of sourceVersion.nodes) {
+    const clonedNode = await prisma.activityFlowNodeVersion.create({
+      data: {
+        flowVersionId: v0.id,
+        statusId: node.statusId,
+        isInitial: node.isInitial,
+        isGlobalEntry: node.isInitial ? false : Boolean(node.isGlobalEntry),
+        label: node.label,
+        description: node.description,
+        posX: node.posX,
+        posY: node.posY,
+      },
+    });
+    v0NodeIdMap.set(node.id, clonedNode.id);
+  }
+
+  for (const transition of sourceVersion.transitions) {
+    const newFromNodeId = v0NodeIdMap.get(transition.fromNodeId);
+    const newToNodeId = v0NodeIdMap.get(transition.toNodeId);
+    if (!newFromNodeId || !newToNodeId) {
+      console.warn(`  ⚠️  NG-099 clone: v0 transition node mapping missing`);
+      continue;
+    }
+    await prisma.activityFlowTransitionVersion.create({
+      data: {
+        flowVersionId: v0.id,
+        fromNodeId: newFromNodeId,
+        toNodeId: newToNodeId,
+        fromPort: transition.fromPort,
+        toPort: transition.toPort,
+        label: transition.label,
+        style: transition.style,
+      },
+    });
+  }
+
+  await prisma.activityFlow.update({
+    where: { id: clonedFlow.id },
+    data: {
+      latestPublishedVersionNumber: 1,
+      latestPublishedVersionId: clonedVersion.id,
+      currentDraftVersionId: v0.id,
+    },
+  });
+
+  const v1NodeIdMap = new Map<string, string>();
+  for (const node of sourceVersion.nodes) {
+    const clonedNode = await prisma.activityFlowNodeVersion.create({
+      data: {
+        flowVersionId: clonedVersion.id,
+        statusId: node.statusId,
+        isInitial: node.isInitial,
+        isGlobalEntry: node.isInitial ? false : Boolean(node.isGlobalEntry),
+        label: node.label,
+        description: node.description,
+        posX: node.posX,
+        posY: node.posY,
+      },
+    });
+    v1NodeIdMap.set(node.id, clonedNode.id);
+  }
+
+  for (const transition of sourceVersion.transitions) {
+    const newFromNodeId = v1NodeIdMap.get(transition.fromNodeId);
+    const newToNodeId = v1NodeIdMap.get(transition.toNodeId);
+    if (!newFromNodeId || !newToNodeId) {
+      console.warn(`  ⚠️  NG-099 clone: v1 transition node mapping missing`);
+      continue;
+    }
+    await prisma.activityFlowTransitionVersion.create({
+      data: {
+        flowVersionId: clonedVersion.id,
+        fromNodeId: newFromNodeId,
+        toNodeId: newToNodeId,
+        fromPort: transition.fromPort,
+        toPort: transition.toPort,
+        label: transition.label,
+        style: transition.style,
+      },
+    });
+  }
+
+  console.log(`  ✓ NG-099 cloned flow: ${targetFlowName} (from "${sourceFlowName}")`);
+  return clonedFlow.id;
+}
 
 export async function cloneActivityFlows(
   sourceFlowSchemaName: string,
@@ -69,7 +212,7 @@ export async function cloneActivityFlows(
           flowId: clonedFlow.id,
           versionNumber: 1,
           status: 'PUBLISHED',
-          definitionJson: sourceVersion.definitionJson,
+          definitionJson: sourceVersion.definitionJson as Prisma.InputJsonValue,
           publishedByUserId: null,
           lastEditedByUserId: null,
           publishedAt: new Date()

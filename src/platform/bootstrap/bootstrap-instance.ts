@@ -12,6 +12,7 @@ import { seedScreens } from '../seeding/seeds/screens.seed.js';
 import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
 import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.seed.js';
 import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
+import { ensureOnboardingDeskWorkspace } from './provision-onboarding-desk-workspace.js';
 
 function generateRandom(length: number, charset: string): string {
   let result = '';
@@ -44,6 +45,7 @@ export async function bootstrapInstance() {
 
   if (settings) {
     console.log('✅ Instance already initialized');
+    await ensureOnboardingDeskWorkspace();
     return;
   }
 
@@ -113,4 +115,6 @@ export async function bootstrapInstance() {
   await seedActivityFlowSchemas();
   await seedScreens();
   await seedScreenSchemes();
+
+  await ensureOnboardingDeskWorkspace(adminUser.id);
 }
