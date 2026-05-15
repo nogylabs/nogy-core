@@ -1,10 +1,8 @@
 import prisma from '../../../platform/persistence/prisma.js';
+import { loadAvatarMetaByUserIds, toUserLiteDto } from '../../identity/user-avatar-enrichment.service.js';
+import type { UserLiteDto } from '../../identity/user-lite.dto.js';
 
-export type SearchOptionsUserRow = {
-  id: string;
-  email: string;
-  fullName: string | null;
-};
+export type SearchOptionsUserRow = UserLiteDto;
 
 /**
  * NG-095 BUG-095-2: assignee/reporter catalog for scoped workspace(s).
@@ -76,5 +74,7 @@ export async function fetchSearchOptionsUsersForWorkspaces(workspaceIds: string[
     return na.localeCompare(nb);
   });
 
-  return sorted.slice(0, 250).map(({ id, email, fullName }) => ({ id, email, fullName }));
+  const slice = sorted.slice(0, 250);
+  const avatarMap = await loadAvatarMetaByUserIds(slice.map((u) => u.id));
+  return slice.map((u) => toUserLiteDto(u, avatarMap));
 }

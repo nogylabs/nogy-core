@@ -53,6 +53,10 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% NG-099: nullable markers for catalog-generated onboarding TASK rows
+    string onboardingCatalogKey
+    int onboardingCatalogVersion
+    string onboardingSource
     datetime createdAt
     datetime updatedAt
   }

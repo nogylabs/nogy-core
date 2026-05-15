@@ -11,6 +11,8 @@ import {
   emitActivityDeleted,
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
+import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -319,8 +321,18 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     const currentUserId = (req as any).user.userId;
     const reporterId = currentUserId;
 
+    const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
+      workspaceId: parent.workspaceId,
+      activityTypeId: childAssignment.typeId,
+    });
     const todoStatus = await prisma.activityStatus.findFirst({ where: { key: 'TODO' } });
-    if (!todoStatus) {
+    const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
+    if (!preferredStatusId) {
+      return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
+    }
+    const initialStatusRow =
+      (await prisma.activityStatus.findUnique({ where: { id: preferredStatusId } })) ?? todoStatus;
+    if (!initialStatusRow) {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
@@ -335,7 +347,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     });
     const existingRanks = existingActivities.map((a) => a.rank).filter((r) => r !== null) as string[];
     const newRank = getHighestRank(existingRanks);
-    const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
+    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     const created = await prisma.$transaction(async (tx) => {
       const row = await tx.activity.create({
@@ -343,7 +355,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
           key: activityKey,
           workspaceId: parent.workspaceId,
           activityTypeId: childAssignment.typeId,
-          currentStatusId: todoStatus.id,
+          currentStatusId: initialStatusRow.id,
           summary: summary.trim(),
           creatorId: currentUserId,
           reporterId,
@@ -378,6 +390,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       return row;
     });
 
+    await enrichActivityShallowUsers(created);
     res.json(created);
   } catch (error) {
     console.error('Create child activity error:', error);
@@ -654,12 +667,20 @@ router.post('/', authenticateToken, async (req, res) => {
       }
     }
 
-    // Get default "To Do" status
+    const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
+      workspaceId,
+      activityTypeId,
+    });
     const todoStatus = await prisma.activityStatus.findFirst({
       where: { key: 'TODO' },
     });
-
-    if (!todoStatus) {
+    const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
+    if (!preferredStatusId) {
+      return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
+    }
+    const initialStatusRow =
+      (await prisma.activityStatus.findUnique({ where: { id: preferredStatusId } })) ?? todoStatus;
+    if (!initialStatusRow) {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
@@ -678,7 +699,7 @@ router.post('/', authenticateToken, async (req, res) => {
     const existingRanks = existingActivities.map(a => a.rank).filter(r => r !== null) as string[];
     const newRank = getHighestRank(existingRanks);
 
-    const completedAt = isDoneStatus(todoStatus) ? new Date() : null;
+    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     const coercedStart = coerceActivityPlanningDateTime(startDate ?? null);
     if (coercedStart === 'invalid') {
@@ -699,7 +720,7 @@ router.post('/', authenticateToken, async (req, res) => {
           key: activityKey,
           workspaceId,
           activityTypeId,
-          currentStatusId: todoStatus.id,
+          currentStatusId: initialStatusRow.id,
           summary,
           description: description || null,
           creatorId: currentUserId,
@@ -799,7 +820,7 @@ router.post('/', authenticateToken, async (req, res) => {
         activityId: createdActivity.id,
         type: ActivityEventType.CREATED,
         actorId: currentUserId,
-        toValue: todoStatus,
+        toValue: initialStatusRow,
         meta: { key: createdActivity.key },
       });
 
@@ -816,6 +837,7 @@ router.post('/', authenticateToken, async (req, res) => {
       return createdActivity;
     });
 
+    await enrichActivityShallowUsers(activity);
     res.status(201).json({
       success: true,
       activity,
@@ -1130,14 +1152,17 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
           );
 
           if (currentStatusNode) {
+            const targetNode = flowVersion.nodes.find((n) => n.statusId === statusId);
             const hasValidTransition = flowVersion.transitions.some(
-              t => t.fromNodeId === currentStatusNode.id && 
-                   t.toNode.statusId === statusId
+              (t) =>
+                t.fromNodeId === currentStatusNode.id && t.toNode.statusId === statusId
             );
+            const globalEntryOk = Boolean(targetNode?.isGlobalEntry);
 
-            if (!hasValidTransition) {
-              return res.status(400).json({ 
-                error: 'Invalid status transition: no workflow transition exists from current status to target status' 
+            if (!hasValidTransition && !globalEntryOk) {
+              return res.status(400).json({
+                error:
+                  'Invalid status transition: no workflow transition exists from current status to target status',
               });
             }
           }
@@ -1239,6 +1264,7 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
       return updated;
     });
 
+    await enrichActivityShallowUsers(updatedActivity);
     res.json(updatedActivity);
   } catch (error: any) {
     console.error('Move activity to status error:', error);
@@ -1461,6 +1487,7 @@ router.patch('/:id', authenticateToken, async (req, res) => {
       },
     });
 
+    await enrichActivityShallowUsers(updatedActivity);
     res.json(updatedActivity);
   } catch (error: any) {
     console.error('Update activity error:', error);

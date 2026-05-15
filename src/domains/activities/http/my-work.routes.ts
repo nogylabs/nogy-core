@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { loadAvatarMetaByUserIds, nullableUserLite } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -33,6 +34,9 @@ router.get('/activities', authenticateToken, async (req: any, res) => {
       },
     });
 
+    const assigneeIds = rows.map((a) => a.assignee?.id).filter((x): x is string => Boolean(x));
+    const avatarMap = await loadAvatarMetaByUserIds(assigneeIds);
+
     res.json(
       rows.map((a) => ({
         activityKey: a.key,
@@ -42,9 +46,7 @@ router.get('/activities', authenticateToken, async (req: any, res) => {
         statusKey: a.currentStatus.key,
         statusName: a.currentStatus.name,
         statusCategory: a.currentStatus.category,
-        assignee: a.assignee
-          ? { id: a.assignee.id, email: a.assignee.email, fullName: a.assignee.fullName }
-          : null,
+        assignee: a.assignee ? nullableUserLite(a.assignee, avatarMap) : null,
         updatedAtIso: a.updatedAt.toISOString(),
         completedAtIso: a.completedAt ? a.completedAt.toISOString() : null,
       })),

@@ -2,19 +2,18 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
+import {
+  collectReporterAssigneeIds,
+  enrichActivityListRows,
+  loadAvatarMetaByUserIds,
+} from '../../identity/user-avatar-enrichment.service.js';
+import { parseCsv } from '../../search/shared/query-params.js';
+import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 
 const router = Router();
 
 type SortBy = 'updatedAt' | 'key' | 'summary' | 'workspace' | 'type' | 'status' | 'assignee' | 'reporter';
 type SortOrder = 'asc' | 'desc';
-
-function parseCsv(raw: unknown): string[] {
-  if (typeof raw !== 'string') return [];
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
 
 function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder } {
   if (typeof raw !== 'string' || !raw.trim()) return { sortBy: 'updatedAt', sortOrder: 'desc' };
@@ -177,8 +176,7 @@ router.get('/query', authenticateToken, async (req, res) => {
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
     const typeKeys = parseCsv(req.query.typeKeys);
-    const assigneeIds = parseCsv(req.query.assigneeIds);
-    const reporterIds = parseCsv(req.query.reporterIds);
+    const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, actorId);
 
     const discoverable = await listDiscoverableWorkspaceIds(actorId, globalRole);
     if (discoverable.length === 0) {
@@ -264,6 +262,8 @@ router.get('/query', authenticateToken, async (req, res) => {
     const hasMore = rows.length > take;
     const items = hasMore ? rows.slice(0, take) : rows;
     const last = items[items.length - 1];
+    const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
+    const enrichedItems = enrichActivityListRows(items, avatarMap);
     const nextCursor =
       hasMore && last
         ? encodeCursor({
@@ -291,7 +291,7 @@ router.get('/query', authenticateToken, async (req, res) => {
         : null;
 
     return res.json({
-      items: items.map((a) => ({
+      items: enrichedItems.map((a) => ({
         ...a,
         updatedAt: a.updatedAt.toISOString(),
       })),

@@ -76,7 +76,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         toNodeId: todoNode.id,
         toPort: 'LEFT_CENTER',
         label: '',
-        style: 'DASHED',
+        style: 'SOLID',
       },
     });
 
@@ -156,12 +156,15 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
 
       // Create new nodes
       for (const node of nodes) {
+        const isInitial = Boolean(node.isInitial);
+        const isGlobalEntry = isInitial ? false : Boolean(node.isGlobalEntry);
         await prisma.activityFlowNodeVersion.create({
           data: {
             id: node.id,
             flowVersionId: v0Id,
             statusId: node.statusId,
-            isInitial: node.isInitial || false,
+            isInitial,
+            isGlobalEntry,
             label: node.label || '',
             description: node.description || '',
             posX: node.posX || 0,
@@ -181,7 +184,7 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
             toNodeId: transition.toNodeId,
             toPort: transition.toPort as any,
             label: transition.label || '',
-            style: transition.style as any || 'DASHED',
+            style: (transition.style as any) || 'SOLID',
           },
         });
       }
@@ -250,7 +253,7 @@ router.post('/:id/publish', authenticateToken, requireSystemAdmin, async (req, r
       if (node.isInitial) continue;
 
       const incoming = v0Transitions.filter((t: any) => t.toNodeId === node.id);
-      if (incoming.length === 0) {
+      if (incoming.length === 0 && !node.isGlobalEntry) {
         const status = await prisma.activityStatus.findUnique({ where: { id: node.statusId || undefined } });
         problems.push(`Status "${status?.name || 'Unknown'}" has no incoming transitions`);
       }
@@ -286,6 +289,7 @@ router.post('/:id/publish', authenticateToken, requireSystemAdmin, async (req, r
           flowVersionId: newVersion.id,
           statusId: node.statusId,
           isInitial: node.isInitial,
+          isGlobalEntry: node.isInitial ? false : Boolean(node.isGlobalEntry),
           label: node.label,
           description: node.description,
           posX: node.posX,
@@ -376,6 +380,7 @@ router.post('/:id/reset-draft', authenticateToken, requireSystemAdmin, async (re
           flowVersionId: v0Id,
           statusId: node.statusId,
           isInitial: node.isInitial,
+          isGlobalEntry: node.isInitial ? false : Boolean(node.isGlobalEntry),
           label: node.label,
           description: node.description,
           posX: node.posX,

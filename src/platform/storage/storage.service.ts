@@ -35,7 +35,16 @@ export function getStorageAdapter(): StorageAdapter {
   return activeAdapter;
 }
 
-const STORAGE_KEY_REGEX = /^[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
+/** Legacy activity-style partitioned keys (`aa/bb/{uuid}`). */
+const LEGACY_PARTITIONED_KEY = /^[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
+
+/** User avatars: no hashed fanout — see NG-110 / `.cursor/rules/backend/storage-topology.mdc`. */
+const PERSONAL_AVATAR_KEY =
+  /^personal\/avatars\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9-]{8,}\.(webp|png|jpg|jpeg|gif|bin)$/i;
+
+/** Future: activity blobs under domain prefix + partition. */
+const ACTIVITIES_ATTACHMENT_KEY =
+  /^activities\/attachments\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
 export function createPartitionedStorageKey(fileId: string): string {
   const normalized = fileId.trim().toLowerCase();
@@ -46,8 +55,33 @@ export function createPartitionedStorageKey(fileId: string): string {
   return `${normalized.slice(0, 2)}/${normalized.slice(2, 4)}/${normalized}`;
 }
 
+/** Activity attachments: domain prefix + hashed fanout — see NG-110 / `storage-topology.mdc`. */
+export function createActivityAttachmentStorageKey(fileId: string): string {
+  return `activities/attachments/${createPartitionedStorageKey(fileId)}`;
+}
+
+function extForAvatarMime(mimeType: string): string {
+  const m = (mimeType || '').toLowerCase();
+  if (m.includes('webp')) return 'webp';
+  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+  if (m.includes('png')) return 'png';
+  if (m.includes('gif')) return 'gif';
+  return 'bin';
+}
+
+/** `personal/avatars/{userId}/{storedFileId}.{ext}` — no `aa/bb/` fanout. */
+export function createPersonalAvatarStorageKey(userId: string, fileId: string, mimeType: string): string {
+  const uid = userId.trim().toLowerCase();
+  const fid = fileId.trim().toLowerCase();
+  return `personal/avatars/${uid}/${fid}.${extForAvatarMime(mimeType)}`;
+}
+
 export function assertValidStorageKey(key: string): void {
-  if (!STORAGE_KEY_REGEX.test(key)) {
+  if (!key || typeof key !== 'string' || key.includes('..') || key.startsWith('/')) {
     throw new Error('Invalid storage key format');
   }
+  if (LEGACY_PARTITIONED_KEY.test(key)) return;
+  if (PERSONAL_AVATAR_KEY.test(key)) return;
+  if (ACTIVITIES_ATTACHMENT_KEY.test(key)) return;
+  throw new Error('Invalid storage key format');
 }

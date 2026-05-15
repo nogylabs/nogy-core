@@ -14,6 +14,7 @@ erDiagram
   USER ||--o{ WORKSPACE_MEMBERSHIP : "member of workspaces"
   USER ||--o{ AUDIT_LOG : "actor of"
   USER ||--|| USER_PREFERENCE : "has preferences"
+  USER ||--o| USER_ONBOARDING_PROFILE : "onboarding profile (optional 1:1, NG-099)"
   USER ||--o{ SAVED_FILTER : "owns saved filters"
   USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
   SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shared entries"
@@ -168,9 +169,12 @@ erDiagram
     string email
     %% bcrypt hash for INTERNAL dir (nullable for LDAP-only)
     string password
-    %% USER | SYSTEM_ADMIN
-    string globalRole
+    string fullName
+    string timezone
     boolean emailVerified
+    boolean isAccountEnabled
+    %% USER | ADMIN | SYSTEM_ADMIN
+    string globalRole
     datetime createdAt
     datetime updatedAt
   }
@@ -180,6 +184,16 @@ erDiagram
     %% FK -> USER.id (unique)
     string userId
     json preferences
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% intentKeys[], departmentKeys[] are Postgres TEXT[] in Prisma (NG-099)
+  USER_ONBOARDING_PROFILE {
+    string id
+    string userId
+    int catalogVersion
+    datetime completedFirstRunAt
     datetime createdAt
     datetime updatedAt
   }
@@ -470,6 +484,10 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% NG-099: nullable markers for catalog-generated onboarding TASK rows
+    string onboardingCatalogKey
+    int onboardingCatalogVersion
+    string onboardingSource
     datetime createdAt
     datetime updatedAt
   }

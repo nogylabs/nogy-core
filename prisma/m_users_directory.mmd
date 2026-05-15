@@ -3,6 +3,7 @@ erDiagram
   USER ||--o{ PASSWORD_TOKEN : "has tokens"
   DIRECTORY ||--o{ USER_DIRECTORY_ACCOUNT : "maps accounts"
   USER ||--|| USER_PREFERENCE : "has preferences"
+  USER ||--o| USER_ONBOARDING_PROFILE : "onboarding profile (optional 1:1, NG-099)"
   USER ||--o{ SAVED_FILTER : "owns saved filters"
   USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
   SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shares"
@@ -14,9 +15,12 @@ erDiagram
     string email
     %% bcrypt hash for INTERNAL dir (nullable for LDAP-only)
     string password
-    %% USER | SYSTEM_ADMIN
-    string globalRole
+    string fullName
+    string timezone
     boolean emailVerified
+    boolean isAccountEnabled
+    %% USER | ADMIN | SYSTEM_ADMIN
+    string globalRole
     datetime createdAt
     datetime updatedAt
   }
@@ -73,6 +77,16 @@ erDiagram
     %% FK -> USER.id (unique)
     string userId
     json preferences
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% Detailed: USER_ONBOARDING_PROFILE (NG-099) — intentKeys[], departmentKeys[] are Postgres TEXT[] in Prisma
+  USER_ONBOARDING_PROFILE {
+    string id
+    string userId
+    int catalogVersion
+    datetime completedFirstRunAt
     datetime createdAt
     datetime updatedAt
   }

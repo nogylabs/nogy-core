@@ -30,7 +30,28 @@ const INSTANCE_BRANDING_SELECT = {
   replyToEmail: true,
 } as const;
 
-/** DB-backed SMTP + `verify()` — used by `notification-worker` startup (NG-201). */
+/** True when instance SMTP is enabled and all fields required to build a transport are present. */
+export async function isInstanceSmtpOutboundReady(): Promise<boolean> {
+  const settings = await prisma.instanceSettings.findUnique({
+    where: { id: 'INSTANCE' },
+    select: {
+      smtpEnabled: true,
+      smtpHost: true,
+      smtpPort: true,
+      smtpUsername: true,
+      smtpPassword: true,
+    },
+  });
+  return Boolean(
+    settings?.smtpEnabled &&
+      settings.smtpHost &&
+      settings.smtpPort &&
+      settings.smtpUsername &&
+      settings.smtpPassword,
+  );
+}
+
+/** DB-backed SMTP + `verify()` — optional preflight (e.g. UI test send); not required for worker startup. */
 export async function verifyInstanceSmtpTransport(): Promise<void> {
   const transporter = await getTransporter();
   await transporter.verify();

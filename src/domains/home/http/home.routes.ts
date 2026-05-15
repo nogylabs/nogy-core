@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
+import { loadAvatarMetaByUserIds, nullableUserLite } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -247,6 +248,11 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
         .slice(0, 3);
     }
 
+    const assigneeIdsForAvatar = [
+      ...new Set(recentActivities.map((a) => a.assignee?.id).filter((x): x is string => Boolean(x))),
+    ];
+    const homeAvatarMap = await loadAvatarMetaByUserIds(assigneeIdsForAvatar);
+
     res.json({
       workspaceCount: workspaces.length,
       totalActivities,
@@ -269,11 +275,10 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
         statusColor: a.currentStatus.color,
         statusCategory: a.currentStatus.category,
         assignee: a.assignee
-          ? {
-              id: a.assignee.id,
-              email: a.assignee.email,
-              fullName: a.assignee.fullName,
-            }
+          ? nullableUserLite(
+              { id: a.assignee.id, email: a.assignee.email, fullName: a.assignee.fullName },
+              homeAvatarMap,
+            )
           : null,
         updatedAtIso: a.updatedAt.toISOString(),
         completedAtIso: a.completedAt ? a.completedAt.toISOString() : null,

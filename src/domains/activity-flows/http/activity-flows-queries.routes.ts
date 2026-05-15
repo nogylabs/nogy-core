@@ -28,13 +28,27 @@ router.get('/', async (req, res) => {
         // Compare v0 draft with latest published (exclude IDs, just compare content)
         const draftNodes = await prisma.activityFlowNodeVersion.findMany({
           where: { flowVersionId: flow.currentDraftVersionId },
-          select: { statusId: true, isInitial: true, posX: true, posY: true, label: true },
+          select: {
+            statusId: true,
+            isInitial: true,
+            isGlobalEntry: true,
+            posX: true,
+            posY: true,
+            label: true,
+          },
           orderBy: { createdAt: 'asc' },
         });
         
         const publishedNodes = await prisma.activityFlowNodeVersion.findMany({
           where: { flowVersionId: flow.latestPublishedVersionId },
-          select: { statusId: true, isInitial: true, posX: true, posY: true, label: true },
+          select: {
+            statusId: true,
+            isInitial: true,
+            isGlobalEntry: true,
+            posX: true,
+            posY: true,
+            label: true,
+          },
           orderBy: { createdAt: 'asc' },
         });
         
@@ -121,11 +135,18 @@ router.get('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
+    const versionRow = await prisma.activityFlowVersion.findUnique({
+      where: { id: versionId },
+      select: { versionNumber: true, status: true },
+    });
+
     res.json({
       ...flow,
       nodes,
       transitions,
       currentVersionId: versionId,
+      versionNumber: versionRow?.versionNumber,
+      isDraft: versionRow?.status === 'DRAFT',
     });
   } catch (error) {
     console.error('Get flow error:', error);

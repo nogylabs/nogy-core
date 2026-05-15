@@ -132,6 +132,38 @@ export async function createDefaultKanbanColumns(boardId: string, workspaceId: s
   }
 }
 
+/** NG-099 Ph2 — Onboarding Desk Kanban: one column per lifecycle status + hex colors (reference board layout). */
+const ONBOARDING_DESK_KANBAN_PRESET: ReadonlyArray<{
+  name: string;
+  statusKey: string;
+  color: string;
+}> = [
+  { name: 'Open', statusKey: 'OPEN', color: '#64748b' },
+  { name: 'In Progress', statusKey: 'IN_PROGRESS', color: '#3b82f6' },
+  { name: 'Blocked', statusKey: 'BLOCKED', color: '#ef4444' },
+  { name: 'Waiting', statusKey: 'WAITING', color: '#a855f7' },
+  { name: 'Done', statusKey: 'DONE', color: '#22c55e' },
+];
+
+export async function createOnboardingDeskKanbanColumns(boardId: string): Promise<void> {
+  const keys = ONBOARDING_DESK_KANBAN_PRESET.map((c) => c.statusKey);
+  const statuses = await prisma.activityStatus.findMany({
+    where: { key: { in: [...keys] } },
+  });
+  const byKey = new Map(statuses.map((s) => [s.key, s]));
+  let order = 0;
+  for (const col of ONBOARDING_DESK_KANBAN_PRESET) {
+    const st = byKey.get(col.statusKey);
+    if (!st) continue;
+    await createColumnWithMappings(boardId, {
+      name: col.name,
+      orderIndex: order++,
+      statusIds: [st.id],
+      color: col.color,
+    });
+  }
+}
+
 /**
  * NG-084 Phase 6 / Q2.2 C: if workflow-aware columns could not be created (no statuses yet),
  * persist three empty columns via join model (no status mappings) so the board is never zero-column.
@@ -176,5 +208,33 @@ export async function seedDefaultSpaceKanbanBoard(
   });
 
   await createDefaultKanbanColumns(board.id, workspaceId);
+  await ensurePlaceholderKanbanColumnsIfEmpty(board.id);
+}
+
+/** Same as {@link seedDefaultSpaceKanbanBoard} but uses the Onboarding Desk column + color preset. */
+export async function seedOnboardingDeskSpaceKanbanBoard(
+  workspaceId: string,
+  spaceKey: string,
+  boardOwnerUserId?: string | null
+): Promise<void> {
+  const name = `${spaceKey} Kanban`;
+  const existing = await prisma.board.findFirst({
+    where: { workspaceId, name, archived: false },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  const board = await prisma.board.create({
+    data: {
+      name,
+      type: 'KANBAN',
+      workspaceId,
+      configuration: {},
+      archived: false,
+      ...(boardOwnerUserId ? { ownerUserId: boardOwnerUserId } : {}),
+    },
+  });
+
+  await createOnboardingDeskKanbanColumns(board.id);
   await ensurePlaceholderKanbanColumnsIfEmpty(board.id);
 }

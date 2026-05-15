@@ -8,6 +8,8 @@ type FlowDefinition = {
     posX: number;
     posY: number;
     label?: string;
+    /** NG-098 Phase 1: when true, status is reachable without an explicit incoming edge. Start must stay false. */
+    isGlobalEntry?: boolean;
   }>;
   transitions: Array<{
     fromStatusKey: string | null;
@@ -22,26 +24,27 @@ const defaultFlows: FlowDefinition[] = [
   {
     name: 'DEFAULT: Software Delivery Workflow',
     description: 'Minimal, flexible flow supporting both Kanban and Scrum',
+    // Graph captured from local Postgres: `DEV: Software Delivery Workflow` latest PUBLISHED (v2) → canonical DEFAULT seed name (2026-05-14).
     nodes: [
-      { statusKey: null, posX: 150, posY: 60 }, // Start
-      { statusKey: 'TODO', posX: 300, posY: 200 },
-      { statusKey: 'IN_PROGRESS', posX: 300, posY: 390 },
-      { statusKey: 'ON_HOLD', posX: 690, posY: 390 },
-      { statusKey: 'REOPENED', posX: -120, posY: 390 },
-      { statusKey: 'IN_REVIEW', posX: 285, posY: 570 },
-      { statusKey: 'DONE', posX: 315, posY: 765 },
+      { statusKey: null, posX: 150, posY: 60 },
+      { statusKey: 'TODO', posX: 315, posY: 210, isGlobalEntry: true },
+      { statusKey: 'IN_PROGRESS', posX: 300, posY: 390, isGlobalEntry: true },
+      { statusKey: 'BLOCKED', posX: 645, posY: 390, isGlobalEntry: true },
+      { statusKey: 'IN_REVIEW', posX: 270, posY: 555, isGlobalEntry: true },
+      { statusKey: 'REOPENED', posX: -90, posY: 555, isGlobalEntry: true },
+      { statusKey: 'DONE', posX: 315, posY: 720, isGlobalEntry: true },
+      { statusKey: 'CANCELLED', posX: 585, posY: 720, isGlobalEntry: true },
     ],
     transitions: [
       { fromStatusKey: null, toStatusKey: 'TODO', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' },
-      { fromStatusKey: 'TODO', toStatusKey: 'IN_PROGRESS', label: 'Start work', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'ON_HOLD', label: 'Pause', fromPort: 'RIGHT_BOTTOM', toPort: 'LEFT_BOTTOM' },
-      { fromStatusKey: 'ON_HOLD', toStatusKey: 'IN_PROGRESS', label: 'Resume', fromPort: 'LEFT_TOP', toPort: 'RIGHT_TOP' },
-      { fromStatusKey: 'ON_HOLD', toStatusKey: 'DONE', label: 'Close on hold', fromPort: 'BOTTOM_CENTER', toPort: 'RIGHT_CENTER' },
+      { fromStatusKey: 'TODO', toStatusKey: 'IN_PROGRESS', label: 'Start work', fromPort: 'BOTTOM_RIGHT', toPort: 'TOP_RIGHT' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'BLOCKED', fromPort: 'RIGHT_TOP', toPort: 'LEFT_TOP' },
+      { fromStatusKey: 'BLOCKED', toStatusKey: 'IN_PROGRESS', fromPort: 'LEFT_BOTTOM', toPort: 'RIGHT_BOTTOM' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'IN_REVIEW', label: 'Submit for review', fromPort: 'BOTTOM_RIGHT', toPort: 'TOP_RIGHT' },
       { fromStatusKey: 'IN_REVIEW', toStatusKey: 'DONE', label: 'Approve', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'IN_REVIEW', label: 'Submit for review', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
-      { fromStatusKey: 'REOPENED', toStatusKey: 'IN_PROGRESS', label: 'Resume work', fromPort: 'RIGHT_TOP', toPort: 'LEFT_TOP' },
-      { fromStatusKey: 'DONE', toStatusKey: 'REOPENED', label: 'Reopen', fromPort: 'LEFT_CENTER', toPort: 'BOTTOM_CENTER' },
       { fromStatusKey: 'IN_REVIEW', toStatusKey: 'IN_PROGRESS', label: 'Request changes', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
+      { fromStatusKey: 'REOPENED', toStatusKey: 'IN_PROGRESS', label: 'Resume work', fromPort: 'TOP_RIGHT', toPort: 'LEFT_TOP' },
+      { fromStatusKey: 'DONE', toStatusKey: 'REOPENED', label: 'Reopen', fromPort: 'LEFT_CENTER', toPort: 'BOTTOM_RIGHT' },
       { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'TODO', label: 'Return to backlog', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
     ],
   },
@@ -73,63 +76,57 @@ const defaultFlows: FlowDefinition[] = [
   {
     name: 'DEFAULT: Project & Planning Workflow',
     description: 'Suitable for milestones, actions, or risks with review and closure checkpoints',
+    // Graph captured from local Postgres: `DEFAULT: Project & Planning Workflow` latest PUBLISHED (v3) (2026-05-14).
     nodes: [
-      { statusKey: null, posX: 240, posY: -30 }, // Start
-      { statusKey: 'TODO', posX: 405, posY: 90 }, // To Do
-      { statusKey: 'IN_PROGRESS', posX: 390, posY: 285 }, // In Progress
-      { statusKey: 'ON_HOLD', posX: -15, posY: 285 }, // On Hold
-      { statusKey: 'IN_REVIEW', posX: 390, posY: 510 }, // In Review
-      { statusKey: 'COMPLETED', posX: 420, posY: 735 }, // Completed
-      { statusKey: 'CLOSED', posX: 765, posY: 735 }, // Closed
+      { statusKey: null, posX: 240, posY: -30 },
+      { statusKey: 'TODO', posX: 405, posY: 90, isGlobalEntry: true },
+      { statusKey: 'IN_PROGRESS', posX: 390, posY: 240, isGlobalEntry: true },
+      { statusKey: 'ON_HOLD', posX: -30, posY: 240, isGlobalEntry: true },
+      { statusKey: 'IN_REVIEW', posX: 360, posY: 405, isGlobalEntry: true },
+      { statusKey: 'COMPLETED', posX: 360, posY: 585, isGlobalEntry: true },
     ],
     transitions: [
       { fromStatusKey: null, toStatusKey: 'TODO', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' },
       { fromStatusKey: 'TODO', toStatusKey: 'IN_PROGRESS', label: 'Start work', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
       { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'ON_HOLD', label: 'Pause', fromPort: 'LEFT_BOTTOM', toPort: 'RIGHT_BOTTOM' },
       { fromStatusKey: 'ON_HOLD', toStatusKey: 'IN_PROGRESS', label: 'Resume', fromPort: 'RIGHT_TOP', toPort: 'LEFT_TOP' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'IN_REVIEW', label: 'Submit for review', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'IN_REVIEW', label: 'Submit for review', fromPort: 'BOTTOM_RIGHT', toPort: 'TOP_RIGHT' },
       { fromStatusKey: 'IN_REVIEW', toStatusKey: 'IN_PROGRESS', label: 'Rework', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
-      { fromStatusKey: 'IN_REVIEW', toStatusKey: 'COMPLETED', label: 'Approve', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+      { fromStatusKey: 'IN_REVIEW', toStatusKey: 'COMPLETED', label: 'Approve', fromPort: 'BOTTOM_RIGHT', toPort: 'TOP_RIGHT' },
       { fromStatusKey: 'COMPLETED', toStatusKey: 'IN_REVIEW', label: 'Request changes', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
-      { fromStatusKey: 'COMPLETED', toStatusKey: 'CLOSED', label: 'Archive', fromPort: 'RIGHT_CENTER', toPort: 'LEFT_CENTER' },
     ],
   },
   {
     name: 'DEFAULT: Simplified Universal Workflow',
     description: 'Minimal three-state workflow for any activity type',
+    // Graph captured from local Postgres: `DEFAULT: Simplified Universal Workflow` latest PUBLISHED (v2) (2026-05-14).
     nodes: [
-      { statusKey: null, posX: 120, posY: 45 }, // Start
-      { statusKey: 'OPEN', posX: 270, posY: 195 },
-      { statusKey: 'IN_PROGRESS', posX: 300, posY: 435 },
-      { statusKey: 'DONE', posX: 705, posY: 435 },
+      { statusKey: null, posX: 120, posY: 45 },
+      { statusKey: 'OPEN', posX: 270, posY: 195, isGlobalEntry: true },
+      { statusKey: 'IN_PROGRESS', posX: 300, posY: 345, isGlobalEntry: true },
+      { statusKey: 'WAITING', posX: -75, posY: 345, isGlobalEntry: true },
+      { statusKey: 'BLOCKED', posX: 600, posY: 345, isGlobalEntry: true },
+      { statusKey: 'DONE', posX: 315, posY: 495, isGlobalEntry: true },
     ],
     transitions: [
       { fromStatusKey: null, toStatusKey: 'OPEN', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' },
-      { fromStatusKey: 'OPEN', toStatusKey: 'IN_PROGRESS', label: 'Start work', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'DONE', label: 'Complete', fromPort: 'RIGHT_CENTER', toPort: 'LEFT_CENTER' },
-      { fromStatusKey: 'OPEN', toStatusKey: 'DONE', label: 'Cancel', fromPort: 'RIGHT_TOP', toPort: 'TOP_RIGHT' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'OPEN', label: 'Return to queue', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
-      { fromStatusKey: 'DONE', toStatusKey: 'OPEN', label: 'Reopen', fromPort: 'TOP_LEFT', toPort: 'RIGHT_BOTTOM' },
+      { fromStatusKey: 'OPEN', toStatusKey: 'IN_PROGRESS', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'WAITING', fromPort: 'LEFT_CENTER', toPort: 'RIGHT_CENTER' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'BLOCKED', fromPort: 'RIGHT_CENTER', toPort: 'LEFT_CENTER' },
+      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'DONE', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
     ],
   },
   {
     name: 'DEFAULT: Task Workflow',
     description: 'Simple task management workflow with To Do, In Progress, and Done states',
+    // Graph captured from local Postgres: `DEV: Task Workflow` latest PUBLISHED (v2) → canonical DEFAULT seed name (2026-05-14).
     nodes: [
-      { statusKey: null, posX: 135, posY: -150 }, // Start
-      { statusKey: 'TODO', posX: 300, posY: 15 },
-      { statusKey: 'IN_PROGRESS', posX: 300, posY: 360 },
-      { statusKey: 'DONE', posX: 660, posY: 195 },
+      { statusKey: null, posX: 150, posY: -90 },
+      { statusKey: 'TODO', posX: 300, posY: 15, isGlobalEntry: true },
+      { statusKey: 'IN_PROGRESS', posX: 285, posY: 165, isGlobalEntry: true },
+      { statusKey: 'DONE', posX: 570, posY: 90, isGlobalEntry: true },
     ],
-    transitions: [
-      { fromStatusKey: null, toStatusKey: 'TODO', label: 'To Do', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' },
-      { fromStatusKey: 'TODO', toStatusKey: 'IN_PROGRESS', label: 'In Progress', fromPort: 'BOTTOM_RIGHT', toPort: 'TOP_RIGHT' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'TODO', label: 'To Do', fromPort: 'TOP_LEFT', toPort: 'BOTTOM_LEFT' },
-      { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'DONE', label: 'Done', fromPort: 'RIGHT_TOP', toPort: 'BOTTOM_LEFT' },
-      { fromStatusKey: 'DONE', toStatusKey: 'IN_PROGRESS', label: 'In Progress', fromPort: 'BOTTOM_RIGHT', toPort: 'RIGHT_BOTTOM' },
-      { fromStatusKey: 'TODO', toStatusKey: 'DONE', label: 'Done', fromPort: 'RIGHT_BOTTOM', toPort: 'TOP_LEFT' },
-      { fromStatusKey: 'DONE', toStatusKey: 'TODO', label: 'To Do', fromPort: 'TOP_RIGHT', toPort: 'RIGHT_TOP' },
-    ],
+    transitions: [{ fromStatusKey: null, toStatusKey: 'TODO', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' }],
   },
 ];
 
@@ -183,6 +180,7 @@ export async function seedActivityFlows() {
           flowVersionId: v1.id,
           statusId,
           isInitial: nodeDef.statusKey === null,
+          isGlobalEntry: nodeDef.statusKey === null ? false : Boolean(nodeDef.isGlobalEntry),
           label: nodeDef.label || '',
           description: statusId
             ? (await prisma.activityStatus.findUnique({ where: { id: statusId } }))?.defaultDescription || ''
@@ -213,7 +211,7 @@ export async function seedActivityFlows() {
           fromPort: (transDef.fromPort || 'RIGHT_CENTER') as any,
           toPort: (transDef.toPort || 'LEFT_CENTER') as any,
           label: transDef.label || '',
-          style: 'DASHED',
+          style: 'SOLID',
         },
       });
     }
@@ -240,6 +238,7 @@ export async function seedActivityFlows() {
           flowVersionId: v0.id,
           statusId,
           isInitial: nodeDef.statusKey === null,
+          isGlobalEntry: nodeDef.statusKey === null ? false : Boolean(nodeDef.isGlobalEntry),
           label: nodeDef.label || '',
           description: statusId
             ? (await prisma.activityStatus.findUnique({ where: { id: statusId } }))?.defaultDescription || ''
@@ -269,7 +268,7 @@ export async function seedActivityFlows() {
           fromPort: (transDef.fromPort || 'RIGHT_CENTER') as any,
           toPort: (transDef.toPort || 'LEFT_CENTER') as any,
           label: transDef.label || '',
-          style: 'DASHED',
+          style: 'SOLID',
         },
       });
     }

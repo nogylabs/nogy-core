@@ -10,6 +10,7 @@ import {
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { loadAvatarMetaByUserIds, toUserLiteDto } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
 
@@ -148,17 +149,43 @@ router.get('/:id/members', async (req: any, res) => {
 
     const canManageMembers = await can(userId, globalRole, workspaceId, 'MANAGE_MEMBERS');
 
+    const memberUserIds = [
+      ws.owner.id,
+      ...managers.map((m) => m.userId),
+      ...members.map((m) => m.userId),
+      ...namedGuests.map((m) => m.userId),
+    ];
+    const avatarByUserId = await loadAvatarMetaByUserIds([...new Set(memberUserIds)]);
+
+    const enrichMemberRow = (row: { userId: string; email: string; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
+      const lite = toUserLiteDto({ id: row.userId, email: row.email, fullName: row.fullName }, avatarByUserId);
+      return {
+        ...row,
+        avatarFileId: lite.avatarFileId,
+        avatarVersion: lite.avatarVersion,
+        avatarUrl: lite.avatarUrl,
+      };
+    };
+
+    const ownerLite = toUserLiteDto(
+      { id: ws.owner.id, email: ws.owner.email, fullName: ws.owner.fullName },
+      avatarByUserId,
+    );
+
     return res.json({
       owner: {
-        userId: ws.owner.id,
-        email: ws.owner.email,
-        fullName: ws.owner.fullName,
+        userId: ownerLite.id,
+        email: ownerLite.email,
+        fullName: ownerLite.fullName,
+        avatarFileId: ownerLite.avatarFileId,
+        avatarVersion: ownerLite.avatarVersion,
+        avatarUrl: ownerLite.avatarUrl,
       },
-      managers,
-      members,
+      managers: managers.map(enrichMemberRow),
+      members: members.map(enrichMemberRow),
       guests: {
         everyone: guestsEveryone,
-        named: namedGuests,
+        named: namedGuests.map(enrichMemberRow),
       },
       visibility: ws.visibility,
       meta: {
@@ -221,8 +248,20 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
       take,
     });
 
+    const dirAvatarMap = await loadAvatarMetaByUserIds(users.map((u) => u.id));
+
     return res.json({
-      items: users.map((u) => ({ id: u.id, email: u.email, fullName: u.fullName })),
+      items: users.map((u) => {
+        const lite = toUserLiteDto({ id: u.id, email: u.email, fullName: u.fullName }, dirAvatarMap);
+        return {
+          id: lite.id,
+          email: lite.email,
+          fullName: lite.fullName,
+          avatarFileId: lite.avatarFileId,
+          avatarVersion: lite.avatarVersion,
+          avatarUrl: lite.avatarUrl,
+        };
+      }),
     });
   } catch (err) {
     if (sendAuthzError(res, err)) return;
