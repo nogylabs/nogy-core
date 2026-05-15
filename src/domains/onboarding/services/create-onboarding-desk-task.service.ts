@@ -5,22 +5,45 @@ import { createActivityEvent, isDoneStatus } from '../../activities/services/act
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';
 
+export type OnboardingDeskActivityTypeKey = 'TASK' | 'SUB_TASK';
+
 export type CreateOnboardingDeskTaskParams = {
   workspaceId: string;
   actorUserId: string;
   assigneeId: string;
+  activityTypeKey?: OnboardingDeskActivityTypeKey;
+  parentId?: string | null;
   summary: string;
   description?: string | null;
+  tags?: string[] | null;
+  startDate?: Date | null;
+  dueDate?: Date | null;
   onboardingCatalogKey: string;
   onboardingCatalogVersion: number;
 };
 
 /**
- * Creates a root-level TASK in the Onboarding Desk workspace with NG-099 catalog markers.
+ * Creates a TASK or SUB_TASK in the Onboarding Desk workspace with NG-099 catalog markers.
  */
 export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskParams) {
-  const { workspaceId, actorUserId, assigneeId, summary, description, onboardingCatalogKey, onboardingCatalogVersion } =
-    params;
+  const {
+    workspaceId,
+    actorUserId,
+    assigneeId,
+    activityTypeKey = 'TASK',
+    parentId = null,
+    summary,
+    description,
+    tags,
+    startDate,
+    dueDate,
+    onboardingCatalogKey,
+    onboardingCatalogVersion,
+  } = params;
+
+  if (activityTypeKey === 'SUB_TASK' && !parentId) {
+    throw new Error('SUB_TASK requires parentId');
+  }
 
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
@@ -36,23 +59,23 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
     throw new Error('Onboarding workspace is missing screen or type scheme');
   }
 
-  const taskType = await prisma.activityType.findUnique({ where: { key: 'TASK' } });
-  if (!taskType) throw new Error('TASK activity type not found');
+  const activityType = await prisma.activityType.findUnique({ where: { key: activityTypeKey } });
+  if (!activityType) throw new Error(`${activityTypeKey} activity type not found`);
 
   const typeInScheme = await prisma.activityTypeSchemeAssignment.findFirst({
     where: {
-      typeId: taskType.id,
+      typeId: activityType.id,
       schemeLevel: { schemeId: workspace.activityTypeSchemeId },
     },
     orderBy: { schemeLevel: { level: 'asc' } },
   });
   if (!typeInScheme) {
-    throw new Error('TASK is not configured for this workspace type scheme');
+    throw new Error(`${activityTypeKey} is not configured for this workspace type scheme`);
   }
 
   const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
     workspaceId,
-    activityTypeId: taskType.id,
+    activityTypeId: activityType.id,
   });
   const todoStatus = await prisma.activityStatus.findFirst({ where: { key: 'TODO' } });
   const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
@@ -79,16 +102,19 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
       data: {
         key: activityKey,
         workspaceId,
-        activityTypeId: taskType.id,
+        activityTypeId: activityType.id,
         currentStatusId: initialStatusRow.id,
         summary,
         description: description ?? null,
         creatorId: actorUserId,
         reporterId: actorUserId,
         assigneeId,
-        parentId: null,
+        parentId: parentId ?? null,
         rank: newRank,
         completedAt,
+        ...(startDate != null ? { startDate } : {}),
+        ...(dueDate != null ? { dueDate } : {}),
+        ...(Array.isArray(tags) && tags.length > 0 ? { tags } : {}),
         onboardingCatalogKey,
         onboardingCatalogVersion,
         onboardingSource: 'onboarding',

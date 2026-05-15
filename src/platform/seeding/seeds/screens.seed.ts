@@ -138,7 +138,10 @@ export async function seedScreens() {
         "Reporter (Required)",
         "Parent",
         "Assignee",
-        "Priority (Required)"
+        "Priority (Required)",
+        "Labels",
+        "Due Date",
+        "Start Date",
       ],
       types: ["Task", "Sub-task"]
     },

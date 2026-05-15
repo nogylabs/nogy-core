@@ -21,6 +21,11 @@ const defaultFieldSchemes: FieldSchemeDefinition[] = [
       { fieldKey: 'REPORTER', required: true, hidden: false, orderIndex: 2 },
       { fieldKey: 'PARENT', required: false, hidden: false, orderIndex: 3 },
       { fieldKey: 'ASSIGNEE', required: false, hidden: false, orderIndex: 4 },
+      // Universal planning + tags (NGB-027 — aligns Minimal clone sources for Generic Screen + Onboarding Desk)
+      { fieldKey: 'PRIORITY', required: true, hidden: false, orderIndex: 5 },
+      { fieldKey: 'LABELS', required: false, hidden: false, orderIndex: 6 },
+      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 8 },
     ],
   },
   {

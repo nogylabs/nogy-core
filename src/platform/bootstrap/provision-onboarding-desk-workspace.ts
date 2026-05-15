@@ -12,6 +12,7 @@ import {
   ensureDefaultMatrixForWorkspace,
 } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 import { seedOnboardingDeskSpaceKanbanBoard } from '../../domains/boards/shared/board-default-kanban-columns.js';
+import { syncOnboardingDeskCatalogParity } from './sync-onboarding-desk-catalog-parity.js';
 
 const WORKSPACE_KEY = 'ONBOARDING';
 const WORKSPACE_NAME = 'Onboarding Desk';
@@ -55,6 +56,7 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
       });
       console.log('📝 NG-099: updated Onboarding Desk visibility to OPEN');
     }
+    await syncOnboardingDeskCatalogParity();
     return;
   }
 
@@ -164,4 +166,5 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
   }
 
   console.log(`✅ NG-099: Onboarding Desk ready (${workspace.id})`);
+  await syncOnboardingDeskCatalogParity();
 }
