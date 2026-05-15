@@ -120,6 +120,9 @@ model Favorite {
 
 model InstanceSettings {
   id                          String    @id @default("INSTANCE")
+  /// NG-077: true when first-run setup (DB, seeds, first admin) finished
+  setupCompleted              Boolean   @default(false)
+  setupCompletedAt            DateTime?
   auditRetentionDays          Int?
   passwordTokenTTLHours       Int       @default(48)
   defaultTimezone             String    @default("UTC")

@@ -3,6 +3,22 @@ erDiagram
   %% RELATIONSHIPS (GLOBAL)
   %% =======================
 
+  %% --- Instance (singleton) — NG-077 setupCompleted gates login ---
+  INSTANCE_SETTINGS {
+    string id
+    boolean setupCompleted
+    datetime setupCompletedAt
+    int passwordTokenTTLHours
+    string defaultTimezone
+    boolean smtpEnabled
+    boolean selfRegistrationEnabled
+    int accessRequestExpirationDays
+    json notificationPolicy
+    json workspaceNotificationDefaults
+    datetime createdAt
+    datetime updatedAt
+  }
+
   %% --- Organisation & Directory ---
   ORG ||--o{ ORG_MEMBERSHIP : "has members"
   ORG ||--o{ DIRECTORY : "has directories"

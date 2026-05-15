@@ -42,12 +42,22 @@ async function loadUserAvatarSummary(userId: string): Promise<{
 
 // Login endpoint - authenticates user via INTERNAL directory
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body as { email?: string; password?: string };
+  const { email: rawEmail, password } = req.body as { email?: string; password?: string };
+  const email = rawEmail?.trim().toLowerCase();
   if (!email || !password) {
     return res.status(400).json({ success: false, message: 'Email and password are required' });
   }
 
   try {
+    const { getSetupStatus } = await import('../../../platform/setup/setup-status.service.js');
+    const setup = await getSetupStatus();
+    if (!setup.loginEnabled) {
+      return res.status(503).json({
+        success: false,
+        message: 'Platform setup is not complete. Finish setup before signing in.',
+        setupState: setup.state,
+      });
+    }
     const { default: bcrypt } = await import('bcrypt');
 
     const user = await prisma.user.findUnique({

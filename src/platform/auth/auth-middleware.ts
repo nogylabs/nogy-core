@@ -1,5 +1,4 @@
 import jwt from 'jsonwebtoken';
-import { PrismaClient } from '@prisma/client';
 import {
   isAdmin,
   isAdminOrSystemAdmin,
@@ -8,8 +7,7 @@ import {
 import { assertCan } from '../authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../authz/workspace-authz.errors.js';
 import type { PermissionKey } from '../authz/workspace-authz.types.js';
-
-const prisma = new PrismaClient();
+import prisma from '../persistence/prisma.js';
 
 export const authenticateToken = async (req: any, res: any, next: any) => {
   try {
