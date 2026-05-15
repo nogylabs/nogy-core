@@ -42,6 +42,7 @@ model User {
   memberships             WorkspaceMembership[]
   domainEventsAsActor     DomainEvent[]             @relation("DomainEventActor")
   drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
+  onboardingProfile       UserOnboardingProfile?
 }
 
 model UserPreference {
@@ -51,6 +52,21 @@ model UserPreference {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model UserOnboardingProfile {
+  id                   String    @id @default(uuid())
+  userId               String    @unique
+  intentKeys           String[]
+  departmentKeys       String[]
+  catalogVersion       Int       @default(1)
+  /// Set when the user completes **Start** after first-run preview (NG-099 Ph3 gate).
+  completedFirstRunAt DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -671,6 +687,10 @@ model Activity {
   events          ActivityEvent[]
   fieldValues     ActivityFieldValue[]
   domainEvents    DomainEvent[]
+  /// NG-099: stable key from onboarding task catalog for dedupe / replay (nullable for non-onboarding rows).
+  onboardingCatalogKey      String?
+  onboardingCatalogVersion  Int?
+  onboardingSource          String?
 
   @@index([workspaceId, activityTypeId])
   @@index([currentStatusId])
@@ -680,6 +700,7 @@ model Activity {
   @@index([workspaceId, dueDate])
   @@index([workspaceId, completedAt])
   @@index([workspaceId, rank])
+  @@index([workspaceId, assigneeId, onboardingCatalogKey])
 }
 
 model ActivityEvent {

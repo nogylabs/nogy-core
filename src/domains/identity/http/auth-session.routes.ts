@@ -215,6 +215,10 @@ router.get('/me', authenticateToken, async (req: any, res) => {
 
     const directoryType = user.directoryAccounts[0]?.directory?.type || 'INTERNAL';
     const avatar = await loadUserAvatarSummary(user.id);
+    const onboardingProfile = await prisma.userOnboardingProfile.findUnique({
+      where: { userId: user.id },
+      select: { completedFirstRunAt: true },
+    });
 
     res.json({
       id: user.id,
@@ -229,6 +233,7 @@ router.get('/me', authenticateToken, async (req: any, res) => {
       updatedAt: user.updatedAt,
       avatarFileId: avatar.avatarFileId,
       avatarUrl: avatar.avatarUrl,
+      onboardingFirstRunCompleted: !!onboardingProfile?.completedFirstRunAt,
     });
   } catch (error) {
     console.error('Get current user error:', error);
@@ -278,6 +283,10 @@ router.patch('/me', authenticateToken, async (req: any, res) => {
 
     const directoryType = user.directoryAccounts[0]?.directory?.type || 'INTERNAL';
     const avatar = await loadUserAvatarSummary(user.id);
+    const onboardingProfile = await prisma.userOnboardingProfile.findUnique({
+      where: { userId: user.id },
+      select: { completedFirstRunAt: true },
+    });
 
     res.json({
       success: true,
@@ -295,6 +304,7 @@ router.patch('/me', authenticateToken, async (req: any, res) => {
         updatedAt: user.updatedAt,
         avatarFileId: avatar.avatarFileId,
         avatarUrl: avatar.avatarUrl,
+        onboardingFirstRunCompleted: !!onboardingProfile?.completedFirstRunAt,
       },
     });
   } catch (error) {

@@ -24,6 +24,7 @@ import userPreferencesRouter from '../../domains/identity/http/user-preferences.
 import searchRouter from '../../domains/search/http/search.routes.js';
 import savedFiltersRouter from '../../domains/filters/http/saved-filters.routes.js';
 import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
+import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', (req, res) => {
@@ -31,6 +32,7 @@ export function registerApiRoutes(app: Express): void {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/onboarding', onboardingRouter);
   app.use('/api/home', homeRouter);
   app.use('/api/my-work', myWorkRouter);
   app.use('/api/workspaces', workspacesRouter);

@@ -1,4 +1,5 @@
 import prisma from '../persistence/prisma.js';
+import { purgeOrphanGlobalsForWorkspaceKey } from '../../domains/workspaces/services/workspace-cloned-catalog-cleanup.js';
 import { cloneActivityTypeScheme } from '../../domains/workspaces/cloning/clone-type-scheme.js';
 import { cloneFieldScheme } from '../../domains/workspaces/cloning/clone-field-scheme.js';
 import {
@@ -64,6 +65,10 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
   }
 
   console.log('🌱 NG-099: provisioning Onboarding Desk workspace…');
+
+  await prisma.$transaction(async (tx) => {
+    await purgeOrphanGlobalsForWorkspaceKey(tx, WORKSPACE_KEY);
+  });
 
   const activityTypeSchemeId = await cloneActivityTypeScheme(SOURCE_TYPE_SCHEME, WORKSPACE_KEY);
   await prisma.activityTypeScheme.update({

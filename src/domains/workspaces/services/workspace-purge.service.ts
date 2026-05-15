@@ -1,5 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  removeOrphanActivityFlowSchemasForActivityTypeScheme,
+  removeOrphanScreenSchemesForActivityTypeScheme,
+  removeOrphanScreensForSlugPrefix,
+} from './workspace-cloned-catalog-cleanup.js';
 
 export type PurgeStepOutcome = 'completed' | 'skipped';
 
@@ -75,6 +80,7 @@ export async function executeWorkspacePurge(
       where: { id: workspaceId },
       select: {
         id: true,
+        slug: true,
         screenSchemeId: true,
         activityFlowSchemaId: true,
         activityTypeSchemeId: true,
@@ -236,6 +242,18 @@ export async function executeWorkspacePurge(
         `“${ats.name}” is a default template — kept`
       );
     } else {
+      const removedOrphanSs = await removeOrphanScreenSchemesForActivityTypeScheme(tx, atsId);
+      const removedOrphanAfs = await removeOrphanActivityFlowSchemasForActivityTypeScheme(tx, atsId);
+      if (removedOrphanSs > 0 || removedOrphanAfs > 0) {
+        pushStep(
+          steps,
+          'catalog_orphans',
+          'Remove orphan catalog rows',
+          'completed',
+          `NG-026: ${removedOrphanSs} screen scheme(s), ${removedOrphanAfs} flow schema(s) with no workspace`
+        );
+      }
+
       const typeRef = await tx.workspace.count({ where: { activityTypeSchemeId: atsId } });
       const sr = await tx.screenScheme.count({ where: { activityTypeSchemeId: atsId } });
       const fr = await tx.activityFlowSchema.count({ where: { activityTypeSchemeId: atsId } });
@@ -263,6 +281,17 @@ export async function executeWorkspacePurge(
         await tx.activityTypeScheme.delete({ where: { id: atsId } });
         pushStep(steps, 'type_scheme', 'Activity type scheme', 'completed', `Removed “${ats.name}”`);
       }
+    }
+
+    const orphanScreensRemoved = await removeOrphanScreensForSlugPrefix(tx, w.slug);
+    if (orphanScreensRemoved > 0) {
+      pushStep(
+        steps,
+        'orphan_screens',
+        'Remove orphaned cloned screens',
+        'completed',
+        `NG-026: removed ${orphanScreensRemoved} unassigned screen(s) named “${w.slug}:…”`
+      );
     }
 
     await tx.favorite.deleteMany({

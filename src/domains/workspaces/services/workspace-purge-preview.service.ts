@@ -181,7 +181,9 @@ export async function buildWorkspacePurgePreview(workspaceId: string): Promise<W
           `Activity type scheme “${ats.name}” — shared with ${typeRef - 1} other workspace(s); catalog row will be kept.`
         );
       } else {
-        warningLines.push(`Activity type scheme “${ats.name}” — only this workspace; catalog row will be removed if no other references remain.`);
+        warningLines.push(
+          `Activity type scheme “${ats.name}” — only this workspace; catalog row will be removed if no other references remain. Orphan screen schemes / flow schemas with no workspace are removed first (NG-026).`
+        );
       }
     }
   } else {
