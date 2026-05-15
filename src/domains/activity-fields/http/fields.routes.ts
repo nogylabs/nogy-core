@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import prisma from '../../../platform/persistence/prisma.js';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // Field Type to UI Hint validation mapping
 const VALID_UI_HINTS: Record<string, string[]> = {

@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import prisma from '../../../platform/persistence/prisma.js';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // GET /api/fields/:fieldId/options - Get all options for a field
 router.get('/:fieldId/options', authenticateToken, requireSystemAdmin, async (req, res) => {

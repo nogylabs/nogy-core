@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import prisma from '../../../platform/persistence/prisma.js';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 // GET /api/workspace-settings/screen-schemes/:id/usage - usage in workspaces
 router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {

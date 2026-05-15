@@ -1,12 +1,68 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { bootstrapInstance } from '../../platform/bootstrap/bootstrap-instance.js';
-import { createAdminFromEnv } from '../../admin-recovery.js';
 import { registerModules } from '../modules.js';
 import { initializeStorage } from '../../platform/storage/init-storage.js';
+import { getEffectiveDatabaseUrl } from '../../platform/setup/application-config.js';
+import { runPrismaMigrateDeployWithRetry } from '../../platform/setup/run-migrations.js';
+import { bootstrapWarmInstance, bootstrapColdInstance } from '../../platform/setup/bootstrap-runner.js';
+import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
+import { createAdminFromEnv } from '../../admin-recovery.js';
 
 dotenv.config();
+
+function readEnvAdmin():
+  | { email: string; password: string; fullName: string }
+  | null {
+  const fullName = process.env.NOGIRA_SETUP_ADMIN_FULL_NAME?.trim() || 'System Administrator';
+  const email = process.env.NOGIRA_SETUP_ADMIN_EMAIL?.trim();
+  const password = process.env.NOGIRA_SETUP_ADMIN_PASSWORD;
+  if (email && password) {
+    return { email, password, fullName };
+  }
+  const emergencyEmail = process.env.EMERGENCY_ADMIN_EMAIL?.trim();
+  const emergencyPassword = process.env.EMERGENCY_ADMIN_PASSWORD;
+  if (emergencyEmail && emergencyPassword) {
+    return { email: emergencyEmail, password: emergencyPassword, fullName };
+  }
+  return null;
+}
+
+async function runStartupInitialization(): Promise<void> {
+  const databaseUrl = getEffectiveDatabaseUrl();
+  if (!databaseUrl) {
+    console.log('[setup] No DATABASE_URL — setup wizard required');
+    return;
+  }
+
+  process.env.DATABASE_URL = databaseUrl;
+
+  try {
+    await runPrismaMigrateDeployWithRetry(databaseUrl);
+  } catch (e) {
+    console.error('[setup] migrate deploy failed:', e);
+    return;
+  }
+
+  const status = await getSetupStatus();
+  if (status.setupCompleted) {
+    await bootstrapWarmInstance();
+    await createAdminFromEnv();
+    console.log('[setup] Instance initialized — warm bootstrap complete');
+    return;
+  }
+
+  const envAdmin = readEnvAdmin();
+  if (envAdmin) {
+    console.log('[setup] Running automated setup from environment variables...');
+    await bootstrapColdInstance(envAdmin);
+    await createAdminFromEnv();
+    console.log('[setup] Automated setup complete');
+    return;
+  }
+
+  console.log('[setup] Instance not initialized — complete setup in the UI');
+}
 
 export async function startServer(): Promise<void> {
   const app = express();
@@ -19,8 +75,7 @@ export async function startServer(): Promise<void> {
 
   registerModules(app);
 
-  await bootstrapInstance();
-  await createAdminFromEnv();
+  await runStartupInitialization();
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`✅ NoGira core listening on ${port}`);

@@ -25,12 +25,24 @@ import searchRouter from '../../domains/search/http/search.routes.js';
 import savedFiltersRouter from '../../domains/filters/http/saved-filters.routes.js';
 import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
 import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
+import setupRouter from '../../domains/setup/http/setup.routes.js';
+import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
 
 export function registerApiRoutes(app: Express): void {
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok' });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const status = await getSetupStatus();
+      res.json({
+        status: 'ok',
+        setupState: status.state,
+        loginEnabled: status.loginEnabled,
+      });
+    } catch {
+      res.json({ status: 'ok', setupState: 'UNCONFIGURED', loginEnabled: false });
+    }
   });
 
+  app.use('/api/setup', setupRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/home', homeRouter);

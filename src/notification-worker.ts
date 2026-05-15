@@ -306,8 +306,28 @@ async function tick(): Promise<void> {
   await processPendingJobs();
 }
 
+async function waitForInstanceInitialized(): Promise<void> {
+  const { getSetupStatus } = await import('./platform/setup/setup-status.service.js');
+  for (;;) {
+    try {
+      const status = await getSetupStatus();
+      if (status.state === 'INITIALIZED') {
+        return;
+      }
+      console.log(
+        '[notification-worker] waiting for instance setup (state=%s) — idle until INITIALIZED',
+        status.state,
+      );
+    } catch (e) {
+      console.warn('[notification-worker] setup status check failed:', e);
+    }
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}
+
 async function main(): Promise<void> {
   await assertWorkerInfrastructure();
+  await waitForInstanceInitialized();
   const smtpReady = await isInstanceSmtpOutboundReady();
   if (!smtpReady) {
     console.warn(

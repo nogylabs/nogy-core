@@ -1,6 +1,4 @@
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma from '../../persistence/prisma.js';
 
 export async function seedSystemFields() {
   console.log('🌱 Seeding system fields...');
