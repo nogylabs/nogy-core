@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin, requireAdminReadOnlyOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import {
+  isSmtpDeliveryActive,
+  SELF_REG_REQUIRES_SMTP_MESSAGE,
+} from '../registration-smtp-guard.js';
 
 const router = Router();
 
@@ -207,6 +211,15 @@ router.patch('/registration', authenticateToken, requireSystemAdmin, async (req,
     const updateData: any = {};
     
     if (typeof selfRegistrationEnabled === 'boolean') {
+      if (selfRegistrationEnabled) {
+        const current = await prisma.instanceSettings.findUnique({
+          where: { id: 'INSTANCE' },
+          select: { smtpEnabled: true },
+        });
+        if (!isSmtpDeliveryActive(current)) {
+          return res.status(400).json({ success: false, message: SELF_REG_REQUIRES_SMTP_MESSAGE });
+        }
+      }
       updateData.selfRegistrationEnabled = selfRegistrationEnabled;
     }
     

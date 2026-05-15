@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { isDefaultAssigneeFilterCurrentUser } from '../../boards/shared/kanban-board-configuration.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
@@ -130,7 +131,14 @@ router.get('/:workspaceId/boards', async (req: any, res) => {
         workspaceId,
         archived: false,
       },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        workspaceId: true,
+        configuration: true,
+        createdAt: true,
+        updatedAt: true,
         columns: {
           select: {
             statusMappings: { select: { statusId: true } },
@@ -182,6 +190,8 @@ router.get('/:workspaceId/boards', async (req: any, res) => {
       createdAt: b.createdAt,
       updatedAt: b.updatedAt,
       activityCount: activityByBoard.get(b.id) ?? 0,
+      defaultAssigneeFilterCurrentUser:
+        b.type === 'KANBAN' ? isDefaultAssigneeFilterCurrentUser(b.configuration) : false,
       workspace: { name: workspace.name, slug: workspace.slug },
     }));
 

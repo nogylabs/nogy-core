@@ -1,4 +1,8 @@
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  defaultKanbanConfigurationForNewBoard,
+  mergeKanbanBoardConfiguration,
+} from './kanban-board-configuration.js';
 
 export async function getWorkspaceStatuses(workspaceId: string): Promise<string[]> {
   const workspace = await prisma.workspace.findUnique({
@@ -201,7 +205,7 @@ export async function seedDefaultSpaceKanbanBoard(
       name,
       type: 'KANBAN',
       workspaceId,
-      configuration: {},
+      configuration: defaultKanbanConfigurationForNewBoard(false),
       archived: false,
       ...(boardOwnerUserId ? { ownerUserId: boardOwnerUserId } : {}),
     },
@@ -220,16 +224,26 @@ export async function seedOnboardingDeskSpaceKanbanBoard(
   const name = `${spaceKey} Kanban`;
   const existing = await prisma.board.findFirst({
     where: { workspaceId, name, archived: false },
-    select: { id: true },
+    select: { id: true, configuration: true },
   });
-  if (existing) return;
+  if (existing) {
+    await prisma.board.update({
+      where: { id: existing.id },
+      data: {
+        configuration: mergeKanbanBoardConfiguration(existing.configuration, {
+          defaultAssigneeFilterCurrentUser: true,
+        }),
+      },
+    });
+    return;
+  }
 
   const board = await prisma.board.create({
     data: {
       name,
       type: 'KANBAN',
       workspaceId,
-      configuration: {},
+      configuration: defaultKanbanConfigurationForNewBoard(true),
       archived: false,
       ...(boardOwnerUserId ? { ownerUserId: boardOwnerUserId } : {}),
     },
