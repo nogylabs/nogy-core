@@ -10,6 +10,11 @@ import {
   createDefaultKanbanColumns,
   ensurePlaceholderKanbanColumnsIfEmpty,
 } from '../shared/board-default-kanban-columns.js';
+import {
+  defaultKanbanConfigurationForNewBoard,
+  mergeKanbanBoardConfiguration,
+  type KanbanBoardConfiguration,
+} from '../shared/kanban-board-configuration.js';
 
 const router = Router();
 
@@ -220,7 +225,7 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
         name,
         type,
         workspaceId,
-        configuration: {},
+        configuration: type === 'KANBAN' ? defaultKanbanConfigurationForNewBoard(false) : {},
         ...(ownerUserId ? { ownerUserId } : {}),
       },
     });
@@ -261,15 +266,35 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
       return res.status(404).json({ error: 'Board not found' });
     }
 
-    const updatedBoard = await prisma.board.update({
+    const updateData: { name?: string; configuration?: ReturnType<typeof mergeKanbanBoardConfiguration> } = {};
+    if (name) updateData.name = name;
+    if (configuration !== undefined && typeof configuration === 'object' && configuration !== null) {
+      updateData.configuration = mergeKanbanBoardConfiguration(
+        board.configuration,
+        configuration as Partial<KanbanBoardConfiguration>
+      );
+    }
+
+    await prisma.board.update({
       where: { id },
-      data: {
-        ...(name && { name }),
-        ...(configuration && { configuration }),
+      data: updateData,
+    });
+
+    const withColumns = await prisma.board.findUnique({
+      where: { id },
+      include: {
+        columns: {
+          orderBy: { orderIndex: 'asc' },
+          include: columnIncludeMappings,
+        },
       },
     });
 
-    res.json(updatedBoard);
+    if (!withColumns) {
+      return res.status(404).json({ error: 'Board not found' });
+    }
+
+    res.json(boardToApiJson(withColumns as BoardWithColumnsForApi));
   } catch (error: any) {
     console.error('Update board error:', error);
     res.status(500).json({ error: 'Failed to update board' });

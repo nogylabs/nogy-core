@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { disableSelfRegistration } from '../registration-smtp-guard.js';
 
 const router = Router();
 
@@ -15,6 +16,9 @@ router.patch('/enabled', authenticateToken, requireSystemAdmin, async (req, res)
       where: { id: 'INSTANCE' },
       data: { smtpEnabled },
     });
+    if (!smtpEnabled) {
+      await disableSelfRegistration();
+    }
     res.json({ success: true, smtpEnabled });
   } catch (error) {
     console.error('SMTP enabled toggle error:', error);
@@ -120,6 +124,7 @@ router.delete('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         replyToEmail: null,
         smtpUpdatedAt: null,
         smtpUpdatedByUserId: null,
+        selfRegistrationEnabled: false,
       },
     });
 
