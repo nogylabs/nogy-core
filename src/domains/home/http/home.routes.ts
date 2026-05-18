@@ -15,6 +15,27 @@ function parseIsoDate(value: string | undefined): Date | null {
   return d;
 }
 
+/** Active account = verified (not pending invite) and enabled — matches Manage Users “Active”. */
+const ACTIVE_USER_WHERE = {
+  emailVerified: true,
+  isAccountEnabled: true,
+} as const;
+
+/** Users created in [start, end] or pending users activated (verified) during the window. */
+function usersCreatedOrActivatedInWindow(start: Date, end: Date, endInclusive: boolean) {
+  const endBound = endInclusive ? { lte: end } : { lt: end };
+  return {
+    OR: [
+      { createdAt: { gte: start, ...endBound } },
+      {
+        emailVerified: true,
+        createdAt: { lt: start },
+        updatedAt: { gte: start, ...endBound },
+      },
+    ],
+  };
+}
+
 /**
  * GET /api/home/summary
  * Authenticated aggregate payload for the /home dashboard.
@@ -111,9 +132,13 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
     let activitiesCreatedPrev = 0;
     let workspacesCreatedCur = 0;
     let workspacesCreatedPrev = 0;
+    let usersCreatedOrActivatedCur = 0;
+    let usersCreatedOrActivatedPrev = 0;
+
+    const activeUsersCount = await prisma.user.count({ where: ACTIVE_USER_WHERE });
 
     if (rollCurStart && rollCurEnd && rollPrevStart && rollCurEnd.getTime() > rollCurStart.getTime()) {
-      const [aCur, aPrev, wCur, wPrev] = await Promise.all([
+      const [aCur, aPrev, wCur, wPrev, uCur, uPrev] = await Promise.all([
         prisma.activity.count({
           where: {
             ...activityWorkspaceScope,
@@ -154,15 +179,24 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
               },
             })
           : Promise.resolve(0),
+        prisma.user.count({
+          where: usersCreatedOrActivatedInWindow(rollCurStart, rollCurEnd, true),
+        }),
+        prisma.user.count({
+          where: usersCreatedOrActivatedInWindow(rollPrevStart, rollCurStart, false),
+        }),
       ]);
       activitiesCreatedCur = aCur;
       activitiesCreatedPrev = aPrev;
       workspacesCreatedCur = wCur;
       workspacesCreatedPrev = wPrev;
+      usersCreatedOrActivatedCur = uCur;
+      usersCreatedOrActivatedPrev = uPrev;
     }
 
     const footerTotalActivitiesPercent = percentChangeRounded(activitiesCreatedCur, activitiesCreatedPrev);
     const footerWorkspacesDelta = workspacesCreatedCur - workspacesCreatedPrev;
+    const footerActiveUsersDelta = usersCreatedOrActivatedCur - usersCreatedOrActivatedPrev;
     const footerCompletedWeekPercent = percentChangeRounded(completedThisWeek, completedPrevWeek);
 
     const activeCounts =
@@ -257,12 +291,16 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       workspaceCount: workspaces.length,
       totalActivities,
       activeActivities,
-      teamMembers: 0,
+      activeUsers: activeUsersCount,
+      /** @deprecated Use activeUsers — kept for one release of backward compatibility. */
+      teamMembers: activeUsersCount,
       completedThisWeek,
       statFooters: {
         totalActivitiesPercent: footerTotalActivitiesPercent,
         workspacesDelta: footerWorkspacesDelta,
-        teamDelta: 0,
+        activeUsersDelta: footerActiveUsersDelta,
+        /** @deprecated Use activeUsersDelta */
+        teamDelta: footerActiveUsersDelta,
         completedWeekPercent: footerCompletedWeekPercent,
       },
       topWorkspaces,
