@@ -4,14 +4,23 @@ import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import {
+  createRetroCard,
+  deleteRetroCard,
+  listRetroCards,
+  updateRetroCard,
+} from '../shared/sprint-retro.service.js';
+import {
   SprintServiceError,
   addActivitiesToSprint,
+  completeSprint,
+  completeSprintWithReview,
   getBoardWorkspaceIdFromSprint,
   listSprintActivities,
   removeActivitiesBulk,
   removeActivityFromSprint,
   startSprint,
   updateSprint,
+  type RolloverTarget,
 } from '../shared/sprints.service.js';
 
 const router = Router();
@@ -60,6 +69,114 @@ async function assertSprintReadable(req: any, sprintId: string) {
   }
   return { ok: true as const, sprint };
 }
+
+function parseRolloverTarget(body: any): RolloverTarget {
+  const raw = body?.rolloverTarget;
+  if (raw === 'NEXT_SPRINT') return 'NEXT_SPRINT';
+  return 'BACKLOG';
+}
+
+// POST /api/sprints/:sprintId/complete
+router.post('/:sprintId/complete', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const result = await completeSprint(req.params.sprintId, parseRolloverTarget(req.body));
+    return res.json(result);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Complete sprint error:', err);
+    res.status(500).json({ error: 'Failed to complete sprint' });
+  }
+});
+
+// POST /api/sprints/:sprintId/complete-with-review
+router.post('/:sprintId/complete-with-review', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const result = await completeSprintWithReview(req.params.sprintId, parseRolloverTarget(req.body));
+    return res.json(result);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Complete sprint with review error:', err);
+    res.status(500).json({ error: 'Failed to complete sprint with review' });
+  }
+});
+
+// GET /api/sprints/:sprintId/retro/cards
+router.get('/:sprintId/retro/cards', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const items = await listRetroCards(req.params.sprintId);
+    return res.json({ items });
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('List retro cards error:', err);
+    res.status(500).json({ error: 'Failed to list retro cards' });
+  }
+});
+
+// POST /api/sprints/:sprintId/retro/cards
+router.post('/:sprintId/retro/cards', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const card = await createRetroCard(
+      req.params.sprintId,
+      {
+        columnKey: req.body?.columnKey,
+        content: req.body?.content,
+        isAnonymous: req.body?.isAnonymous,
+      },
+      req.user.userId,
+    );
+    return res.status(201).json(card);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Create retro card error:', err);
+    res.status(500).json({ error: 'Failed to create retro card' });
+  }
+});
+
+// PATCH /api/sprints/:sprintId/retro/cards/:cardId
+router.patch('/:sprintId/retro/cards/:cardId', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const card = await updateRetroCard(req.params.sprintId, req.params.cardId, {
+      columnKey: req.body?.columnKey,
+      content: req.body?.content,
+      isAnonymous: req.body?.isAnonymous,
+    });
+    return res.json(card);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Update retro card error:', err);
+    res.status(500).json({ error: 'Failed to update retro card' });
+  }
+});
+
+// DELETE /api/sprints/:sprintId/retro/cards/:cardId
+router.delete('/:sprintId/retro/cards/:cardId', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    await deleteRetroCard(req.params.sprintId, req.params.cardId);
+    return res.json({ success: true });
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Delete retro card error:', err);
+    res.status(500).json({ error: 'Failed to delete retro card' });
+  }
+});
 
 // PATCH /api/sprints/:sprintId
 router.patch('/:sprintId', authenticateToken, async (req: any, res) => {

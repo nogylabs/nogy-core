@@ -1,4 +1,8 @@
-import { SprintStatus, type Prisma, type Sprint } from '@prisma/client';
+import { ActivityStatusCategory, SprintStatus, type Prisma, type Sprint } from '@prisma/client';
+import {
+  buildNextSprintName,
+  defaultPlannedSprintDates,
+} from './sprint-name.utils.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { getStoryPointsForActivities } from '../../activities/shared/story-points.service.js';
 import {
@@ -48,7 +52,7 @@ async function loadBoardOrThrow(boardId: string) {
   return board;
 }
 
-async function loadSprintWithBoardOrThrow(sprintId: string) {
+export async function loadSprintWithBoardOrThrow(sprintId: string) {
   const sprint = await prisma.sprint.findUnique({
     where: { id: sprintId },
     include: {
@@ -381,4 +385,213 @@ export async function removeActivitiesBulk(sprintId: string, activityIds: string
 
 export function getBoardWorkspaceIdFromSprint(sprint: { board: { workspaceId: string } }) {
   return sprint.board.workspaceId;
+}
+
+export type RolloverTarget = 'BACKLOG' | 'NEXT_SPRINT';
+
+function isActivityDone(activity: {
+  completedAt: Date | null;
+  currentStatus: { category: ActivityStatusCategory };
+}): boolean {
+  return activity.currentStatus.category === ActivityStatusCategory.DONE || activity.completedAt != null;
+}
+
+async function ensurePlannedSprintAfterClose(
+  tx: Prisma.TransactionClient,
+  boardId: string,
+  boardName: string,
+  closingSprintName: string,
+): Promise<void> {
+  const existing = await tx.sprint.findFirst({
+    where: { boardId, status: SprintStatus.PLANNED },
+  });
+  if (existing) return;
+
+  const all = await tx.sprint.findMany({ where: { boardId }, select: { name: true } });
+  const { startDate, endDate } = defaultPlannedSprintDates();
+  const name = buildNextSprintName(
+    boardName,
+    all.map((s) => s.name),
+    closingSprintName,
+  );
+
+  await tx.sprint.create({
+    data: {
+      boardId,
+      name,
+      status: SprintStatus.PLANNED,
+      startDate,
+      endDate,
+    },
+  });
+}
+
+async function resolveOrCreateTargetPlannedSprint(
+  tx: Prisma.TransactionClient,
+  boardId: string,
+  boardName: string,
+  closingSprintName: string,
+): Promise<string> {
+  const existing = await tx.sprint.findFirst({
+    where: { boardId, status: SprintStatus.PLANNED },
+  });
+  if (existing) return existing.id;
+
+  const all = await tx.sprint.findMany({ where: { boardId }, select: { name: true } });
+  const { startDate, endDate } = defaultPlannedSprintDates();
+  const name = buildNextSprintName(
+    boardName,
+    all.map((s) => s.name),
+    closingSprintName,
+  );
+  const created = await tx.sprint.create({
+    data: {
+      boardId,
+      name,
+      status: SprintStatus.PLANNED,
+      startDate,
+      endDate,
+    },
+  });
+  return created.id;
+}
+
+async function addActivityToSprintTx(
+  tx: Prisma.TransactionClient,
+  sprintId: string,
+  activityId: string,
+  isActive: boolean,
+  storyPoints: number,
+) {
+  const existing = await tx.sprintActivity.findUnique({
+    where: { sprintId_activityId: { sprintId, activityId } },
+  });
+
+  if (existing && existing.removedAt === null) return;
+
+  if (existing?.removedAt) {
+    await tx.sprintActivity.update({
+      where: { id: existing.id },
+      data: {
+        removedAt: null,
+        addedAt: new Date(),
+        committedAtStart: false,
+        addedAfterStart: isActive,
+        storyPointsSnapshot: isActive ? storyPoints : null,
+        completedAt: null,
+      },
+    });
+    return;
+  }
+
+  await tx.sprintActivity.create({
+    data: {
+      sprintId,
+      activityId,
+      committedAtStart: false,
+      addedAfterStart: isActive,
+      storyPointsSnapshot: isActive ? storyPoints : null,
+    },
+  });
+}
+
+export async function completeSprint(sprintId: string, rolloverTarget: RolloverTarget) {
+  return prisma.$transaction(async (tx) => {
+    const sprint = await tx.sprint.findUnique({
+      where: { id: sprintId },
+      include: {
+        board: { select: { id: true, name: true, workspaceId: true, type: true } },
+      },
+    });
+    if (!sprint) {
+      throw new SprintServiceError('Sprint not found', 'SPRINT_NOT_FOUND', 404);
+    }
+    if (sprint.board.type !== 'SCRUM') {
+      throw new SprintServiceError('Board is not a SCRUM board', 'NOT_SCRUM_BOARD', 400);
+    }
+    if (sprint.status !== SprintStatus.ACTIVE) {
+      throw new SprintServiceError('Only active sprints can be completed', 'SPRINT_NOT_ACTIVE', 400);
+    }
+
+    const memberships = await tx.sprintActivity.findMany({
+      where: { sprintId, removedAt: null },
+      include: {
+        activity: {
+          select: {
+            id: true,
+            completedAt: true,
+            currentStatus: { select: { category: true } },
+          },
+        },
+      },
+    });
+
+    const now = new Date();
+    const incomplete: typeof memberships = [];
+
+    for (const m of memberships) {
+      if (isActivityDone(m.activity)) {
+        await tx.sprintActivity.update({
+          where: { id: m.id },
+          data: { completedAt: now },
+        });
+      } else {
+        incomplete.push(m);
+      }
+    }
+
+    let targetPlannedId: string | null = null;
+    if (rolloverTarget === 'NEXT_SPRINT' && incomplete.length > 0) {
+      targetPlannedId = await resolveOrCreateTargetPlannedSprint(
+        tx,
+        sprint.boardId,
+        sprint.board.name,
+        sprint.name,
+      );
+      const points = await getStoryPointsForActivities(incomplete.map((m) => m.activityId));
+      for (const m of incomplete) {
+        await tx.sprintActivity.update({
+          where: { id: m.id },
+          data: { removedAt: now },
+        });
+        await addActivityToSprintTx(
+          tx,
+          targetPlannedId,
+          m.activityId,
+          false,
+          points.get(m.activityId) ?? 0,
+        );
+      }
+    } else if (rolloverTarget === 'BACKLOG') {
+      for (const m of incomplete) {
+        await tx.sprintActivity.update({
+          where: { id: m.id },
+          data: { removedAt: now },
+        });
+      }
+    }
+
+    const updated = await tx.sprint.update({
+      where: { id: sprintId },
+      data: {
+        status: SprintStatus.COMPLETED,
+        completedAt: now,
+      },
+    });
+
+    await ensurePlannedSprintAfterClose(tx, sprint.boardId, sprint.board.name, sprint.name);
+
+    return {
+      sprint: sprintToJson(updated),
+      rolloverTarget,
+      targetPlannedSprintId: targetPlannedId,
+    };
+  });
+}
+
+export async function completeSprintWithReview(
+  sprintId: string,
+  rolloverTarget: RolloverTarget,
+) {
+  return completeSprint(sprintId, rolloverTarget);
 }
