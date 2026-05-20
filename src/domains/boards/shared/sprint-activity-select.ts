@@ -1,0 +1,94 @@
+/** Shared activity projection for sprint/backlog lists (NG-501). */
+export const SPRINT_ACTIVITY_LIST_SELECT = {
+  id: true,
+  key: true,
+  summary: true,
+  rank: true,
+  createdAt: true,
+  updatedAt: true,
+  parentId: true,
+  activityType: {
+    select: {
+      id: true,
+      key: true,
+      name: true,
+      icon: true,
+      color: true,
+    },
+  },
+  currentStatus: {
+    select: {
+      id: true,
+      key: true,
+      name: true,
+      color: true,
+      category: true,
+    },
+  },
+  reporter: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+    },
+  },
+  assignee: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+    },
+  },
+} as const;
+
+export type SprintActivityListRow = {
+  id: string;
+  key: string;
+  summary: string;
+  rank: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  parentId: string | null;
+  activityType: {
+    id: string;
+    key: string;
+    name: string;
+    icon: string | null;
+    color: string | null;
+  };
+  currentStatus: {
+    id: string;
+    key: string;
+    name: string;
+    color: string | null;
+    category: string;
+  };
+  reporter: { id: string; email: string; fullName: string | null };
+  assignee: { id: string; email: string; fullName: string | null } | null;
+};
+
+export function activityToSprintDto(
+  row: SprintActivityListRow,
+  storyPoints: number,
+  membership?: {
+    committedAtStart: boolean;
+    addedAfterStart: boolean;
+    storyPointsSnapshot: number | null;
+  },
+) {
+  return {
+    id: row.id,
+    key: row.key,
+    summary: row.summary,
+    rank: row.rank,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    parentId: row.parentId,
+    activityType: row.activityType,
+    currentStatus: row.currentStatus,
+    reporter: row.reporter,
+    assignee: row.assignee,
+    storyPoints,
+    membership: membership ?? null,
+  };
+}

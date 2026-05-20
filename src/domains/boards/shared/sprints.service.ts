@@ -1,0 +1,384 @@
+import { SprintStatus, type Prisma, type Sprint } from '@prisma/client';
+import prisma from '../../../platform/persistence/prisma.js';
+import { getStoryPointsForActivities } from '../../activities/shared/story-points.service.js';
+import {
+  SPRINT_ACTIVITY_LIST_SELECT,
+  activityToSprintDto,
+  type SprintActivityListRow,
+} from './sprint-activity-select.js';
+
+export class SprintServiceError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly statusCode: number = 400,
+  ) {
+    super(message);
+    this.name = 'SprintServiceError';
+  }
+}
+
+function sprintToJson(s: Sprint) {
+  return {
+    id: s.id,
+    boardId: s.boardId,
+    name: s.name,
+    goal: s.goal,
+    status: s.status,
+    startDate: s.startDate?.toISOString() ?? null,
+    endDate: s.endDate?.toISOString() ?? null,
+    startedAt: s.startedAt?.toISOString() ?? null,
+    completedAt: s.completedAt?.toISOString() ?? null,
+    createdAt: s.createdAt.toISOString(),
+    updatedAt: s.updatedAt.toISOString(),
+  };
+}
+
+async function loadBoardOrThrow(boardId: string) {
+  const board = await prisma.board.findUnique({
+    where: { id: boardId },
+    include: { workspace: { select: { id: true, lifecycleStatus: true } } },
+  });
+  if (!board || board.workspace.lifecycleStatus === 'ARCHIVED') {
+    throw new SprintServiceError('Board not found', 'BOARD_NOT_FOUND', 404);
+  }
+  if (board.type !== 'SCRUM') {
+    throw new SprintServiceError('Board is not a SCRUM board', 'NOT_SCRUM_BOARD', 400);
+  }
+  return board;
+}
+
+async function loadSprintWithBoardOrThrow(sprintId: string) {
+  const sprint = await prisma.sprint.findUnique({
+    where: { id: sprintId },
+    include: {
+      board: {
+        include: { workspace: { select: { id: true, lifecycleStatus: true } } },
+      },
+    },
+  });
+  if (!sprint || sprint.board.workspace.lifecycleStatus === 'ARCHIVED') {
+    throw new SprintServiceError('Sprint not found', 'SPRINT_NOT_FOUND', 404);
+  }
+  if (sprint.board.type !== 'SCRUM') {
+    throw new SprintServiceError('Board is not a SCRUM board', 'NOT_SCRUM_BOARD', 400);
+  }
+  return sprint;
+}
+
+async function reservedActivityIdsForBoard(boardId: string): Promise<Set<string>> {
+  const rows = await prisma.sprintActivity.findMany({
+    where: {
+      removedAt: null,
+      sprint: { boardId, status: { in: [SprintStatus.PLANNED, SprintStatus.ACTIVE] } },
+    },
+    select: { activityId: true },
+  });
+  return new Set(rows.map((r) => r.activityId));
+}
+
+async function assertActivitiesInWorkspace(workspaceId: string, activityIds: string[]) {
+  if (activityIds.length === 0) return;
+  const count = await prisma.activity.count({
+    where: { id: { in: activityIds }, workspaceId },
+  });
+  if (count !== activityIds.length) {
+    throw new SprintServiceError(
+      'One or more activities are not in this workspace',
+      'ACTIVITY_WORKSPACE_MISMATCH',
+      400,
+    );
+  }
+}
+
+async function assertNotInOtherOpenSprint(
+  boardId: string,
+  activityIds: string[],
+  exceptSprintId: string,
+) {
+  const conflict = await prisma.sprintActivity.findFirst({
+    where: {
+      activityId: { in: activityIds },
+      removedAt: null,
+      sprintId: { not: exceptSprintId },
+      sprint: { boardId, status: { in: [SprintStatus.PLANNED, SprintStatus.ACTIVE] } },
+    },
+    select: { activityId: true },
+  });
+  if (conflict) {
+    throw new SprintServiceError(
+      'Activity is already in another planned or active sprint on this board',
+      'ACTIVITY_ALREADY_IN_SPRINT',
+      409,
+    );
+  }
+}
+
+async function enrichActivities(rows: SprintActivityListRow[]) {
+  const points = await getStoryPointsForActivities(rows.map((r) => r.id));
+  return rows.map((r) => activityToSprintDto(r, points.get(r.id) ?? 0));
+}
+
+export async function listSprintsForBoard(boardId: string) {
+  await loadBoardOrThrow(boardId);
+  const sprints = await prisma.sprint.findMany({
+    where: { boardId },
+    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+  });
+  return sprints.map(sprintToJson);
+}
+
+export async function createPlannedSprint(
+  boardId: string,
+  input: { name: string; goal?: string | null; startDate?: string | null; endDate?: string | null },
+  createdById?: string,
+) {
+  await loadBoardOrThrow(boardId);
+  if (!input.name?.trim()) {
+    throw new SprintServiceError('Sprint name is required', 'VALIDATION_ERROR', 400);
+  }
+  const sprint = await prisma.sprint.create({
+    data: {
+      boardId,
+      name: input.name.trim(),
+      goal: input.goal?.trim() || null,
+      status: SprintStatus.PLANNED,
+      startDate: input.startDate ? new Date(input.startDate) : null,
+      endDate: input.endDate ? new Date(input.endDate) : null,
+      createdById: createdById ?? null,
+    },
+  });
+  return sprintToJson(sprint);
+}
+
+export async function updateSprint(
+  sprintId: string,
+  patch: {
+    name?: string;
+    goal?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+  },
+) {
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (sprint.status === SprintStatus.COMPLETED) {
+    throw new SprintServiceError('Cannot update a completed sprint', 'SPRINT_COMPLETED', 400);
+  }
+  const data: Prisma.SprintUpdateInput = {};
+  if (patch.name !== undefined) {
+    if (!patch.name.trim()) {
+      throw new SprintServiceError('Sprint name is required', 'VALIDATION_ERROR', 400);
+    }
+    data.name = patch.name.trim();
+  }
+  if (patch.goal !== undefined) data.goal = patch.goal?.trim() || null;
+  if (patch.startDate !== undefined) data.startDate = patch.startDate ? new Date(patch.startDate) : null;
+  if (patch.endDate !== undefined) data.endDate = patch.endDate ? new Date(patch.endDate) : null;
+
+  const updated = await prisma.sprint.update({ where: { id: sprintId }, data });
+  return sprintToJson(updated);
+}
+
+export async function startSprint(
+  sprintId: string,
+  input?: { startDate?: string | null; endDate?: string | null },
+) {
+  return prisma.$transaction(async (tx) => {
+    const sprint = await tx.sprint.findUnique({
+      where: { id: sprintId },
+      include: { board: true },
+    });
+    if (!sprint) {
+      throw new SprintServiceError('Sprint not found', 'SPRINT_NOT_FOUND', 404);
+    }
+    if (sprint.board.type !== 'SCRUM') {
+      throw new SprintServiceError('Board is not a SCRUM board', 'NOT_SCRUM_BOARD', 400);
+    }
+    if (sprint.status !== SprintStatus.PLANNED) {
+      throw new SprintServiceError('Only planned sprints can be started', 'SPRINT_NOT_PLANNED', 400);
+    }
+
+    const otherActive = await tx.sprint.findFirst({
+      where: { boardId: sprint.boardId, status: SprintStatus.ACTIVE, id: { not: sprintId } },
+    });
+    if (otherActive) {
+      throw new SprintServiceError(
+        'Another sprint is already active on this board',
+        'ACTIVE_SPRINT_EXISTS',
+        409,
+      );
+    }
+
+    const members = await tx.sprintActivity.findMany({
+      where: { sprintId, removedAt: null },
+      select: { id: true, activityId: true },
+    });
+    const points = await getStoryPointsForActivities(members.map((m) => m.activityId));
+
+    for (const member of members) {
+      await tx.sprintActivity.update({
+        where: { id: member.id },
+        data: {
+          committedAtStart: true,
+          addedAfterStart: false,
+          storyPointsSnapshot: points.get(member.activityId) ?? 0,
+        },
+      });
+    }
+
+    const now = new Date();
+    const updated = await tx.sprint.update({
+      where: { id: sprintId },
+      data: {
+        status: SprintStatus.ACTIVE,
+        startedAt: now,
+        startDate: input?.startDate ? new Date(input.startDate) : sprint.startDate ?? now,
+        endDate: input?.endDate ? new Date(input.endDate) : sprint.endDate,
+      },
+    });
+    return sprintToJson(updated);
+  });
+}
+
+export async function listBacklogActivities(boardId: string) {
+  const board = await loadBoardOrThrow(boardId);
+  const reserved = await reservedActivityIdsForBoard(boardId);
+  const reservedIds = Array.from(reserved);
+
+  const rows = await prisma.activity.findMany({
+    where: {
+      workspaceId: board.workspaceId,
+      ...(reservedIds.length > 0 ? { id: { notIn: reservedIds } } : {}),
+    },
+    select: SPRINT_ACTIVITY_LIST_SELECT,
+    orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
+    take: 5000,
+  });
+
+  return enrichActivities(rows as SprintActivityListRow[]);
+}
+
+export async function listSprintActivities(sprintId: string) {
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+
+  const memberships = await prisma.sprintActivity.findMany({
+    where: { sprintId, removedAt: null },
+    orderBy: { addedAt: 'asc' },
+    include: {
+      activity: { select: SPRINT_ACTIVITY_LIST_SELECT },
+    },
+  });
+
+  const points = await getStoryPointsForActivities(memberships.map((m) => m.activityId));
+
+  return memberships.map((m) => {
+    const row = m.activity as SprintActivityListRow;
+    const livePoints = points.get(row.id) ?? 0;
+    return activityToSprintDto(row, livePoints, {
+      committedAtStart: m.committedAtStart,
+      addedAfterStart: m.addedAfterStart,
+      storyPointsSnapshot: m.storyPointsSnapshot,
+    });
+  });
+}
+
+export async function addActivitiesToSprint(sprintId: string, activityIds: string[]) {
+  const uniqueIds = [...new Set(activityIds.filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    throw new SprintServiceError('activityIds is required', 'VALIDATION_ERROR', 400);
+  }
+
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (sprint.status === SprintStatus.COMPLETED) {
+    throw new SprintServiceError('Cannot add activities to a completed sprint', 'SPRINT_COMPLETED', 400);
+  }
+
+  await assertActivitiesInWorkspace(sprint.board.workspaceId, uniqueIds);
+  await assertNotInOtherOpenSprint(sprint.boardId, uniqueIds, sprintId);
+
+  const isActive = sprint.status === SprintStatus.ACTIVE;
+  const points = isActive ? await getStoryPointsForActivities(uniqueIds) : new Map<string, number>();
+
+  await prisma.$transaction(async (tx) => {
+    for (const activityId of uniqueIds) {
+      const existing = await tx.sprintActivity.findUnique({
+        where: { sprintId_activityId: { sprintId, activityId } },
+      });
+
+      if (existing && existing.removedAt === null) {
+        continue;
+      }
+
+      if (existing?.removedAt) {
+        await tx.sprintActivity.update({
+          where: { id: existing.id },
+          data: {
+            removedAt: null,
+            addedAt: new Date(),
+            committedAtStart: false,
+            addedAfterStart: isActive,
+            storyPointsSnapshot: isActive ? (points.get(activityId) ?? 0) : null,
+            completedAt: null,
+          },
+        });
+        continue;
+      }
+
+      await tx.sprintActivity.create({
+        data: {
+          sprintId,
+          activityId,
+          committedAtStart: false,
+          addedAfterStart: isActive,
+          storyPointsSnapshot: isActive ? (points.get(activityId) ?? 0) : null,
+        },
+      });
+    }
+  });
+
+  return listSprintActivities(sprintId);
+}
+
+export async function removeActivityFromSprint(sprintId: string, activityId: string) {
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (sprint.status === SprintStatus.COMPLETED) {
+    throw new SprintServiceError('Cannot remove from a completed sprint', 'SPRINT_COMPLETED', 400);
+  }
+
+  const row = await prisma.sprintActivity.findUnique({
+    where: { sprintId_activityId: { sprintId, activityId } },
+  });
+  if (!row || row.removedAt) {
+    throw new SprintServiceError('Activity is not in this sprint', 'MEMBERSHIP_NOT_FOUND', 404);
+  }
+
+  await prisma.sprintActivity.update({
+    where: { id: row.id },
+    data: { removedAt: new Date() },
+  });
+}
+
+export async function removeActivitiesBulk(sprintId: string, activityIds: string[]) {
+  const uniqueIds = [...new Set(activityIds.filter(Boolean))];
+  if (uniqueIds.length === 0) {
+    throw new SprintServiceError('activityIds is required', 'VALIDATION_ERROR', 400);
+  }
+
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (sprint.status === SprintStatus.COMPLETED) {
+    throw new SprintServiceError('Cannot remove from a completed sprint', 'SPRINT_COMPLETED', 400);
+  }
+
+  await prisma.sprintActivity.updateMany({
+    where: {
+      sprintId,
+      activityId: { in: uniqueIds },
+      removedAt: null,
+    },
+    data: { removedAt: new Date() },
+  });
+}
+
+export function getBoardWorkspaceIdFromSprint(sprint: { board: { workspaceId: string } }) {
+  return sprint.board.workspaceId;
+}

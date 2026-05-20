@@ -43,6 +43,7 @@ model User {
   domainEventsAsActor     DomainEvent[]             @relation("DomainEventActor")
   drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
   onboardingProfile       UserOnboardingProfile?
+  sprintsCreated          Sprint[]                 @relation("SprintCreatedBy")
 }
 
 model UserPreference {
@@ -337,6 +338,7 @@ model Board {
   columns              BoardColumn[]
   columnStatusMappings BoardColumnStatusMapping[]
   domainEvents          DomainEvent[]
+  sprints               Sprint[]
 
   @@index([workspaceId])
   @@index([workspaceId, type])
@@ -690,6 +692,7 @@ model Activity {
   events          ActivityEvent[]
   fieldValues     ActivityFieldValue[]
   domainEvents    DomainEvent[]
+  sprintActivities SprintActivity[]
   /// NG-099: stable key from onboarding task catalog for dedupe / replay (nullable for non-onboarding rows).
   onboardingCatalogKey      String?
   onboardingCatalogVersion  Int?
@@ -1192,4 +1195,69 @@ enum NotificationJobStatus {
 
 enum NotificationJobType {
   EMAIL_DELIVERY
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+}
+
+model Sprint {
+  id          String       @id @default(uuid())
+  boardId     String
+  name        String
+  goal        String?
+  status      SprintStatus @default(PLANNED)
+  startDate   DateTime?
+  endDate     DateTime?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdById String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  board      Board             @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy  User?             @relation("SprintCreatedBy", fields: [createdById], references: [id])
+  activities SprintActivity[]
+  retroCards SprintRetroCard[]
+
+  @@index([boardId, status])
+  @@index([boardId, startDate])
+  @@index([status])
+}
+
+model SprintActivity {
+  id                  String    @id @default(uuid())
+  sprintId            String
+  activityId          String
+  committedAtStart    Boolean   @default(false)
+  addedAfterStart     Boolean   @default(false)
+  addedAt             DateTime  @default(now())
+  removedAt           DateTime?
+  completedAt         DateTime?
+  storyPointsSnapshot Float?
+
+  sprint   Sprint   @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([sprintId, activityId])
+  @@index([activityId])
+  @@index([sprintId, committedAtStart])
+  @@index([sprintId, addedAfterStart])
+}
+
+model SprintRetroCard {
+  id          String   @id @default(uuid())
+  sprintId    String
+  columnKey   String
+  content     String
+  isAnonymous Boolean  @default(true)
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sprint Sprint @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+
+  @@index([sprintId, columnKey])
 }

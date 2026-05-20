@@ -8,6 +8,7 @@ erDiagram
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
+  ACTIVITY ||--o{ SPRINT_ACTIVITY : "sprint membership (NG-501)"
   ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
@@ -20,6 +21,18 @@ erDiagram
   FIELD_OPTION ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "options"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_USER_VALUE : "selected users"
   USER ||--o{ ACTIVITY_FIELD_USER_VALUE : "users"
+
+  SPRINT_ACTIVITY {
+    string id
+    string sprintId
+    string activityId
+    boolean committedAtStart
+    boolean addedAfterStart
+    datetime addedAt
+    datetime removedAt
+    datetime completedAt
+    float storyPointsSnapshot
+  }
 
   %% Core entity (detailed)
   ACTIVITY {

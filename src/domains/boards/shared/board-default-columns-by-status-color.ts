@@ -25,18 +25,35 @@ type ColumnDef = {
   color?: string | null;
 };
 
+function bucketDefaultColor(bucket: StatusColorBucket): string {
+  switch (bucket) {
+    case 'gray':
+      return '#E4E7EC';
+    case 'blue':
+      return '#BFDBFE';
+    case 'purple':
+      return '#E9D5FF';
+    case 'red':
+      return '#FECACA';
+    case 'green':
+      return '#D5E8D4';
+    default:
+      return '#E4E7EC';
+  }
+}
+
 const SCRUM_COLUMN_DEFS: ColumnDef[] = [
-  { name: 'To Do', bucket: 'gray' },
-  { name: 'In Progress', bucket: 'blue' },
-  { name: 'In Review', bucket: 'purple' },
+  { name: 'To Do', bucket: 'gray', color: '#E4E7EC' },
+  { name: 'In Progress', bucket: 'blue', color: '#BFDBFE' },
+  { name: 'In Review', bucket: 'purple', color: '#E9D5FF' },
   { name: 'Done', bucket: 'green', color: '#D5E8D4' },
 ];
 
 const KANBAN_COLUMN_DEFS: ColumnDef[] = [
-  { name: 'To Do', bucket: 'gray' },
-  { name: 'In Progress', bucket: 'blue' },
-  { name: 'In Review', bucket: 'purple' },
-  { name: 'Blocked', bucket: 'red' },
+  { name: 'To Do', bucket: 'gray', color: '#E4E7EC' },
+  { name: 'In Progress', bucket: 'blue', color: '#BFDBFE' },
+  { name: 'In Review', bucket: 'purple', color: '#E9D5FF' },
+  { name: 'Blocked', bucket: 'red', color: '#FECACA' },
   { name: 'Done', bucket: 'green', color: '#D5E8D4' },
 ];
 
@@ -76,7 +93,7 @@ export async function createDefaultBoardColumnsByStatusColor(
       name: def.name,
       orderIndex: order++,
       statusIds: statusIdsForCol,
-      color: def.color ?? null,
+      color: def.color ?? bucketDefaultColor(def.bucket),
     });
   }
 }
