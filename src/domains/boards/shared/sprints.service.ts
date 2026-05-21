@@ -6,6 +6,12 @@ import {
 import prisma from '../../../platform/persistence/prisma.js';
 import { getStoryPointsForActivities } from '../../activities/shared/story-points.service.js';
 import {
+  emitActivityAddedToSprint,
+  emitActivityRemovedFromSprint,
+  emitSprintCompleted,
+  emitSprintStarted,
+} from '../../notifications/sprint-notification-emitters.js';
+import {
   SPRINT_ACTIVITY_LIST_SELECT,
   activityToSprintDto,
   type SprintActivityListRow,
@@ -79,6 +85,59 @@ async function reservedActivityIdsForBoard(boardId: string): Promise<Set<string>
     select: { activityId: true },
   });
   return new Set(rows.map((r) => r.activityId));
+}
+
+/** Activities that must not appear in sprint backlog (open sprint membership + done in completed sprint). */
+async function backlogExcludedActivityIdsForBoard(boardId: string): Promise<Set<string>> {
+  const openSprintIds = await reservedActivityIdsForBoard(boardId);
+
+  const doneInCompletedSprint = await prisma.sprintActivity.findMany({
+    where: {
+      removedAt: null,
+      sprint: { boardId, status: SprintStatus.COMPLETED },
+      OR: [
+        { completedAt: { not: null } },
+        { activity: { completedAt: { not: null } } },
+        { activity: { currentStatus: { category: ActivityStatusCategory.DONE } } },
+      ],
+    },
+    select: { activityId: true },
+  });
+
+  for (const row of doneInCompletedSprint) {
+    openSprintIds.add(row.activityId);
+  }
+  return openSprintIds;
+}
+
+export async function getActivitySprintOnBoard(activityId: string, boardId: string) {
+  await loadBoardOrThrow(boardId);
+  const memberships = await prisma.sprintActivity.findMany({
+    where: {
+      activityId,
+      removedAt: null,
+      sprint: { boardId },
+    },
+    select: {
+      sprint: {
+        select: { id: true, name: true, status: true, goal: true },
+      },
+    },
+  });
+  if (memberships.length === 0) return null;
+  const statusRank: Record<SprintStatus, number> = {
+    [SprintStatus.ACTIVE]: 0,
+    [SprintStatus.PLANNED]: 1,
+    [SprintStatus.COMPLETED]: 2,
+  };
+  memberships.sort((a, b) => statusRank[a.sprint.status] - statusRank[b.sprint.status]);
+  const membership = memberships[0];
+  return {
+    sprintId: membership.sprint.id,
+    sprintName: membership.sprint.name,
+    sprintStatus: membership.sprint.status,
+    sprintGoal: membership.sprint.goal,
+  };
 }
 
 async function assertActivitiesInWorkspace(workspaceId: string, activityIds: string[]) {
@@ -186,11 +245,12 @@ export async function updateSprint(
 export async function startSprint(
   sprintId: string,
   input?: { startDate?: string | null; endDate?: string | null },
+  actorUserId?: string,
 ) {
   return prisma.$transaction(async (tx) => {
     const sprint = await tx.sprint.findUnique({
       where: { id: sprintId },
-      include: { board: true },
+      include: { board: { select: { id: true, workspaceId: true, type: true } } },
     });
     if (!sprint) {
       throw new SprintServiceError('Sprint not found', 'SPRINT_NOT_FOUND', 404);
@@ -240,13 +300,22 @@ export async function startSprint(
         endDate: input?.endDate ? new Date(input.endDate) : sprint.endDate,
       },
     });
+    if (actorUserId) {
+      await emitSprintStarted(tx, {
+        sprintId: updated.id,
+        boardId: sprint.boardId,
+        workspaceId: sprint.board.workspaceId,
+        sprintName: updated.name,
+        actorUserId,
+      });
+    }
     return sprintToJson(updated);
   });
 }
 
 export async function listBacklogActivities(boardId: string) {
   const board = await loadBoardOrThrow(boardId);
-  const reserved = await reservedActivityIdsForBoard(boardId);
+  const reserved = await backlogExcludedActivityIdsForBoard(boardId);
   const reservedIds = Array.from(reserved);
 
   const rows = await prisma.activity.findMany({
@@ -262,11 +331,24 @@ export async function listBacklogActivities(boardId: string) {
   return enrichActivities(rows as SprintActivityListRow[]);
 }
 
-export async function listSprintActivities(sprintId: string) {
+function isActivityDoneForMetrics(activity: {
+  completedAt: Date | null;
+  currentStatus: { category: string };
+}): boolean {
+  return activity.currentStatus.category === 'DONE' || activity.completedAt != null;
+}
+
+async function listSprintActivityDtos(
+  sprintId: string,
+  options: { includeRemovedMemberships: boolean },
+) {
   const sprint = await loadSprintWithBoardOrThrow(sprintId);
 
   const memberships = await prisma.sprintActivity.findMany({
-    where: { sprintId, removedAt: null },
+    where:
+      options.includeRemovedMemberships && sprint.status === SprintStatus.COMPLETED
+        ? { sprintId }
+        : { sprintId, removedAt: null },
     orderBy: { addedAt: 'asc' },
     include: {
       activity: { select: SPRINT_ACTIVITY_LIST_SELECT },
@@ -278,15 +360,30 @@ export async function listSprintActivities(sprintId: string) {
   return memberships.map((m) => {
     const row = m.activity as SprintActivityListRow;
     const livePoints = points.get(row.id) ?? 0;
-    return activityToSprintDto(row, livePoints, {
+    const dto = activityToSprintDto(row, livePoints, {
       committedAtStart: m.committedAtStart,
       addedAfterStart: m.addedAfterStart,
       storyPointsSnapshot: m.storyPointsSnapshot,
     });
+    const doneInSprint = isActivityDoneForMetrics(m.activity) || m.completedAt != null;
+    return { ...dto, doneInSprint };
   });
 }
 
-export async function addActivitiesToSprint(sprintId: string, activityIds: string[]) {
+export async function listSprintActivities(sprintId: string) {
+  return listSprintActivityDtos(sprintId, { includeRemovedMemberships: false });
+}
+
+/** Metrics expand: full sprint scope for COMPLETED (includes rolled-out rows). */
+export async function listSprintActivitiesHistorical(sprintId: string) {
+  return listSprintActivityDtos(sprintId, { includeRemovedMemberships: true });
+}
+
+export async function addActivitiesToSprint(
+  sprintId: string,
+  activityIds: string[],
+  actorUserId?: string,
+) {
   const uniqueIds = [...new Set(activityIds.filter(Boolean))];
   if (uniqueIds.length === 0) {
     throw new SprintServiceError('activityIds is required', 'VALIDATION_ERROR', 400);
@@ -303,6 +400,12 @@ export async function addActivitiesToSprint(sprintId: string, activityIds: strin
   const isActive = sprint.status === SprintStatus.ACTIVE;
   const points = isActive ? await getStoryPointsForActivities(uniqueIds) : new Map<string, number>();
 
+  const activityKeys = await prisma.activity.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, key: true },
+  });
+  const keyById = new Map(activityKeys.map((a) => [a.id, a.key]));
+
   await prisma.$transaction(async (tx) => {
     for (const activityId of uniqueIds) {
       const existing = await tx.sprintActivity.findUnique({
@@ -313,6 +416,7 @@ export async function addActivitiesToSprint(sprintId: string, activityIds: strin
         continue;
       }
 
+      let added = false;
       if (existing?.removedAt) {
         await tx.sprintActivity.update({
           where: { id: existing.id },
@@ -325,25 +429,42 @@ export async function addActivitiesToSprint(sprintId: string, activityIds: strin
             completedAt: null,
           },
         });
-        continue;
+        added = true;
+      } else {
+        await tx.sprintActivity.create({
+          data: {
+            sprintId,
+            activityId,
+            committedAtStart: false,
+            addedAfterStart: isActive,
+            storyPointsSnapshot: isActive ? (points.get(activityId) ?? 0) : null,
+          },
+        });
+        added = true;
       }
 
-      await tx.sprintActivity.create({
-        data: {
-          sprintId,
+      if (added && actorUserId) {
+        await emitActivityAddedToSprint(tx, {
+          sprintId: sprint.id,
+          boardId: sprint.boardId,
+          workspaceId: sprint.board.workspaceId,
+          sprintName: sprint.name,
+          actorUserId,
           activityId,
-          committedAtStart: false,
-          addedAfterStart: isActive,
-          storyPointsSnapshot: isActive ? (points.get(activityId) ?? 0) : null,
-        },
-      });
+          activityKey: keyById.get(activityId) ?? activityId,
+        });
+      }
     }
   });
 
   return listSprintActivities(sprintId);
 }
 
-export async function removeActivityFromSprint(sprintId: string, activityId: string) {
+export async function removeActivityFromSprint(
+  sprintId: string,
+  activityId: string,
+  actorUserId?: string,
+) {
   const sprint = await loadSprintWithBoardOrThrow(sprintId);
   if (sprint.status === SprintStatus.COMPLETED) {
     throw new SprintServiceError('Cannot remove from a completed sprint', 'SPRINT_COMPLETED', 400);
@@ -356,13 +477,35 @@ export async function removeActivityFromSprint(sprintId: string, activityId: str
     throw new SprintServiceError('Activity is not in this sprint', 'MEMBERSHIP_NOT_FOUND', 404);
   }
 
-  await prisma.sprintActivity.update({
-    where: { id: row.id },
-    data: { removedAt: new Date() },
+  const activity = await prisma.activity.findUnique({
+    where: { id: activityId },
+    select: { key: true },
+  });
+
+  await prisma.$transaction(async (tx) => {
+    await tx.sprintActivity.update({
+      where: { id: row.id },
+      data: { removedAt: new Date() },
+    });
+    if (actorUserId) {
+      await emitActivityRemovedFromSprint(tx, {
+        sprintId: sprint.id,
+        boardId: sprint.boardId,
+        workspaceId: sprint.board.workspaceId,
+        sprintName: sprint.name,
+        actorUserId,
+        activityId,
+        activityKey: activity?.key ?? activityId,
+      });
+    }
   });
 }
 
-export async function removeActivitiesBulk(sprintId: string, activityIds: string[]) {
+export async function removeActivitiesBulk(
+  sprintId: string,
+  activityIds: string[],
+  actorUserId?: string,
+) {
   const uniqueIds = [...new Set(activityIds.filter(Boolean))];
   if (uniqueIds.length === 0) {
     throw new SprintServiceError('activityIds is required', 'VALIDATION_ERROR', 400);
@@ -373,13 +516,33 @@ export async function removeActivitiesBulk(sprintId: string, activityIds: string
     throw new SprintServiceError('Cannot remove from a completed sprint', 'SPRINT_COMPLETED', 400);
   }
 
-  await prisma.sprintActivity.updateMany({
-    where: {
-      sprintId,
-      activityId: { in: uniqueIds },
-      removedAt: null,
-    },
-    data: { removedAt: new Date() },
+  const activityKeys = await prisma.activity.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, key: true },
+  });
+
+  await prisma.$transaction(async (tx) => {
+    await tx.sprintActivity.updateMany({
+      where: {
+        sprintId,
+        activityId: { in: uniqueIds },
+        removedAt: null,
+      },
+      data: { removedAt: new Date() },
+    });
+    if (actorUserId) {
+      for (const a of activityKeys) {
+        await emitActivityRemovedFromSprint(tx, {
+          sprintId: sprint.id,
+          boardId: sprint.boardId,
+          workspaceId: sprint.board.workspaceId,
+          sprintName: sprint.name,
+          actorUserId,
+          activityId: a.id,
+          activityKey: a.key,
+        });
+      }
+    }
   });
 }
 
@@ -495,7 +658,7 @@ async function addActivityToSprintTx(
   });
 }
 
-export async function completeSprint(sprintId: string, rolloverTarget: RolloverTarget) {
+export async function completeSprint(sprintId: string, rolloverTarget: RolloverTarget, actorUserId?: string) {
   return prisma.$transaction(async (tx) => {
     const sprint = await tx.sprint.findUnique({
       where: { id: sprintId },
@@ -581,6 +744,16 @@ export async function completeSprint(sprintId: string, rolloverTarget: RolloverT
 
     await ensurePlannedSprintAfterClose(tx, sprint.boardId, sprint.board.name, sprint.name);
 
+    if (actorUserId) {
+      await emitSprintCompleted(tx, {
+        sprintId: updated.id,
+        boardId: sprint.boardId,
+        workspaceId: sprint.board.workspaceId,
+        sprintName: updated.name,
+        actorUserId,
+      });
+    }
+
     return {
       sprint: sprintToJson(updated),
       rolloverTarget,
@@ -592,6 +765,7 @@ export async function completeSprint(sprintId: string, rolloverTarget: RolloverT
 export async function completeSprintWithReview(
   sprintId: string,
   rolloverTarget: RolloverTarget,
+  actorUserId?: string,
 ) {
-  return completeSprint(sprintId, rolloverTarget);
+  return completeSprint(sprintId, rolloverTarget, actorUserId);
 }

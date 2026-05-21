@@ -9,6 +9,7 @@ import {
   listRetroCards,
   updateRetroCard,
 } from '../shared/sprint-retro.service.js';
+import { getSprintMetrics } from '../shared/sprint-metrics.service.js';
 import {
   SprintServiceError,
   addActivitiesToSprint,
@@ -16,6 +17,7 @@ import {
   completeSprintWithReview,
   getBoardWorkspaceIdFromSprint,
   listSprintActivities,
+  listSprintActivitiesHistorical,
   removeActivitiesBulk,
   removeActivityFromSprint,
   startSprint,
@@ -76,13 +78,32 @@ function parseRolloverTarget(body: any): RolloverTarget {
   return 'BACKLOG';
 }
 
+// GET /api/sprints/:sprintId/metrics
+router.get('/:sprintId/metrics', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const metrics = await getSprintMetrics(req.params.sprintId);
+    return res.json(metrics);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Sprint metrics error:', err);
+    res.status(500).json({ error: 'Failed to load sprint metrics' });
+  }
+});
+
 // POST /api/sprints/:sprintId/complete
 router.post('/:sprintId/complete', authenticateToken, async (req: any, res) => {
   try {
     const gate = await assertSprintReadable(req, req.params.sprintId);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    const result = await completeSprint(req.params.sprintId, parseRolloverTarget(req.body));
+    const result = await completeSprint(
+      req.params.sprintId,
+      parseRolloverTarget(req.body),
+      req.user.userId,
+    );
     return res.json(result);
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -97,7 +118,11 @@ router.post('/:sprintId/complete-with-review', authenticateToken, async (req: an
     const gate = await assertSprintReadable(req, req.params.sprintId);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    const result = await completeSprintWithReview(req.params.sprintId, parseRolloverTarget(req.body));
+    const result = await completeSprintWithReview(
+      req.params.sprintId,
+      parseRolloverTarget(req.body),
+      req.user.userId,
+    );
     return res.json(result);
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -204,10 +229,14 @@ router.post('/:sprintId/start', authenticateToken, async (req: any, res) => {
     const gate = await assertSprintReadable(req, req.params.sprintId);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    const sprint = await startSprint(req.params.sprintId, {
-      startDate: req.body?.startDate,
-      endDate: req.body?.endDate,
-    });
+    const sprint = await startSprint(
+      req.params.sprintId,
+      {
+        startDate: req.body?.startDate,
+        endDate: req.body?.endDate,
+      },
+      req.user.userId,
+    );
     return res.json(sprint);
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -222,7 +251,11 @@ router.get('/:sprintId/activities', authenticateToken, async (req: any, res) => 
     const gate = await assertSprintReadable(req, req.params.sprintId);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    const items = await listSprintActivities(req.params.sprintId);
+    const scope = typeof req.query.scope === 'string' ? req.query.scope : '';
+    const items =
+      scope === 'historical'
+        ? await listSprintActivitiesHistorical(req.params.sprintId)
+        : await listSprintActivities(req.params.sprintId);
     return res.json({ items });
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -243,7 +276,7 @@ router.post('/:sprintId/activities', authenticateToken, async (req: any, res) =>
         ? [req.body.activityId]
         : [];
 
-    const items = await addActivitiesToSprint(req.params.sprintId, activityIds);
+    const items = await addActivitiesToSprint(req.params.sprintId, activityIds, req.user.userId);
     return res.status(201).json({ items });
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -259,7 +292,7 @@ router.post('/:sprintId/activities/remove-bulk', authenticateToken, async (req: 
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
     const activityIds: string[] = Array.isArray(req.body?.activityIds) ? req.body.activityIds : [];
-    await removeActivitiesBulk(req.params.sprintId, activityIds);
+    await removeActivitiesBulk(req.params.sprintId, activityIds, req.user.userId);
     return res.json({ success: true });
   } catch (err) {
     if (sendSprintError(res, err)) return;
@@ -274,7 +307,7 @@ router.delete('/:sprintId/activities/:activityId', authenticateToken, async (req
     const gate = await assertSprintReadable(req, req.params.sprintId);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    await removeActivityFromSprint(req.params.sprintId, req.params.activityId);
+    await removeActivityFromSprint(req.params.sprintId, req.params.activityId, req.user.userId);
     return res.json({ success: true });
   } catch (err) {
     if (sendSprintError(res, err)) return;

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { getActivitySprintOnBoard, SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
@@ -659,6 +660,29 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       settings: field.settings,
       uiHint: field.uiHint,
     }));
+
+    const boardIdParam = typeof req.query.boardId === 'string' ? req.query.boardId.trim() : '';
+    if (boardIdParam) {
+      try {
+        const scrumSprint = await getActivitySprintOnBoard(activity.id, boardIdParam);
+        if (scrumSprint) {
+          const sprintFieldIdx = fields.findIndex(
+            (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',
+          );
+          if (sprintFieldIdx >= 0) {
+            fields[sprintFieldIdx] = {
+              ...fields[sprintFieldIdx],
+              value: scrumSprint.sprintName,
+              isEditable: false,
+            };
+          }
+        }
+      } catch (err) {
+        if (!(err instanceof SprintServiceError && err.statusCode === 404)) {
+          throw err;
+        }
+      }
+    }
 
     // Inject Parent value (from Activity.parent relationship) into the PARENT system field if present on screen.
     const parentFieldIdx = fields.findIndex((f: any) => f.fieldKey === 'PARENT');

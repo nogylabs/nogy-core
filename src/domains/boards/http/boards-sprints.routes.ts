@@ -9,6 +9,7 @@ import {
   listBacklogActivities,
   listSprintsForBoard,
 } from '../shared/sprints.service.js';
+import { getBoardSprintMetricsOverview } from '../shared/sprint-metrics.service.js';
 
 const router = Router();
 
@@ -83,6 +84,21 @@ router.post('/:id/sprints', authenticateToken, async (req: any, res) => {
     if (sendSprintError(res, err)) return;
     console.error('Create sprint error:', err);
     res.status(500).json({ error: 'Failed to create sprint' });
+  }
+});
+
+// GET /api/boards/:id/sprint-metrics/overview
+router.get('/:id/sprint-metrics/overview', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertBoardReadable(req, req.params.id);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const overview = await getBoardSprintMetricsOverview(req.params.id);
+    return res.json(overview);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Sprint metrics overview error:', err);
+    res.status(500).json({ error: 'Failed to load sprint metrics overview' });
   }
 });
 

@@ -4,6 +4,7 @@ export const SPRINT_ACTIVITY_LIST_SELECT = {
   key: true,
   summary: true,
   rank: true,
+  completedAt: true,
   createdAt: true,
   updatedAt: true,
   parentId: true,
@@ -46,6 +47,7 @@ export type SprintActivityListRow = {
   key: string;
   summary: string;
   rank: string | null;
+  completedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
   parentId: string | null;
