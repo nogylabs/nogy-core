@@ -91,6 +91,7 @@ export function activityToSprintDto(
     reporter: row.reporter,
     assignee: row.assignee,
     storyPoints,
+    completedAt: row.completedAt?.toISOString() ?? null,
     membership: membership ?? null,
   };
 }

@@ -6,9 +6,13 @@ import prisma from '../../../platform/persistence/prisma.js';
 import {
   SprintServiceError,
   createPlannedSprint,
-  listBacklogActivities,
+  listBacklogActivitiesPage,
   listSprintsForBoard,
 } from '../shared/sprints.service.js';
+import {
+  BACKLOG_DEFAULT_LIMIT,
+  parseSprintListPageQuery,
+} from '../shared/sprint-list-pagination.js';
 import { getBoardSprintMetricsOverview } from '../shared/sprint-metrics.service.js';
 
 const router = Router();
@@ -108,8 +112,9 @@ router.get('/:id/backlog-activities', authenticateToken, async (req: any, res) =
     const gate = await assertBoardReadable(req, req.params.id);
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
-    const activities = await listBacklogActivities(req.params.id);
-    return res.json({ items: activities });
+    const query = parseSprintListPageQuery(req.query, BACKLOG_DEFAULT_LIMIT);
+    const page = await listBacklogActivitiesPage(req.params.id, query);
+    return res.json(page);
   } catch (err) {
     if (sendSprintError(res, err)) return;
     console.error('List backlog activities error:', err);

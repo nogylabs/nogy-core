@@ -18,14 +18,29 @@ import {
   getBoardWorkspaceIdFromSprint,
   listSprintActivities,
   listSprintActivitiesHistorical,
+  listSprintActivitiesPage,
   removeActivitiesBulk,
   removeActivityFromSprint,
   startSprint,
   updateSprint,
   type RolloverTarget,
 } from '../shared/sprints.service.js';
+import {
+  SPRINT_COLUMN_DEFAULT_LIMIT,
+  parseSprintListPageQuery,
+} from '../shared/sprint-list-pagination.js';
 
 const router = Router();
+
+function wantsPaginatedSprintActivitiesQuery(query: Record<string, unknown>): boolean {
+  if (query.scope === 'historical') return false;
+  return (
+    query.limit != null ||
+    query.offset != null ||
+    (typeof query.assigneeIds === 'string' && query.assigneeIds.length > 0) ||
+    (typeof query.search === 'string' && query.search.trim().length > 0)
+  );
+}
 
 function sendAuthz(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {
@@ -252,11 +267,17 @@ router.get('/:sprintId/activities', authenticateToken, async (req: any, res) => 
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
     const scope = typeof req.query.scope === 'string' ? req.query.scope : '';
-    const items =
-      scope === 'historical'
-        ? await listSprintActivitiesHistorical(req.params.sprintId)
-        : await listSprintActivities(req.params.sprintId);
-    return res.json({ items });
+    if (scope === 'historical') {
+      const items = await listSprintActivitiesHistorical(req.params.sprintId);
+      return res.json({ items, total: items.length, limit: items.length, offset: 0, hasMore: false });
+    }
+    if (wantsPaginatedSprintActivitiesQuery(req.query)) {
+      const query = parseSprintListPageQuery(req.query, SPRINT_COLUMN_DEFAULT_LIMIT);
+      const page = await listSprintActivitiesPage(req.params.sprintId, query);
+      return res.json(page);
+    }
+    const items = await listSprintActivities(req.params.sprintId);
+    return res.json({ items, total: items.length, limit: items.length, offset: 0, hasMore: false });
   } catch (err) {
     if (sendSprintError(res, err)) return;
     console.error('List sprint activities error:', err);

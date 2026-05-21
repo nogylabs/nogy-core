@@ -16,6 +16,13 @@ import {
   activityToSprintDto,
   type SprintActivityListRow,
 } from './sprint-activity-select.js';
+import {
+  BACKLOG_DEFAULT_LIMIT,
+  buildPaginatedListResult,
+  parseAssigneeFilterIds,
+  type PaginatedListResult,
+  type SprintListPageQuery,
+} from './sprint-list-pagination.js';
 
 export class SprintServiceError extends Error {
   constructor(
@@ -182,6 +189,77 @@ async function enrichActivities(rows: SprintActivityListRow[]) {
   return rows.map((r) => activityToSprintDto(r, points.get(r.id) ?? 0));
 }
 
+const BACKLOG_ORDER_BY = [
+  { rank: 'asc' as const },
+  { createdAt: 'desc' as const },
+  { id: 'asc' as const },
+];
+
+const SPRINT_MEMBERSHIP_ORDER_BY = [{ addedAt: 'asc' as const }, { id: 'asc' as const }];
+
+function buildActivityListFilterAnd(
+  filters: Pick<SprintListPageQuery, 'search' | 'assigneeIds'>,
+): Prisma.ActivityWhereInput[] {
+  const and: Prisma.ActivityWhereInput[] = [];
+  if (filters.search) {
+    and.push({
+      OR: [
+        { summary: { contains: filters.search, mode: 'insensitive' } },
+        { key: { contains: filters.search, mode: 'insensitive' } },
+      ],
+    });
+  }
+  const { userIds, includeUnassigned } = parseAssigneeFilterIds(filters.assigneeIds);
+  if (userIds.length > 0 || includeUnassigned) {
+    const or: Prisma.ActivityWhereInput[] = [];
+    if (userIds.length > 0) or.push({ assigneeId: { in: userIds } });
+    if (includeUnassigned) or.push({ assigneeId: null });
+    and.push({ OR: or });
+  }
+  return and;
+}
+
+export async function listBacklogActivitiesPage(
+  boardId: string,
+  query: SprintListPageQuery,
+): Promise<PaginatedListResult<Awaited<ReturnType<typeof enrichActivities>>[number]>> {
+  const board = await loadBoardOrThrow(boardId);
+  const reserved = await backlogExcludedActivityIdsForBoard(boardId);
+  const reservedIds = Array.from(reserved);
+
+  const andClauses: Prisma.ActivityWhereInput[] = [
+    { workspaceId: board.workspaceId },
+    ...(reservedIds.length > 0 ? [{ id: { notIn: reservedIds } }] : []),
+    ...buildActivityListFilterAnd(query),
+  ];
+  const where: Prisma.ActivityWhereInput = { AND: andClauses };
+
+  const [total, rows] = await prisma.$transaction([
+    prisma.activity.count({ where }),
+    prisma.activity.findMany({
+      where,
+      select: SPRINT_ACTIVITY_LIST_SELECT,
+      orderBy: BACKLOG_ORDER_BY,
+      skip: query.offset,
+      take: query.limit,
+    }),
+  ]);
+
+  const items = await enrichActivities(rows as SprintActivityListRow[]);
+  return buildPaginatedListResult(items, total, query.limit, query.offset);
+}
+
+/** @deprecated Prefer `listBacklogActivitiesPage`. Kept for callers without pagination. */
+export async function listBacklogActivities(boardId: string) {
+  const page = await listBacklogActivitiesPage(boardId, {
+    limit: BACKLOG_DEFAULT_LIMIT,
+    offset: 0,
+    search: '',
+    assigneeIds: [],
+  });
+  return page.items;
+}
+
 export async function listSprintsForBoard(boardId: string) {
   await loadBoardOrThrow(boardId);
   const sprints = await prisma.sprint.findMany({
@@ -313,24 +391,6 @@ export async function startSprint(
   });
 }
 
-export async function listBacklogActivities(boardId: string) {
-  const board = await loadBoardOrThrow(boardId);
-  const reserved = await backlogExcludedActivityIdsForBoard(boardId);
-  const reservedIds = Array.from(reserved);
-
-  const rows = await prisma.activity.findMany({
-    where: {
-      workspaceId: board.workspaceId,
-      ...(reservedIds.length > 0 ? { id: { notIn: reservedIds } } : {}),
-    },
-    select: SPRINT_ACTIVITY_LIST_SELECT,
-    orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
-    take: 5000,
-  });
-
-  return enrichActivities(rows as SprintActivityListRow[]);
-}
-
 function isActivityDoneForMetrics(activity: {
   completedAt: Date | null;
   currentStatus: { category: string };
@@ -366,12 +426,52 @@ async function listSprintActivityDtos(
       storyPointsSnapshot: m.storyPointsSnapshot,
     });
     const doneInSprint = isActivityDoneForMetrics(m.activity) || m.completedAt != null;
-    return { ...dto, doneInSprint };
+    const completedAt =
+      m.completedAt?.toISOString() ?? dto.completedAt ?? null;
+    return { ...dto, doneInSprint, completedAt };
   });
 }
 
 export async function listSprintActivities(sprintId: string) {
   return listSprintActivityDtos(sprintId, { includeRemovedMemberships: false });
+}
+
+export async function listSprintActivitiesPage(
+  sprintId: string,
+  query: SprintListPageQuery,
+): Promise<PaginatedListResult<Awaited<ReturnType<typeof enrichActivities>>[number]>> {
+  const activityFilters = buildActivityListFilterAnd(query);
+  const membershipWhere: Prisma.SprintActivityWhereInput = {
+    sprintId,
+    removedAt: null,
+    ...(activityFilters.length > 0 ? { activity: { AND: activityFilters } } : {}),
+  };
+
+  const [total, memberships] = await prisma.$transaction([
+    prisma.sprintActivity.count({ where: membershipWhere }),
+    prisma.sprintActivity.findMany({
+      where: membershipWhere,
+      orderBy: SPRINT_MEMBERSHIP_ORDER_BY,
+      skip: query.offset,
+      take: query.limit,
+      include: {
+        activity: { select: SPRINT_ACTIVITY_LIST_SELECT },
+      },
+    }),
+  ]);
+
+  const points = await getStoryPointsForActivities(memberships.map((m) => m.activityId));
+  const items = memberships.map((m) => {
+    const row = m.activity as SprintActivityListRow;
+    const livePoints = points.get(row.id) ?? 0;
+    return activityToSprintDto(row, livePoints, {
+      committedAtStart: m.committedAtStart,
+      addedAfterStart: m.addedAfterStart,
+      storyPointsSnapshot: m.storyPointsSnapshot,
+    });
+  });
+
+  return buildPaginatedListResult(items, total, query.limit, query.offset);
 }
 
 /** Metrics expand: full sprint scope for COMPLETED (includes rolled-out rows). */
