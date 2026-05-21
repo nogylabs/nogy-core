@@ -7,8 +7,13 @@ import { getFrontendBaseUrl } from './platform/email/frontend-url.js';
 import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
 import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
 
-const POLL_MS = Number(process.env.NOTIFICATION_WORKER_POLL_MS || 2000);
+/** Default 60s — email pipeline; override via NOTIFICATION_WORKER_POLL_MS (NG-507). */
+const POLL_MS = Number(process.env.NOTIFICATION_WORKER_POLL_MS || 60_000);
+/** Setup wait uses a shorter interval than job poll. */
+const SETUP_POLL_MS = Number(process.env.NOTIFICATION_WORKER_SETUP_POLL_MS || 30_000);
 const BATCH = Number(process.env.NOTIFICATION_WORKER_BATCH || 10);
+
+let tickInFlight = false;
 
 type PipelineTestPayload = { toEmail?: string };
 
@@ -29,21 +34,54 @@ function logOperatorRunbookLine(context: string): void {
   );
 }
 
-function isFatalPrismaConnectivityError(e: unknown): boolean {
-  if (e instanceof Prisma.PrismaClientInitializationError) {
-    return true;
-  }
-  if (e instanceof Prisma.PrismaClientRustPanicError) {
-    return true;
-  }
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function isDatabaseNotReadyError(e: unknown): boolean {
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
-    return ['P1000', 'P1001', 'P1002', 'P1011', 'P1017'].includes(e.code);
+    return ['P1001', 'P1002', 'P1017'].includes(e.code);
+  }
+  if (e instanceof Prisma.PrismaClientInitializationError) {
+    const msg = e.message.toLowerCase();
+    return (
+      msg.includes("can't reach") ||
+      msg.includes('connection') ||
+      msg.includes('econnrefused') ||
+      msg.includes('timed out')
+    );
   }
   return false;
 }
 
-async function assertWorkerInfrastructure(): Promise<void> {
-  await prisma.$connect();
+function isFatalPrismaConnectivityError(e: unknown): boolean {
+  if (e instanceof Prisma.PrismaClientRustPanicError) {
+    return true;
+  }
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
+    return ['P1000', 'P1011'].includes(e.code);
+  }
+  if (e instanceof Prisma.PrismaClientInitializationError) {
+    return !isDatabaseNotReadyError(e);
+  }
+  return false;
+}
+
+async function waitForDatabaseReady(): Promise<void> {
+  for (;;) {
+    try {
+      await prisma.$connect();
+      return;
+    } catch (e) {
+      if (isDatabaseNotReadyError(e)) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.warn('[notification-worker] database not ready (%s); retrying', message);
+        await sleep(SETUP_POLL_MS);
+        continue;
+      }
+      throw e;
+    }
+  }
 }
 
 async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<EmailDeliveryPayload[]> {
@@ -56,7 +94,7 @@ async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<Email
   return [];
 }
 
-async function materializePendingDomainEvents(): Promise<void> {
+async function materializePendingDomainEvents(): Promise<number> {
   const events = await prisma.domainEvent.findMany({
     where: { dispatchStatus: 'PENDING' },
     orderBy: { createdAt: 'asc' },
@@ -213,6 +251,7 @@ async function materializePendingDomainEvents(): Promise<void> {
       console.error('[notification-worker] materialize failed for domain event', ev.id, e);
     }
   }
+  return events.length;
 }
 
 /** EMAIL_DELIVERY: payload is rendered snapshot (subject/html/text) at enqueue time — NG-200 / NG-096. */
@@ -269,7 +308,7 @@ async function processEmailDeliveryJob(jobId: string, payload: EmailDeliveryPayl
   }
 }
 
-async function processPendingJobs(): Promise<void> {
+async function processPendingJobs(): Promise<number> {
   const now = new Date();
   const jobs = await prisma.notificationJob.findMany({
     where: {
@@ -299,11 +338,37 @@ async function processPendingJobs(): Promise<void> {
         break;
     }
   }
+  return jobs.length;
 }
 
-async function tick(): Promise<void> {
-  await materializePendingDomainEvents();
-  await processPendingJobs();
+async function tick(): Promise<{ eventsBatch: number; jobsBatch: number }> {
+  const eventsBatch = await materializePendingDomainEvents();
+  const jobsBatch = await processPendingJobs();
+  return { eventsBatch, jobsBatch };
+}
+
+async function runTick(): Promise<void> {
+  if (tickInFlight) {
+    return;
+  }
+  tickInFlight = true;
+  const startedAt = Date.now();
+  try {
+    const { eventsBatch, jobsBatch } = await tick();
+    if (eventsBatch > 0 || jobsBatch > 0) {
+      const mem = process.memoryUsage();
+      console.log(
+        '[notification-worker] tick done durationMs=%d eventsBatch=%d jobsBatch=%d rss=%d heapUsed=%d',
+        Date.now() - startedAt,
+        eventsBatch,
+        jobsBatch,
+        mem.rss,
+        mem.heapUsed,
+      );
+    }
+  } finally {
+    tickInFlight = false;
+  }
 }
 
 async function waitForInstanceInitialized(): Promise<void> {
@@ -321,12 +386,12 @@ async function waitForInstanceInitialized(): Promise<void> {
     } catch (e) {
       console.warn('[notification-worker] setup status check failed:', e);
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    await sleep(SETUP_POLL_MS);
   }
 }
 
 async function main(): Promise<void> {
-  await assertWorkerInfrastructure();
+  await waitForDatabaseReady();
   await waitForInstanceInitialized();
   const smtpReady = await isInstanceSmtpOutboundReady();
   if (!smtpReady) {
@@ -338,7 +403,7 @@ async function main(): Promise<void> {
   console.log('[notification-worker] starting (poll ms=%s batch=%s)', POLL_MS, BATCH);
   for (;;) {
     try {
-      await tick();
+      await runTick();
     } catch (e) {
       console.error('[notification-worker] tick error', e);
       if (isFatalPrismaConnectivityError(e)) {
@@ -346,7 +411,7 @@ async function main(): Promise<void> {
         process.exit(1);
       }
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    await sleep(POLL_MS);
   }
 }
 
