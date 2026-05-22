@@ -1,6 +1,7 @@
 import { StoredFileOwnerType, StoredFileKind } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
+import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
 import { allocateUniquePageSlug } from '../wiki-slug.js';
 import type { WikiPageDto, WikiReorderItem, WikiTreeNodeDto } from '../wiki.types.js';
 import {
@@ -41,7 +42,7 @@ function validateTitle(title: string): string {
 }
 
 function validateMarkdown(content: string | undefined): string {
-  const body = content ?? '';
+  const body = normalizeWikiMarkdown(content ?? '');
   const bytes = Buffer.byteLength(body, 'utf8');
   if (bytes > WIKI_MAX_MARKDOWN_BYTES) {
     throw new WikiValidationError('Content exceeds 1 MiB limit', 413);
