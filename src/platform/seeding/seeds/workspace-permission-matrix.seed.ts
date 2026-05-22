@@ -19,6 +19,9 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
   MANAGE_MEMBERS: { MANAGER: true },
   MANAGE_BOARDS: { MANAGER: true },
   CONFIGURE_WORKSPACE: { MANAGER: true },
+  VIEW_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
+  EDIT_WIKI: { MEMBER: true, MANAGER: true },
+  MANAGE_WIKI: { MANAGER: true },
 };
 
 const ROLES: WorkspaceRole[] = ['GUEST', 'MEMBER', 'MANAGER'];

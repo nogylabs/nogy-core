@@ -1,0 +1,163 @@
+erDiagram
+  %% =========================
+  %% Wiki Relationships (NG-511 / NGF-043)
+  %% WIKI_COMMENT: ERD placeholder — MVP1 out of scope (no NG-511 migration)
+  %% =========================
+
+  WORKSPACE ||--o{ WIKI_SPACE : "has wiki spaces"
+
+  WIKI_SPACE ||--o{ WIKI_PAGE : "contains pages"
+
+  WIKI_PAGE ||--o{ WIKI_PAGE : "children"
+
+  WIKI_PAGE ||--o{ WIKI_COMMENT : "has comments"
+
+  WIKI_PAGE o|..o{ STORED_FILE_LINK : "attachments (kind=WIKI_ATTACHMENT)"
+
+  USER ||--o{ WIKI_PAGE : "created by"
+  USER ||--o{ WIKI_PAGE : "updated by"
+
+  USER ||--o{ WIKI_COMMENT : "authored comments"
+
+  USER ||--o{ STORED_FILE : "uploaded files"
+
+  STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
+
+  %% =========================
+  %% Core Wiki Entities
+  %% =========================
+
+  WIKI_SPACE {
+    string id
+
+    %% FK -> WORKSPACE.id
+    string workspaceId
+
+    %% Human readable wiki name
+    string name
+
+    %% URL-friendly identifier
+    string slug
+
+    %% MVP1: one default wiki per workspace
+    boolean isDefault
+
+    %% Future shared/global wiki support
+    boolean isShared
+
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
+  WIKI_PAGE {
+    string id
+
+    %% FK -> WIKI_SPACE.id
+    string wikiSpaceId
+
+    %% FK -> WIKI_PAGE.id (nullable)
+    string parentPageId
+
+    %% URL cosmetic only
+    string slug
+
+    string title
+
+    %% canonical storage format
+    string contentMarkdown
+
+    %% optimistic concurrency
+    int versionNumber
+
+    %% tree ordering
+    int sortOrder
+
+    %% FK -> USER.id
+    string createdByUserId
+
+    %% FK -> USER.id
+    string updatedByUserId
+
+    datetime createdAt
+    datetime updatedAt
+
+    %% soft delete support
+    datetime deletedAt
+  }
+
+  WIKI_COMMENT {
+    string id
+
+    %% FK -> WIKI_PAGE.id
+    string wikiPageId
+
+    %% FK -> USER.id
+    string authorId
+
+    %% markdown/plain text
+    string body
+
+    datetime createdAt
+    datetime updatedAt
+
+    %% soft delete
+    datetime deletedAt
+  }
+
+  %% =========================
+  %% Shared Storage Entities
+  %% =========================
+
+  STORED_FILE {
+    string id
+
+    string originalFileName
+
+    string mimeType
+
+    int sizeBytes
+
+    %% storage-manager key/path
+    string storageKey
+
+    string checksumSha256
+
+    %% FK -> USER.id
+    string uploadedByUserId
+
+    datetime deletedAt
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  STORED_FILE_LINK {
+    string id
+
+    %% FK -> STORED_FILE.id
+    string fileId
+
+    %% WIKI_PAGE
+    string ownerType
+
+    %% FK -> owner entity
+    string ownerId
+
+    %% ATTACHMENT IMAGE COVER
+    string kind
+
+    int position
+
+    boolean isPrimary
+
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% =========================
+  %% Reference-only Entities
+  %% =========================
+
+  WORKSPACE {}
+
+  USER {}

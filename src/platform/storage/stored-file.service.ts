@@ -4,7 +4,8 @@ import prisma from '../persistence/prisma.js';
 import {
   createActivityAttachmentStorageKey,
   createPartitionedStorageKey,
-  createPersonalAvatarStorageKey,
+  createUserAvatarStorageKey,
+  createWikiAttachmentStorageKey,
   getStorageAdapter,
 } from './storage.service.js';
 
@@ -23,20 +24,32 @@ export async function createStoredFile(params: {
   originalFileName: string;
   mimeType: string;
   uploadedByUserId: string;
-  /** When set (e.g. user avatar), writes under `personal/avatars/…` without hashed fanout. */
+  /** When set, writes under `users/avatars/…` (NG-511). */
+  userAvatarUserId?: string;
+  /** @deprecated Use userAvatarUserId — kept for callers not yet migrated. */
   personalAvatarUserId?: string;
   /** Activity attachment blobs under `activities/attachments/aa/bb/…`. */
   activityAttachment?: boolean;
+  /** Wiki page attachment under `wiki/attachments/{workspaceId}/{wikiPageId}/…`. */
+  wikiAttachment?: { workspaceId: string; wikiPageId: string };
 }): Promise<{ id: string; storageKey: string }> {
-  if (params.personalAvatarUserId && params.activityAttachment) {
-    throw new Error('createStoredFile: personalAvatarUserId and activityAttachment are mutually exclusive');
+  const avatarUserId = params.userAvatarUserId ?? params.personalAvatarUserId;
+  const flags = [avatarUserId, params.activityAttachment, params.wikiAttachment].filter(Boolean);
+  if (flags.length > 1) {
+    throw new Error('createStoredFile: only one storage profile may be set');
   }
   const id = randomUUID();
-  const storageKey = params.personalAvatarUserId
-    ? createPersonalAvatarStorageKey(params.personalAvatarUserId, id, params.mimeType)
+  const storageKey = avatarUserId
+    ? createUserAvatarStorageKey(avatarUserId, id, params.mimeType)
     : params.activityAttachment
       ? createActivityAttachmentStorageKey(id)
-      : createPartitionedStorageKey(id);
+      : params.wikiAttachment
+        ? createWikiAttachmentStorageKey(
+            params.wikiAttachment.workspaceId,
+            params.wikiAttachment.wikiPageId,
+            id
+          )
+        : createPartitionedStorageKey(id);
   const adapter = getStorageAdapter();
 
   await adapter.putObject(storageKey, params.payload, params.mimeType);

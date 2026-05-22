@@ -15,6 +15,10 @@ const PERMISSIONS: { code: string; label: string; category: string }[] = [
   { code: 'MANAGE_MEMBERS', label: 'Manage members', category: 'workspace' },
   { code: 'MANAGE_BOARDS', label: 'Manage boards', category: 'workspace' },
   { code: 'CONFIGURE_WORKSPACE', label: 'Configure workspace', category: 'workspace' },
+  // Wiki (NGF-043 / NG-511)
+  { code: 'VIEW_WIKI', label: 'View wiki', category: 'wiki' },
+  { code: 'EDIT_WIKI', label: 'Edit wiki pages', category: 'wiki' },
+  { code: 'MANAGE_WIKI', label: 'Manage wiki tree', category: 'wiki' },
 ];
 
 export async function seedPermissionsCatalog(): Promise<void> {
