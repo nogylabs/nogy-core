@@ -13,6 +13,9 @@ import {
 
 const MS_PER_DAY = 86400000;
 
+/** NG-508 — cap in-memory insights cohort (unbounded findMany was a POC memory risk). */
+const INSIGHTS_MAX_ACTIVITIES = 10_000;
+
 function utcDayKey(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
@@ -118,8 +121,17 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
 
   const aggregationTimezone = instanceTz?.defaultTimezone || 'UTC';
 
+  const activityTotal = await prisma.activity.count({ where: { workspaceId } });
+  if (activityTotal > INSIGHTS_MAX_ACTIVITIES) {
+    warnings.push(
+      `Insights computed on ${INSIGHTS_MAX_ACTIVITIES} most recently updated activities (${activityTotal} total in workspace).`,
+    );
+  }
+
   const activities = await prisma.activity.findMany({
     where: { workspaceId },
+    orderBy: { updatedAt: 'desc' },
+    take: INSIGHTS_MAX_ACTIVITIES,
     select: {
       id: true,
       key: true,

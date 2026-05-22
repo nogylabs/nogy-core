@@ -5,6 +5,7 @@ import { getCurrentBootstrapPhase } from './bootstrap-runner.js';
 import type { SetupLifecycleState, SetupStatusPayload } from './setup-lifecycle.js';
 import { testDatabaseConnection } from './prisma-for-url.js';
 import { isDatabaseSchemaMigrated } from './schema-ready.js';
+import { invalidateSetupStatusCache, setSteadyHealthSnapshot } from './setup-status-cache.js';
 
 let lastDbError: string | null = null;
 let recoveryMode = false;
@@ -13,13 +14,15 @@ export function setRecoveryMode(enabled: boolean, message?: string): void {
   recoveryMode = enabled;
   if (message) lastDbError = message;
   if (!enabled) lastDbError = null;
+  invalidateSetupStatusCache();
 }
 
 export function clearRecoveryMode(): void {
   setRecoveryMode(false);
 }
 
-export async function getSetupStatus(): Promise<SetupStatusPayload> {
+/** NG-510 — shared resolver; never selects full InstanceSettings row (no logoData). */
+export async function resolveSetupStatus(): Promise<SetupStatusPayload> {
   if (recoveryMode) {
     return {
       state: 'RECOVERY_MODE',
@@ -71,9 +74,12 @@ export async function getSetupStatus(): Promise<SetupStatusPayload> {
   }
 
   try {
-    const settings = await prisma.instanceSettings.findUnique({ where: { id: 'INSTANCE' } });
+    const settings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: { setupCompleted: true },
+    });
     if (settings?.setupCompleted) {
-      return {
+      const payload: SetupStatusPayload = {
         state: 'INITIALIZED',
         setupCompleted: true,
         databaseConfigured: true,
@@ -81,6 +87,8 @@ export async function getSetupStatus(): Promise<SetupStatusPayload> {
         message: null,
         loginEnabled: true,
       };
+      setSteadyHealthSnapshot(payload.state, payload.loginEnabled);
+      return payload;
     }
 
     const phase = getCurrentBootstrapPhase();
@@ -138,8 +146,13 @@ export async function getSetupStatus(): Promise<SetupStatusPayload> {
   }
 }
 
+/** Setup wizard — same lite resolver as gate (NG-510). */
+export async function getSetupStatus(): Promise<SetupStatusPayload> {
+  return resolveSetupStatus();
+}
+
 export async function assertLoginAllowed(): Promise<SetupStatusPayload> {
-  const status = await getSetupStatus();
+  const status = await resolveSetupStatus();
   if (!status.loginEnabled) {
     return status;
   }

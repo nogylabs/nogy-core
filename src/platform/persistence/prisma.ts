@@ -1,8 +1,16 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { getEffectiveDatabaseUrl, preloadPersistedConfig } from '../setup/application-config.js';
 
-const logOptions: Prisma.LogLevel[] =
-  process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'];
+function prismaLogLevels(): Prisma.LogLevel[] {
+  const levels: Prisma.LogLevel[] = ['error'];
+  if (process.env.PRISMA_LOG_QUERY === '1' || process.env.PRISMA_LOG_QUERY === 'true') {
+    levels.push('query');
+  }
+  if (process.env.NODE_ENV === 'development') {
+    levels.push('warn');
+  }
+  return levels;
+}
 
 let prismaClient: PrismaClient | null = null;
 
@@ -13,10 +21,10 @@ function createPrismaClient(): PrismaClient {
     process.env.DATABASE_URL = url;
     return new PrismaClient({
       datasources: { db: { url } },
-      log: logOptions,
+      log: prismaLogLevels(),
     });
   }
-  return new PrismaClient({ log: logOptions });
+  return new PrismaClient({ log: prismaLogLevels() });
 }
 
 /** Lazily creates Prisma after persisted config / env is available (NGB-031). */

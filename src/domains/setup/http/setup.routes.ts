@@ -11,10 +11,29 @@ import {
   getSetupStatus,
   setRecoveryMode,
 } from '../../../platform/setup/setup-status.service.js';
+import { getSetupStatusLite } from '../../../platform/setup/setup-status-lite.js';
 import { SETUP_BOOTSTRAP_PHASE_LABELS } from '../../../platform/setup/setup-lifecycle.js';
 
 const router = Router();
 
+/** NG-510 — bootstrap gate only (SetupGate); lite DB read. */
+router.get('/status-lite', async (_req, res) => {
+  try {
+    const status = await getSetupStatusLite();
+    res.json({
+      ...status,
+      phaseLabels: SETUP_BOOTSTRAP_PHASE_LABELS,
+    });
+  } catch (e) {
+    res.status(500).json({
+      state: 'RECOVERY_MODE',
+      message: e instanceof Error ? e.message : 'Failed to read setup status',
+      loginEnabled: false,
+    });
+  }
+});
+
+/** Setup wizard — full lifecycle (still lite InstanceSettings select). */
 router.get('/status', async (_req, res) => {
   try {
     const status = await getSetupStatus();

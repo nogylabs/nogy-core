@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "start:notification-worker": "node dist/notification-worker.js",
     "test": "echo 'no tests' && exit 0",
+    "audit:prisma": "bash scripts/audit-prisma-clients.sh",
     "emergency-admin": "node dist/emergency-admin.js"
   },
   "dependencies": {

@@ -116,7 +116,7 @@ router.get('/query/options', authenticateToken, async (req, res) => {
         },
         select: { id: true, email: true, fullName: true },
         orderBy: { createdAt: 'desc' },
-        take: 500,
+        take: 250,
       }),
       prisma.activityStatus.findMany({
         select: { key: true, name: true, category: true, color: true },

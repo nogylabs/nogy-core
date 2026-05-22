@@ -149,6 +149,12 @@ export async function bootstrapColdInstance(
     },
   });
 
+  const { invalidateSetupStatusCache, setSteadyHealthSnapshot } = await import(
+    './setup-status-cache.js'
+  );
+  invalidateSetupStatusCache();
+  setSteadyHealthSnapshot('INITIALIZED', true);
+
   currentBootstrapPhase = null;
 }
 
