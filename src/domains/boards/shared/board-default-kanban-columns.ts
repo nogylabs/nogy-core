@@ -85,56 +85,12 @@ export async function createColumnWithMappings(
   });
 }
 
-export async function createDefaultKanbanColumns(boardId: string, workspaceId: string): Promise<void> {
-  const statusIds = await getWorkspaceStatuses(workspaceId);
+import {
+  createDefaultBoardColumnsByStatusColor,
+  createDefaultKanbanColumns,
+} from './board-default-columns-by-status-color.js';
 
-  if (statusIds.length === 0) {
-    return;
-  }
-
-  const statuses = await prisma.activityStatus.findMany({
-    where: { id: { in: statusIds } },
-  });
-
-  const todoStatus = statuses.find((s) => s.key === 'TODO');
-  const blueStatuses = statuses.filter((s) => s.category === 'IN_PROGRESS').map((s) => s.id);
-  const grayStatuses = statuses.filter((s) => s.category === 'TODO' && s.key !== 'TODO').map((s) => s.id);
-  const greenStatuses = statuses.filter((s) => s.category === 'DONE').map((s) => s.id);
-
-  let order = 0;
-  if (todoStatus) {
-    await createColumnWithMappings(boardId, {
-      name: 'To Do',
-      orderIndex: order++,
-      statusIds: [todoStatus.id],
-    });
-  }
-
-  if (blueStatuses.length > 0) {
-    await createColumnWithMappings(boardId, {
-      name: 'In Progress',
-      orderIndex: order++,
-      statusIds: blueStatuses,
-    });
-  }
-
-  if (grayStatuses.length > 0) {
-    await createColumnWithMappings(boardId, {
-      name: 'On Hold',
-      orderIndex: order++,
-      statusIds: grayStatuses,
-    });
-  }
-
-  if (greenStatuses.length > 0) {
-    await createColumnWithMappings(boardId, {
-      name: 'Done',
-      color: '#D5E8D4',
-      orderIndex: order++,
-      statusIds: greenStatuses,
-    });
-  }
-}
+export { createDefaultBoardColumnsByStatusColor, createDefaultKanbanColumns };
 
 /** NG-099 Ph2 — Onboarding Desk Kanban: one column per lifecycle status + hex colors (reference board layout). */
 const ONBOARDING_DESK_KANBAN_PRESET: ReadonlyArray<{
@@ -172,12 +128,18 @@ export async function createOnboardingDeskKanbanColumns(boardId: string): Promis
  * NG-084 Phase 6 / Q2.2 C: if workflow-aware columns could not be created (no statuses yet),
  * persist three empty columns via join model (no status mappings) so the board is never zero-column.
  */
-export async function ensurePlaceholderKanbanColumnsIfEmpty(boardId: string): Promise<void> {
+export async function ensurePlaceholderKanbanColumnsIfEmpty(
+  boardId: string,
+  boardType: 'KANBAN' | 'SCRUM' = 'KANBAN'
+): Promise<void> {
   const n = await prisma.boardColumn.count({ where: { boardId } });
   if (n > 0) return;
   let order = 0;
   await createColumnWithMappings(boardId, { name: 'To Do', orderIndex: order++, statusIds: [] });
   await createColumnWithMappings(boardId, { name: 'In Progress', orderIndex: order++, statusIds: [] });
+  if (boardType === 'SCRUM') {
+    await createColumnWithMappings(boardId, { name: 'In Review', orderIndex: order++, statusIds: [] });
+  }
   await createColumnWithMappings(boardId, {
     name: 'Done',
     orderIndex: order++,

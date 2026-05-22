@@ -1,11 +1,17 @@
 erDiagram
   %% Kanban / multi-board persistence (NG-084 join model; NG-088 board owner metadata)
+  %% Scrum sprints (NG-501): Sprint + SprintActivity + SprintRetroCard on SCRUM boards
   WORKSPACE ||--o{ BOARD : "has boards"
   USER ||--o{ BOARD : "ownerUserId (metadata; optional)"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
   ACTIVITY_STATUS ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status appears in column"
+  BOARD ||--o{ SPRINT : "has sprints (SCRUM)"
+  USER ||--o{ SPRINT : "createdById (optional)"
+  SPRINT ||--o{ SPRINT_ACTIVITY : "membership rows"
+  SPRINT ||--o{ SPRINT_RETRO_CARD : "retro cards (CRUD NG-502)"
+  ACTIVITY ||--o{ SPRINT_ACTIVITY : "in sprint membership"
 
   WORKSPACE {
     string id
@@ -50,6 +56,61 @@ erDiagram
     int orderIndex
   }
 
+  SPRINT {
+    string id
+    %% FK -> BOARD.id
+    string boardId
+    string name
+    string goal
+    %% PLANNED | ACTIVE | COMPLETED
+    string status
+    datetime startDate
+    datetime endDate
+    datetime startedAt
+    datetime completedAt
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  SPRINT_ACTIVITY {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    %% FK -> ACTIVITY.id
+    string activityId
+    boolean committedAtStart
+    boolean addedAfterStart
+    datetime addedAt
+    datetime removedAt
+    datetime completedAt
+    float storyPointsSnapshot
+    %% @@unique([sprintId, activityId])
+  }
+
+  SPRINT_RETRO_CARD {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    %% WENT_WELL | TO_IMPROVE | ACTION_ITEMS | SHOUTOUTS
+    string columnKey
+    string content
+    boolean isAnonymous
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
+  }
+
   ACTIVITY_STATUS {
+    string id
+  }
+
+  ACTIVITY {
+    string id
+  }
+
+  USER {
     string id
   }

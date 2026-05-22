@@ -53,6 +53,12 @@ erDiagram
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
+  %% NG-501: Scrum sprint lifecycle (SCRUM boards)
+  BOARD ||--o{ SPRINT : "has sprints"
+  USER ||--o{ SPRINT : "created sprint (optional)"
+  SPRINT ||--o{ SPRINT_ACTIVITY : "membership"
+  SPRINT ||--o{ SPRINT_RETRO_CARD : "retro cards"
+  ACTIVITY ||--o{ SPRINT_ACTIVITY : "sprint membership"
 
   %% --- Activity core & ownership ---
   WORKSPACE ||--o{ ACTIVITY : "owns activities"
@@ -413,6 +419,51 @@ erDiagram
     %% FK -> ACTIVITY_STATUS.id
     string statusId
     int orderIndex
+  }
+
+  SPRINT {
+    string id
+    %% FK -> BOARD.id
+    string boardId
+    string name
+    string goal
+    %% PLANNED | ACTIVE | COMPLETED
+    string status
+    datetime startDate
+    datetime endDate
+    datetime startedAt
+    datetime completedAt
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  SPRINT_ACTIVITY {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    %% FK -> ACTIVITY.id
+    string activityId
+    boolean committedAtStart
+    boolean addedAfterStart
+    datetime addedAt
+    datetime removedAt
+    datetime completedAt
+    float storyPointsSnapshot
+  }
+
+  SPRINT_RETRO_CARD {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    string columnKey
+    string content
+    boolean isAnonymous
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
   }
 
   ACTIVITY_TYPE {

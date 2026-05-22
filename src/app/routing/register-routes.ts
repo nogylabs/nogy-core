@@ -3,6 +3,7 @@ import authRouter from '../../domains/identity/http/auth.routes.js';
 import workspacesRouter from '../../domains/workspaces/http/workspaces.routes.js';
 import activitiesRouter from '../../domains/activities/http/activities.routes.js';
 import boardsRouter from '../../domains/boards/http/boards.routes.js';
+import sprintsRouter from '../../domains/boards/http/sprints.routes.js';
 import workspaceSettingsRouter from '../../domains/workspaces/http/workspace-settings.routes.js';
 import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../domains/activity-types/http/activity-types.routes.js';
@@ -52,6 +53,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
   app.use('/api/boards', boardsRouter);
+  app.use('/api/sprints', sprintsRouter);
   app.use('/api/search', searchRouter);
   app.use('/api/saved-filters', savedFiltersRouter);
   app.use('/api/favorites', favoritesRouter);
