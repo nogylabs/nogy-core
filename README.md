@@ -8,16 +8,24 @@ Backend API built with Express + TypeScript.
 #### Setup
 ```bash
 npm install
-cp .env.example .env
 ```
+
+Local Docker and env vars: **`nogira-handbook/.env.example`** + `./scripts/cicd-pipeline-local.sh --deploy`.
 
 #### Scripts
 - `npm run dev`: Start in watch mode (ts-node-dev) on port 4001
 - `npm run build`: TypeScript compile to `dist/`
 - `npm start`: Run compiled server
+- `npm run audit:prisma`: NG-508 — fail if `new PrismaClient()` appears outside allow-list
 
-#### Environment
-See `.env.example` for required variables.
+#### Database / Prisma (NG-508)
+
+- **One** `PrismaClient` per process via `src/platform/persistence/prisma.ts` (lazy singleton).
+- Hosted pool caps: Ansible composes `DATABASE_URL` with `connection_limit`, `pool_timeout`, `application_name` per role (core **5**, worker **2**).
+- Local handbook stack: `NOGIRA_DATABASE_URL` + `NOGIRA_DATABASE_URL_ARGS_CORE` / `_WORKER` in `nogira-handbook/.env.example` (compose builds `DATABASE_URL` like hosted Ansible).
+- **Query logging:** off by default. Enable with `PRISMA_LOG_QUERY=1` or local CI/CD `./scripts/cicd-pipeline-local.sh --log`.
+- Pool URL helper: `src/platform/persistence/database-url.ts` (`appendPrismaPoolParams`).
+- Ops: `nogira-handbook/docs/performance-poc-runbook.md`.
 
 #### Notification worker (`dist/notification-worker.js`)
 Long-running process for domain-event materialization and `EMAIL_DELIVERY` jobs (see handbook `nogira-notification-worker` service). Built and deployed as a **separate Docker image** (`Dockerfile.notifications-worker`) — no HTTP API, no migrate entrypoint; health is `pgrep` on the worker process, not `curl` on port 4000.

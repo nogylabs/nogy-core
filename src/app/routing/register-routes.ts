@@ -27,17 +27,12 @@ import savedFiltersRouter from '../../domains/filters/http/saved-filters.routes.
 import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
 import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
 import setupRouter from '../../domains/setup/http/setup.routes.js';
-import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
+import { getHealthPayload } from '../../platform/setup/setup-health.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', async (_req, res) => {
     try {
-      const status = await getSetupStatus();
-      res.json({
-        status: 'ok',
-        setupState: status.state,
-        loginEnabled: status.loginEnabled,
-      });
+      res.json(await getHealthPayload());
     } catch {
       res.json({ status: 'ok', setupState: 'UNCONFIGURED', loginEnabled: false });
     }

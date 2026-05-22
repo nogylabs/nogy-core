@@ -31,7 +31,7 @@ export async function fetchSearchOptionsUsersForWorkspaces(workspaceIds: string[
     where: { globalRole: { in: ['ADMIN', 'SYSTEM_ADMIN'] } },
     select: { id: true },
     orderBy: { email: 'asc' },
-    take: 500,
+    take: 250,
   });
 
   const userIdSet = new Set<string>();

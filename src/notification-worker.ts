@@ -6,6 +6,7 @@ import { sendEmail, isInstanceSmtpOutboundReady } from './platform/email/email.s
 import { getFrontendBaseUrl } from './platform/email/frontend-url.js';
 import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
 import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
+import { isInstanceInitialized } from './platform/setup/setup-status-lite.js';
 
 /** Default 60s — email pipeline; override via NOTIFICATION_WORKER_POLL_MS (NG-507). */
 const POLL_MS = Number(process.env.NOTIFICATION_WORKER_POLL_MS || 60_000);
@@ -372,16 +373,13 @@ async function runTick(): Promise<void> {
 }
 
 async function waitForInstanceInitialized(): Promise<void> {
-  const { getSetupStatus } = await import('./platform/setup/setup-status.service.js');
   for (;;) {
     try {
-      const status = await getSetupStatus();
-      if (status.state === 'INITIALIZED') {
+      if (await isInstanceInitialized()) {
         return;
       }
       console.log(
-        '[notification-worker] waiting for instance setup (state=%s) — idle until INITIALIZED',
-        status.state,
+        '[notification-worker] waiting for instance setup — idle until INITIALIZED',
       );
     } catch (e) {
       console.warn('[notification-worker] setup status check failed:', e);
