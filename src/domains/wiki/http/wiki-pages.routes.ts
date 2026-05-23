@@ -9,6 +9,8 @@ import {
 } from '../wiki-authz.js';
 import {
   createWikiPage,
+  duplicateWikiPage,
+  ensureWikiHomePage,
   getWikiPageById,
   getWikiTreeForWorkspace,
   getWorkspaceIdForPage,
@@ -49,9 +51,26 @@ function handleError(res: any, error: unknown) {
 router.get('/tree/:workspaceId', authenticateToken, async (req, res) => {
   try {
     const workspaceId = req.params.workspaceId;
-    await assertWikiView(actor(req), workspaceId);
+    const a = actor(req);
+    await assertWikiView(a, workspaceId);
+    await ensureWikiHomePage(workspaceId, a.userId);
     const tree = await getWikiTreeForWorkspace(workspaceId);
     return res.json({ tree });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+router.post('/pages/:id/duplicate', authenticateToken, async (req, res) => {
+  try {
+    const workspaceId = await getWorkspaceIdForPage(req.params.id);
+    if (!workspaceId) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    const a = actor(req);
+    await assertWikiEdit(a, workspaceId);
+    const page = await duplicateWikiPage({ pageId: req.params.id, userId: a.userId });
+    return res.status(201).json({ page });
   } catch (error) {
     return handleError(res, error);
   }
