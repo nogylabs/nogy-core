@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Readable } from 'stream';
 import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -363,6 +364,104 @@ export async function deleteWikiAttachment(params: {
     kind: StoredFileKind.WIKI_ATTACHMENT,
   });
   await softDeletePreviewForOriginal(file.id, now);
+
+  return 'ok';
+}
+
+export async function replaceWikiAttachmentContent(params: {
+  attachmentId: string;
+  actor: WikiActor;
+  buffer: Buffer;
+  mimeType: string;
+}): Promise<'ok' | 'not_found' | 'forbidden' | 'invalid'> {
+  const file = await prisma.storedFile.findFirst({
+    where: {
+      id: params.attachmentId,
+      deletedAt: null,
+      links: {
+        some: {
+          ownerType: StoredFileOwnerType.WIKI_PAGE,
+          kind: StoredFileKind.WIKI_ATTACHMENT,
+        },
+      },
+    },
+    select: {
+      id: true,
+      storageKey: true,
+      originalFileName: true,
+      links: {
+        where: { kind: StoredFileKind.WIKI_ATTACHMENT, ownerType: StoredFileOwnerType.WIKI_PAGE },
+        select: { ownerId: true },
+        take: 1,
+      },
+    },
+  });
+
+  if (!file?.links[0]) return 'not_found';
+  if (isWikiPreviewStoredFileName(file.originalFileName)) return 'invalid';
+
+  const workspaceId = await getWorkspaceIdForPage(file.links[0].ownerId);
+  if (!workspaceId) return 'not_found';
+
+  try {
+    await assertWikiEdit(params.actor, workspaceId);
+  } catch (e) {
+    if (e instanceof WorkspaceAuthzError && e.statusCode === 403) return 'forbidden';
+    throw e;
+  }
+
+  try {
+    assertWikiUploadMime(params.mimeType);
+  } catch {
+    return 'invalid';
+  }
+
+  const max = getWikiMaxUploadBytes();
+  if (params.buffer.length > max) return 'invalid';
+
+  const mimeType = params.mimeType.toLowerCase();
+  const adapter = getStorageAdapter();
+  await adapter.putObject(file.storageKey, params.buffer, mimeType);
+
+  const checksumSha256 = createHash('sha256').update(params.buffer).digest('hex');
+  await prisma.storedFile.update({
+    where: { id: file.id },
+    data: {
+      mimeType,
+      sizeBytes: params.buffer.length,
+      checksumSha256,
+    },
+  });
+
+  if (isRasterImageMime(mimeType)) {
+    try {
+      const previewBuffer = await buildWikiImagePreviewBuffer(params.buffer);
+      const preview = await findPreviewFile(file.id);
+      if (preview) {
+        await adapter.putObject(preview.storageKey, previewBuffer, 'image/webp');
+        await prisma.storedFile.update({
+          where: { id: preview.id },
+          data: {
+            sizeBytes: previewBuffer.length,
+            checksumSha256: createHash('sha256').update(previewBuffer).digest('hex'),
+          },
+        });
+      } else {
+        await createStoredFile({
+          payload: previewBuffer,
+          originalFileName: wikiPreviewStoredFileName(file.id),
+          mimeType: 'image/webp',
+          uploadedByUserId: params.actor.userId,
+          wikiAttachment: {
+            workspaceId,
+            wikiPageId: file.links[0].ownerId,
+          },
+        });
+      }
+    } catch (err) {
+      console.warn('Wiki crop preview regeneration failed:', err);
+    }
+  }
 
   return 'ok';
 }

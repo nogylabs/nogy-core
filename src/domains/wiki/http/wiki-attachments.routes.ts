@@ -7,6 +7,7 @@ import {
   deleteWikiAttachment,
   getWikiMaxUploadBytes,
   listWikiPageAttachments,
+  replaceWikiAttachmentContent,
   resolveWikiAttachmentForDownload,
   streamWikiAttachmentDownload,
   uploadWikiPageAttachment,
@@ -157,6 +158,57 @@ router.get('/attachments/:attachmentId/download', authenticateToken, async (req,
     return res.status(500).json({ error: 'Failed to download attachment' });
   }
 });
+
+router.put(
+  '/attachments/:attachmentId/content',
+  authenticateToken,
+  (req, res, next) => {
+    uploadMiddleware.single('file')(req, res, (err) => {
+      if (err) {
+        const max = getWikiMaxUploadBytes();
+        if ((err as any).code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({ error: `File too large (max ${max} bytes)` });
+        }
+        console.error('Wiki replace middleware error:', err);
+        return res.status(400).json({ error: 'Invalid upload' });
+      }
+      next();
+    });
+  },
+  async (req, res) => {
+    try {
+      const file = req.file;
+      if (!file || !Buffer.isBuffer(file.buffer)) {
+        return res.status(400).json({ error: 'file field is required' });
+      }
+
+      const result = await replaceWikiAttachmentContent({
+        attachmentId: req.params.attachmentId,
+        actor: actor(req),
+        buffer: file.buffer,
+        mimeType: file.mimetype || 'application/octet-stream',
+      });
+
+      if (result === 'not_found') {
+        return res.status(404).json({ error: 'Attachment not found' });
+      }
+      if (result === 'forbidden') {
+        return res.status(403).json({ error: 'Not allowed to replace this attachment' });
+      }
+      if (result === 'invalid') {
+        return res.status(400).json({ error: 'Invalid replacement file' });
+      }
+
+      return res.status(204).send();
+    } catch (error: any) {
+      if (error instanceof WorkspaceAuthzError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      console.error('Replace wiki attachment error:', error);
+      return res.status(500).json({ error: 'Failed to replace attachment' });
+    }
+  }
+);
 
 router.delete('/attachments/:attachmentId', authenticateToken, async (req, res) => {
   try {
