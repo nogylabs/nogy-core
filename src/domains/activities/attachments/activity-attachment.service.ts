@@ -149,7 +149,7 @@ export async function uploadActivityAttachment(params: {
     originalFileName: params.originalFileName,
     mimeType: params.mimeType,
     uploadedByUserId: params.uploadedByUserId,
-    activityAttachment: true,
+    storageDomain: 'ACTIVITY_ATTACHMENT',
   });
 
   const link = await linkStoredFile({

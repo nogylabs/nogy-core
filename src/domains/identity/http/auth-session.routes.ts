@@ -440,7 +440,8 @@ router.post(
         originalFileName: originalName,
         mimeType: mime,
         uploadedByUserId: userId,
-        userAvatarUserId: userId,
+        storageDomain: 'USER_AVATAR',
+        userId,
       });
 
       await linkStoredFile({

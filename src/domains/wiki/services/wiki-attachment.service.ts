@@ -177,10 +177,7 @@ export async function uploadWikiPageAttachment(params: {
     originalFileName: displayName,
     mimeType,
     uploadedByUserId: params.actor.userId,
-    wikiAttachment: {
-      workspaceId: ctx.workspaceId,
-      wikiPageId: ctx.wikiPageId,
-    },
+    storageDomain: 'WIKI_ATTACHMENT',
   });
 
   let hasPreview = false;
@@ -192,10 +189,7 @@ export async function uploadWikiPageAttachment(params: {
         originalFileName: wikiPreviewStoredFileName(fileId),
         mimeType: 'image/webp',
         uploadedByUserId: params.actor.userId,
-        wikiAttachment: {
-          workspaceId: ctx.workspaceId,
-          wikiPageId: ctx.wikiPageId,
-        },
+        storageDomain: 'WIKI_ATTACHMENT',
       });
       hasPreview = true;
     } catch (err) {
@@ -452,10 +446,7 @@ export async function replaceWikiAttachmentContent(params: {
           originalFileName: wikiPreviewStoredFileName(file.id),
           mimeType: 'image/webp',
           uploadedByUserId: params.actor.userId,
-          wikiAttachment: {
-            workspaceId,
-            wikiPageId: file.links[0].ownerId,
-          },
+          storageDomain: 'WIKI_ATTACHMENT',
         });
       }
     } catch (err) {

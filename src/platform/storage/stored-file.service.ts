@@ -1,13 +1,7 @@
 import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import prisma from '../persistence/prisma.js';
-import {
-  createActivityAttachmentStorageKey,
-  createPartitionedStorageKey,
-  createUserAvatarStorageKey,
-  createWikiAttachmentStorageKey,
-  getStorageAdapter,
-} from './storage.service.js';
+import { createStorageKeyForDomain, getStorageAdapter, type StorageDomain } from './storage.service.js';
 
 type FilePayload = Buffer | string;
 
@@ -24,32 +18,15 @@ export async function createStoredFile(params: {
   originalFileName: string;
   mimeType: string;
   uploadedByUserId: string;
-  /** When set, writes under `users/avatars/…` (NG-511). */
-  userAvatarUserId?: string;
-  /** @deprecated Use userAvatarUserId — kept for callers not yet migrated. */
-  personalAvatarUserId?: string;
-  /** Activity attachment blobs under `activities/attachments/aa/bb/…`. */
-  activityAttachment?: boolean;
-  /** Wiki page attachment under `wiki/attachments/{workspaceId}/{wikiPageId}/…`. */
-  wikiAttachment?: { workspaceId: string; wikiPageId: string };
+  storageDomain: StorageDomain;
+  /** Required when `storageDomain` is `USER_AVATAR`. */
+  userId?: string;
 }): Promise<{ id: string; storageKey: string }> {
-  const avatarUserId = params.userAvatarUserId ?? params.personalAvatarUserId;
-  const flags = [avatarUserId, params.activityAttachment, params.wikiAttachment].filter(Boolean);
-  if (flags.length > 1) {
-    throw new Error('createStoredFile: only one storage profile may be set');
-  }
   const id = randomUUID();
-  const storageKey = avatarUserId
-    ? createUserAvatarStorageKey(avatarUserId, id, params.mimeType)
-    : params.activityAttachment
-      ? createActivityAttachmentStorageKey(id)
-      : params.wikiAttachment
-        ? createWikiAttachmentStorageKey(
-            params.wikiAttachment.workspaceId,
-            params.wikiAttachment.wikiPageId,
-            id
-          )
-        : createPartitionedStorageKey(id);
+  const storageKey = createStorageKeyForDomain(params.storageDomain, id, {
+    userId: params.userId,
+    mimeType: params.mimeType,
+  });
   const adapter = getStorageAdapter();
 
   await adapter.putObject(storageKey, params.payload, params.mimeType);
