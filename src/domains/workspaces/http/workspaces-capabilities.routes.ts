@@ -39,24 +39,34 @@ router.get('/:id/capabilities', async (req: any, res) => {
         canAccessWorkspaceSettings: true,
         canConfigureWorkspace: !archived,
         canManageBoards: !archived,
+        canViewWiki: true,
+        canEditWiki: !archived,
+        canManageWiki: !archived,
       });
     }
 
     const effective = await getEffectiveWorkspaceRole(userId, globalRole, workspaceId);
     const canAccessWorkspaceSettings = effective !== 'NONE' && effective !== 'WORKSPACE_GUEST_IMPLICIT';
 
-    const [canConfigureWorkspace, canManageBoards] = archived
-      ? [false, false]
-      : await Promise.all([
-          can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
-          can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
-        ]);
+    const [canConfigureWorkspace, canManageBoards, canViewWiki, canEditWiki, canManageWiki] =
+      archived
+        ? [false, false, false, false, false]
+        : await Promise.all([
+            can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
+            can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
+            can(userId, globalRole, workspaceId, 'VIEW_WIKI'),
+            can(userId, globalRole, workspaceId, 'EDIT_WIKI'),
+            can(userId, globalRole, workspaceId, 'MANAGE_WIKI'),
+          ]);
 
     return res.json({
       lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
       canAccessWorkspaceSettings,
       canConfigureWorkspace,
       canManageBoards,
+      canViewWiki,
+      canEditWiki,
+      canManageWiki,
     });
   } catch (err) {
     if (sendAuthzError(res, err)) return;

@@ -1,0 +1,2 @@
+export const WIKI_MAX_MARKDOWN_BYTES = 1_048_576;
+export const WIKI_MAX_TITLE_LENGTH = 500;

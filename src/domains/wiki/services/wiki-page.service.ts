@@ -1,0 +1,389 @@
+import { StoredFileOwnerType, StoredFileKind } from '@prisma/client';
+import prisma from '../../../platform/persistence/prisma.js';
+import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
+import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
+import { allocateUniquePageSlug } from '../wiki-slug.js';
+import type { WikiPageDto, WikiReorderItem, WikiTreeNodeDto } from '../wiki.types.js';
+import {
+  assertNoWikiPageCycle,
+  buildWikiTree,
+  collectWikiPageDescendantIds,
+  WikiTreeCycleError,
+} from './wiki-tree.service.js';
+import { getOrCreateDefaultWikiSpace, resolveWorkspaceIdForWikiSpace } from './wiki-space.service.js';
+import { softDeleteWikiPreviewBlobsForFileIds } from './wiki-attachment.service.js';
+
+export class WikiVersionConflictError extends Error {
+  constructor() {
+    super('Page was modified by another user');
+    this.name = 'WikiVersionConflictError';
+  }
+}
+
+export class WikiValidationError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'WikiValidationError';
+    this.statusCode = statusCode;
+  }
+}
+
+function mapUserLite(u: { id: string; email: string; fullName: string | null }) {
+  return { id: u.id, email: u.email, fullName: u.fullName };
+}
+
+function validateTitle(title: string): string {
+  const t = title.trim();
+  if (!t) throw new WikiValidationError('Title is required');
+  if (t.length > WIKI_MAX_TITLE_LENGTH) {
+    throw new WikiValidationError(`Title must be at most ${WIKI_MAX_TITLE_LENGTH} characters`);
+  }
+  return t;
+}
+
+function validateMarkdown(content: string | undefined): string {
+  const body = normalizeWikiMarkdown(content ?? '');
+  const bytes = Buffer.byteLength(body, 'utf8');
+  if (bytes > WIKI_MAX_MARKDOWN_BYTES) {
+    throw new WikiValidationError('Content exceeds 1 MiB limit', 413);
+  }
+  return body;
+}
+
+const pageSelect = {
+  id: true,
+  wikiSpaceId: true,
+  parentPageId: true,
+  title: true,
+  slug: true,
+  contentMarkdown: true,
+  versionNumber: true,
+  sortOrder: true,
+  createdAt: true,
+  updatedAt: true,
+  createdBy: { select: { id: true, email: true, fullName: true } },
+  updatedBy: { select: { id: true, email: true, fullName: true } },
+  wikiSpace: { select: { workspaceId: true } },
+} as const;
+
+function toPageDto(row: {
+  id: string;
+  wikiSpaceId: string;
+  parentPageId: string | null;
+  title: string;
+  slug: string;
+  contentMarkdown: string;
+  versionNumber: number;
+  sortOrder: number;
+  createdAt: Date;
+  updatedAt: Date;
+  createdBy: { id: string; email: string; fullName: string | null };
+  updatedBy: { id: string; email: string; fullName: string | null };
+  wikiSpace: { workspaceId: string };
+}): WikiPageDto {
+  return {
+    id: row.id,
+    wikiSpaceId: row.wikiSpaceId,
+    workspaceId: row.wikiSpace.workspaceId,
+    parentPageId: row.parentPageId,
+    title: row.title,
+    slug: row.slug,
+    contentMarkdown: row.contentMarkdown,
+    versionNumber: row.versionNumber,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    createdBy: mapUserLite(row.createdBy),
+    updatedBy: mapUserLite(row.updatedBy),
+  };
+}
+
+const WIKI_HOME_TITLE = 'Wiki Home';
+
+const WIKI_HOME_MARKDOWN = `# Welcome to the Project Wiki
+
+This wiki contains documentation for your workspace.
+
+## Quick start
+
+- Use the sidebar to browse pages
+- Search pages from the sidebar field
+- Select **Edit page** to update content
+
+---
+
+> **Tip:** Attach files from the paperclip panel when viewing or editing a page.`;
+
+/** Creates the default root page when a workspace wiki has no pages (NG-514 Q1.1). */
+export async function ensureWikiHomePage(
+  workspaceId: string,
+  userId: string
+): Promise<WikiPageDto | null> {
+  const space = await getOrCreateDefaultWikiSpace(workspaceId);
+  const count = await prisma.wikiPage.count({
+    where: { wikiSpaceId: space.id, deletedAt: null },
+  });
+  if (count > 0) return null;
+
+  return createWikiPage({
+    workspaceId,
+    userId,
+    parentPageId: null,
+    title: WIKI_HOME_TITLE,
+    contentMarkdown: WIKI_HOME_MARKDOWN,
+  });
+}
+
+export async function getWikiTreeForWorkspace(workspaceId: string): Promise<WikiTreeNodeDto[]> {
+  const space = await getOrCreateDefaultWikiSpace(workspaceId);
+  const pages = await prisma.wikiPage.findMany({
+    where: { wikiSpaceId: space.id, deletedAt: null },
+    select: {
+      id: true,
+      parentPageId: true,
+      title: true,
+      slug: true,
+      sortOrder: true,
+      versionNumber: true,
+      updatedAt: true,
+    },
+  });
+  return buildWikiTree(pages);
+}
+
+export async function getWikiPageById(pageId: string): Promise<WikiPageDto | null> {
+  const row = await prisma.wikiPage.findFirst({
+    where: { id: pageId, deletedAt: null },
+    select: pageSelect,
+  });
+  return row ? toPageDto(row) : null;
+}
+
+export async function createWikiPage(params: {
+  workspaceId: string;
+  userId: string;
+  parentPageId?: string | null;
+  title: string;
+  contentMarkdown?: string;
+}): Promise<WikiPageDto> {
+  const space = await getOrCreateDefaultWikiSpace(params.workspaceId);
+  const title = validateTitle(params.title);
+  const contentMarkdown = validateMarkdown(params.contentMarkdown);
+
+  let parentPageId: string | null = params.parentPageId ?? null;
+  if (parentPageId) {
+    const parent = await prisma.wikiPage.findFirst({
+      where: { id: parentPageId, wikiSpaceId: space.id, deletedAt: null },
+      select: { id: true },
+    });
+    if (!parent) throw new WikiValidationError('Parent page not found');
+  }
+
+  const slug = await allocateUniquePageSlug(space.id, title);
+  const maxSort = await prisma.wikiPage.aggregate({
+    where: { wikiSpaceId: space.id, parentPageId, deletedAt: null },
+    _max: { sortOrder: true },
+  });
+  const sortOrder = (maxSort._max.sortOrder ?? -1) + 1;
+
+  const created = await prisma.wikiPage.create({
+    data: {
+      wikiSpaceId: space.id,
+      parentPageId,
+      title,
+      slug,
+      contentMarkdown,
+      sortOrder,
+      createdByUserId: params.userId,
+      updatedByUserId: params.userId,
+    },
+    select: pageSelect,
+  });
+  return toPageDto(created);
+}
+
+export async function updateWikiPage(params: {
+  pageId: string;
+  userId: string;
+  lastKnownVersionNumber: number;
+  title?: string;
+  contentMarkdown?: string;
+  parentPageId?: string | null;
+  allowReparent: boolean;
+}): Promise<WikiPageDto> {
+  const existing = await prisma.wikiPage.findFirst({
+    where: { id: params.pageId, deletedAt: null },
+    select: {
+      id: true,
+      wikiSpaceId: true,
+      versionNumber: true,
+      title: true,
+      parentPageId: true,
+    },
+  });
+  if (!existing) throw new WikiValidationError('Page not found', 404);
+
+  if (params.lastKnownVersionNumber !== existing.versionNumber) {
+    throw new WikiVersionConflictError();
+  }
+
+  const data: {
+    title?: string;
+    slug?: string;
+    contentMarkdown?: string;
+    parentPageId?: string | null;
+    updatedByUserId: string;
+    versionNumber: { increment: number };
+  } = {
+    updatedByUserId: params.userId,
+    versionNumber: { increment: 1 },
+  };
+
+  if (params.title !== undefined) {
+    data.title = validateTitle(params.title);
+    data.slug = await allocateUniquePageSlug(existing.wikiSpaceId, data.title, existing.id);
+  }
+
+  if (params.contentMarkdown !== undefined) {
+    data.contentMarkdown = validateMarkdown(params.contentMarkdown);
+  }
+
+  if (params.parentPageId !== undefined) {
+    if (!params.allowReparent && params.parentPageId !== existing.parentPageId) {
+      throw new WikiValidationError('Reparent requires manage wiki permission', 403);
+    }
+    const newParent = params.parentPageId;
+    if (newParent) {
+      const parent = await prisma.wikiPage.findFirst({
+        where: { id: newParent, wikiSpaceId: existing.wikiSpaceId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!parent) throw new WikiValidationError('Parent page not found');
+    }
+    await assertNoWikiPageCycle(existing.id, newParent);
+    data.parentPageId = newParent;
+  }
+
+  const updated = await prisma.wikiPage.update({
+    where: { id: existing.id },
+    data,
+    select: pageSelect,
+  });
+  return toPageDto(updated);
+}
+
+export async function reorderWikiPages(params: {
+  workspaceId: string;
+  items: WikiReorderItem[];
+}): Promise<void> {
+  const space = await getOrCreateDefaultWikiSpace(params.workspaceId);
+  const ids = params.items.map((i) => i.id);
+
+  const pages = await prisma.wikiPage.findMany({
+    where: { id: { in: ids }, wikiSpaceId: space.id, deletedAt: null },
+    select: { id: true },
+  });
+  if (pages.length !== ids.length) {
+    throw new WikiValidationError('One or more pages not found in this workspace wiki');
+  }
+
+  for (const item of params.items) {
+    const parentPageId = item.parentPageId ?? null;
+    await assertNoWikiPageCycle(item.id, parentPageId);
+  }
+
+  await prisma.$transaction(
+    params.items.map((item) =>
+      prisma.wikiPage.update({
+        where: { id: item.id },
+        data: {
+          sortOrder: item.sortOrder,
+          parentPageId: item.parentPageId ?? null,
+        },
+      })
+    )
+  );
+}
+
+async function softDeleteWikiAttachmentsForPages(pageIds: string[]): Promise<void> {
+  if (pageIds.length === 0) return;
+  const links = await prisma.storedFileLink.findMany({
+    where: {
+      ownerType: StoredFileOwnerType.WIKI_PAGE,
+      ownerId: { in: pageIds },
+      kind: StoredFileKind.WIKI_ATTACHMENT,
+    },
+    select: { id: true, fileId: true },
+  });
+  if (links.length === 0) return;
+
+  const fileIds = [...new Set(links.map((l) => l.fileId))];
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.storedFileLink.deleteMany({ where: { id: { in: links.map((l) => l.id) } } }),
+    prisma.storedFile.updateMany({
+      where: { id: { in: fileIds } },
+      data: { deletedAt: now },
+    }),
+  ]);
+  await softDeleteWikiPreviewBlobsForFileIds(fileIds, now);
+}
+
+export async function softDeleteWikiPageSubtree(pageId: string): Promise<void> {
+  const page = await prisma.wikiPage.findFirst({
+    where: { id: pageId, deletedAt: null },
+    select: { id: true, wikiSpaceId: true },
+  });
+  if (!page) throw new WikiValidationError('Page not found', 404);
+
+  const descendantIds = await collectWikiPageDescendantIds(page.wikiSpaceId, page.id);
+  const allIds = [page.id, ...descendantIds];
+  const now = new Date();
+
+  await softDeleteWikiAttachmentsForPages(allIds);
+  await prisma.wikiPage.updateMany({
+    where: { id: { in: allIds } },
+    data: { deletedAt: now },
+  });
+}
+
+export async function duplicateWikiPage(params: {
+  pageId: string;
+  userId: string;
+}): Promise<WikiPageDto> {
+  const source = await getWikiPageById(params.pageId);
+  if (!source) throw new WikiValidationError('Page not found', 404);
+
+  let copyTitle = `${source.title} (copy)`;
+  const slugTaken = await prisma.wikiPage.findFirst({
+    where: {
+      wikiSpaceId: source.wikiSpaceId,
+      parentPageId: source.parentPageId,
+      deletedAt: null,
+      title: copyTitle,
+    },
+    select: { id: true },
+  });
+  if (slugTaken) {
+    copyTitle = `${source.title} (copy ${Date.now().toString(36).slice(-4)})`;
+  }
+
+  return createWikiPage({
+    workspaceId: source.workspaceId,
+    userId: params.userId,
+    parentPageId: source.parentPageId,
+    title: copyTitle,
+    contentMarkdown: source.contentMarkdown,
+  });
+}
+
+export async function getWorkspaceIdForPage(pageId: string): Promise<string | null> {
+  const row = await prisma.wikiPage.findFirst({
+    where: { id: pageId, deletedAt: null },
+    select: { wikiSpace: { select: { workspaceId: true } } },
+  });
+  return row?.wikiSpace.workspaceId ?? null;
+}
+
+export { WikiTreeCycleError, resolveWorkspaceIdForWikiSpace };

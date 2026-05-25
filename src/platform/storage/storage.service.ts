@@ -46,6 +46,14 @@ const PERSONAL_AVATAR_KEY =
 const ACTIVITIES_ATTACHMENT_KEY =
   /^activities\/attachments\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
+/** Wiki page attachments (NG-511 / NGF-043). */
+const WIKI_ATTACHMENT_KEY =
+  /^wiki\/attachments\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
+
+/** New user avatars (NG-511). */
+const USERS_AVATAR_KEY =
+  /^users\/avatars\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9-]{8,}\.(webp|png|jpg|jpeg|gif|bin)$/i;
+
 export function createPartitionedStorageKey(fileId: string): string {
   const normalized = fileId.trim().toLowerCase();
   if (normalized.length < 4) {
@@ -60,6 +68,17 @@ export function createActivityAttachmentStorageKey(fileId: string): string {
   return `activities/attachments/${createPartitionedStorageKey(fileId)}`;
 }
 
+/** Wiki attachments: workspace + page prefix + hashed fanout (NG-511). */
+export function createWikiAttachmentStorageKey(
+  workspaceId: string,
+  wikiPageId: string,
+  fileId: string
+): string {
+  const ws = workspaceId.trim().toLowerCase();
+  const page = wikiPageId.trim().toLowerCase();
+  return `wiki/attachments/${ws}/${page}/${createPartitionedStorageKey(fileId)}`;
+}
+
 function extForAvatarMime(mimeType: string): string {
   const m = (mimeType || '').toLowerCase();
   if (m.includes('webp')) return 'webp';
@@ -69,11 +88,18 @@ function extForAvatarMime(mimeType: string): string {
   return 'bin';
 }
 
-/** `personal/avatars/{userId}/{storedFileId}.{ext}` — no `aa/bb/` fanout. */
+/** `personal/avatars/{userId}/{storedFileId}.{ext}` — legacy reads (NG-110). */
 export function createPersonalAvatarStorageKey(userId: string, fileId: string, mimeType: string): string {
   const uid = userId.trim().toLowerCase();
   const fid = fileId.trim().toLowerCase();
   return `personal/avatars/${uid}/${fid}.${extForAvatarMime(mimeType)}`;
+}
+
+/** `users/avatars/{userId}/{storedFileId}.{ext}` — new writes (NG-511). */
+export function createUserAvatarStorageKey(userId: string, fileId: string, mimeType: string): string {
+  const uid = userId.trim().toLowerCase();
+  const fid = fileId.trim().toLowerCase();
+  return `users/avatars/${uid}/${fid}.${extForAvatarMime(mimeType)}`;
 }
 
 export function assertValidStorageKey(key: string): void {
@@ -82,6 +108,8 @@ export function assertValidStorageKey(key: string): void {
   }
   if (LEGACY_PARTITIONED_KEY.test(key)) return;
   if (PERSONAL_AVATAR_KEY.test(key)) return;
+  if (USERS_AVATAR_KEY.test(key)) return;
   if (ACTIVITIES_ATTACHMENT_KEY.test(key)) return;
+  if (WIKI_ATTACHMENT_KEY.test(key)) return;
   throw new Error('Invalid storage key format');
 }

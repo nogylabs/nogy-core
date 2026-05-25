@@ -44,6 +44,8 @@ model User {
   drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
   onboardingProfile       UserOnboardingProfile?
   sprintsCreated          Sprint[]                 @relation("SprintCreatedBy")
+  wikiPagesCreated        WikiPage[]               @relation("WikiPageCreatedBy")
+  wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
 }
 
 model UserPreference {
@@ -218,6 +220,7 @@ model Workspace {
   domainEvents         DomainEvent[]
   planMilestones       WorkspaceMilestone[]
   planReleases         WorkspaceRelease[]
+  wikiSpaces           WikiSpace[]
 
   @@index([parentId])
   @@index([rootId])
@@ -1154,12 +1157,14 @@ enum StoredFileOwnerType {
   ACTIVITY
   USER
   WORKSPACE
+  WIKI_PAGE
 }
 
 enum StoredFileKind {
   ATTACHMENT
   AVATAR
   LOGO
+  WIKI_ATTACHMENT
 }
 
 enum ScreenType {
@@ -1260,4 +1265,51 @@ model SprintRetroCard {
   sprint Sprint @relation(fields: [sprintId], references: [id], onDelete: Cascade)
 
   @@index([sprintId, columnKey])
+}
+
+/// NGF-043 / NG-511 — workspace wiki (default one space per workspace in MVP1).
+model WikiSpace {
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  slug        String
+  isDefault   Boolean   @default(false)
+  isShared    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  pages     WikiPage[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, isDefault])
+  @@index([deletedAt])
+}
+
+model WikiPage {
+  id               String    @id @default(uuid())
+  wikiSpaceId      String
+  parentPageId     String?
+  slug             String
+  title            String
+  contentMarkdown  String    @default("")
+  versionNumber    Int       @default(1)
+  sortOrder        Int       @default(0)
+  createdByUserId  String
+  updatedByUserId  String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
+
+  wikiSpace  WikiSpace  @relation(fields: [wikiSpaceId], references: [id], onDelete: Cascade)
+  parent     WikiPage?  @relation("WikiPageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
+  children   WikiPage[] @relation("WikiPageHierarchy")
+  createdBy  User       @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
+  updatedBy  User       @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
+
+  @@unique([wikiSpaceId, slug])
+  @@index([wikiSpaceId, parentPageId, sortOrder])
+  @@index([parentPageId])
+  @@index([deletedAt])
 }

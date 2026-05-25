@@ -50,6 +50,13 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE_MILESTONE : "plan milestones"
   WORKSPACE ||--o{ WORKSPACE_RELEASE : "plan releases"
   USER ||--o{ WORKSPACE_RELEASE : "release driver (optional)"
+  %% NG-511: workspace wiki (NGF-043)
+  WORKSPACE ||--o{ WIKI_SPACE : "wiki spaces"
+  WIKI_SPACE ||--o{ WIKI_PAGE : "pages"
+  WIKI_PAGE ||--o{ WIKI_PAGE : "children"
+  USER ||--o{ WIKI_PAGE : "wiki created"
+  USER ||--o{ WIKI_PAGE : "wiki updated"
+  WIKI_PAGE o|..o{ STORED_FILE_LINK : "attachments (kind=WIKI_ATTACHMENT, NG-513)"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
@@ -606,10 +613,10 @@ erDiagram
     string id
     %% FK -> STORED_FILE.id
     string fileId
-    %% ACTIVITY | USER | WORKSPACE
+    %% ACTIVITY | USER | WORKSPACE | WIKI_PAGE
     string ownerType
     string ownerId
-    %% ATTACHMENT | AVATAR | LOGO
+    %% ATTACHMENT | AVATAR | LOGO | WIKI_ATTACHMENT
     string kind
     int position
     boolean isPrimary
@@ -908,4 +915,33 @@ erDiagram
     boolean enabled
     datetime createdAt
     datetime updatedAt
+  }
+
+  %% NG-511 / NGF-043 — WikiSpace + WikiPage (see m_wiki.mmd)
+  WIKI_SPACE {
+    string id
+    string workspaceId
+    string name
+    string slug
+    boolean isDefault
+    boolean isShared
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
+  WIKI_PAGE {
+    string id
+    string wikiSpaceId
+    string parentPageId
+    string slug
+    string title
+    string contentMarkdown
+    int versionNumber
+    int sortOrder
+    string createdByUserId
+    string updatedByUserId
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
   }
