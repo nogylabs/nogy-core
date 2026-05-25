@@ -65,6 +65,7 @@ export async function seedScreens() {
         "Budget",
         "Risk Level",
         "Dependencies",
+        "Priority (Required)",
         "Start Date",
         "Due Date",
         "Resolution"
@@ -83,6 +84,7 @@ export async function seedScreens() {
         "Budget",
         "Risk Level",
         "Dependencies",
+        "Priority (Required)",
         "Start Date",
         "Due Date",
         "Resolution"
@@ -123,6 +125,7 @@ export async function seedScreens() {
         "Progress",
         "Dependencies",
         "Risk Level",
+        "Priority (Required)",
         "Start Date",
         "Due Date"
       ],

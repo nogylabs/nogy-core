@@ -7,6 +7,7 @@ import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-scheme.service.js';
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 
 const router = Router();
@@ -376,6 +377,9 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             activityTypeSchemeId: true,
           },
         },
+        priorityOption: {
+          select: { id: true, key: true, name: true, color: true, weight: true },
+        },
         fieldValues: {
           include: {
             field: {
@@ -475,6 +479,9 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               screenSchemeId: true,
               activityTypeSchemeId: true,
             },
+          },
+          priorityOption: {
+            select: { id: true, key: true, name: true, color: true, weight: true },
           },
           fieldValues: {
             include: {
@@ -669,19 +676,28 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       existingFieldValues.set(fv.field.id, value);
     });
 
-    const fields = screenFields.map((field) => ({
-      fieldId: field.fieldId,
-      fieldName: field.fieldName,
-      fieldKey: field.fieldKey,
-      value: existingFieldValues.get(field.fieldId) || null,
-      isEditable: field.isEditable !== undefined ? Boolean(field.isEditable) : !field.isSystem,
-      isSystem: field.isSystem,
-      fieldType: field.fieldType,
-      required: field.required,
-      options: field.options,
-      settings: field.settings,
-      uiHint: field.uiHint,
-    }));
+    const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
+
+    const fields = screenFields.map((field) => {
+      const isPriority = field.fieldKey === 'PRIORITY' || field.fieldType === 'PRIORITY';
+      let value = existingFieldValues.get(field.fieldId) || null;
+      if (isPriority) {
+        value = (activity as any).priorityOptionId ?? value;
+      }
+      return {
+        fieldId: field.fieldId,
+        fieldName: field.fieldName,
+        fieldKey: field.fieldKey,
+        value,
+        isEditable: field.isEditable !== undefined ? Boolean(field.isEditable) : !field.isSystem,
+        isSystem: field.isSystem,
+        fieldType: isPriority ? 'PRIORITY' : field.fieldType,
+        required: field.required,
+        options: isPriority ? prioritySchemeOptions : field.options,
+        settings: field.settings,
+        uiHint: field.uiHint,
+      };
+    });
 
     const boardIdParam = typeof req.query.boardId === 'string' ? req.query.boardId.trim() : '';
     if (boardIdParam) {
@@ -779,6 +795,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       dueDate: activity.dueDate,
       completedAt: activity.completedAt,
       tags: activity.tags,
+      priorityOptionId: (activity as any).priorityOptionId ?? null,
+      priorityOption: (activity as any).priorityOption ?? null,
       createdAt: activity.createdAt,
       updatedAt: activity.updatedAt,
     };

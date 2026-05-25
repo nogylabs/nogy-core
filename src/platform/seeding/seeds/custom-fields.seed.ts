@@ -22,7 +22,7 @@ const customFields: FieldDefinitionSeed[] = [
   {
     key: 'PRIORITY',
     name: 'Priority',
-    type: 'SINGLE_SELECT',
+    type: 'PRIORITY',
     uiHint: 'DROPDOWN',
     isSystem: true, // Cannot delete, but can hide
     isEditable: true,
@@ -337,7 +337,15 @@ export async function seedCustomFields() {
     });
 
     if (existing) {
-      console.log(`  → Field already exists: ${fieldDef.name}`);
+      if (fieldDef.key === 'PRIORITY' && fieldDef.type === 'PRIORITY' && existing.type !== 'PRIORITY') {
+        await prisma.fieldDefinition.update({
+          where: { key: fieldDef.key },
+          data: { type: 'PRIORITY' as any },
+        });
+        console.log(`  → Updated field type to PRIORITY: ${fieldDef.name}`);
+      } else {
+        console.log(`  → Field already exists: ${fieldDef.name}`);
+      }
       continue;
     }
 
@@ -353,6 +361,11 @@ export async function seedCustomFields() {
         settings: fieldDef.settings,
       },
     });
+
+    if (fieldDef.key === 'PRIORITY') {
+      console.log(`  ✓ Created field: ${fieldDef.name} (options on PriorityScheme)`);
+      continue;
+    }
 
     // Create options if provided
     if (fieldDef.options && fieldDef.options.length > 0) {

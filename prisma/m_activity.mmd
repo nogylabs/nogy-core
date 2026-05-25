@@ -17,6 +17,8 @@ erDiagram
   USER ||--o{ STORED_FILE : "uploaded files"
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has field values"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "defines value type"
+  %% NG-402-P2: core priority property (not ActivityFieldValue for PRIORITY type)
+  PRIORITY_OPTION ||--o{ ACTIVITY : "priorityOptionId"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "selected options"
   FIELD_OPTION ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "options"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_USER_VALUE : "selected users"
@@ -66,6 +68,8 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% FK -> PRIORITY_OPTION.id (nullable) — NG-402-P2 effective scheme default when omitted on create
+    string priorityOptionId
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
@@ -139,3 +143,5 @@ erDiagram
   FIELD_OPTION {}
   ACTIVITY_FIELD_OPTION_VALUE {}
   ACTIVITY_FIELD_USER_VALUE {}
+  PRIORITY_OPTION {}
+  PRIORITY_SCHEME {}

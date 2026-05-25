@@ -83,6 +83,10 @@ erDiagram
   USER ||--o{ ACTIVITY_EVENT : "acted on"
   USER ||--o{ STORED_FILE : "uploaded files"
   STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
+  %% NG-402-P2: Activity.priorityOptionId — options on PriorityScheme, not FieldOption
+  PRIORITY_OPTION ||--o{ ACTIVITY : "priority"
+  WORKSPACE ||--o{ PRIORITY_SCHEME : "custom priority schemes"
+  PRIORITY_SCHEME ||--o{ PRIORITY_OPTION : "options"
 
   %% --- Activity custom fields ---
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has values"
@@ -560,6 +564,8 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% FK -> PRIORITY_OPTION.id (nullable) — NG-402-P2
+    string priorityOptionId
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
@@ -630,6 +636,7 @@ erDiagram
     string id
     string key
     string name
+    %% FieldType incl. PRIORITY (NG-402-P2) — PRIORITY options on PRIORITY_SCHEME not FIELD_OPTION
     string type
     string uiHint
     boolean isSystem
@@ -915,6 +922,31 @@ erDiagram
     %% guest | member | manager | owner (semantic recipient column — NG-098)
     string roleKey
     boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NG-402-P2 — PriorityScheme / PriorityOption (see m_priority.mmd)
+  PRIORITY_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (null = system default scheme)
+    string workspaceId
+    string name
+    boolean isSystemDefault
+    boolean isActive
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PRIORITY_OPTION {
+    string id
+    %% FK -> PRIORITY_SCHEME.id
+    string schemeId
+    string key
+    string name
+    string color
+    int weight
+    boolean isDefault
     datetime createdAt
     datetime updatedAt
   }

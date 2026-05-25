@@ -12,6 +12,10 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import {
+  assertPriorityOptionInEffectiveScheme,
+  getDefaultPriorityOptionForWorkspace,
+} from '../../priorities/priority-scheme.service.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
 import { applyActivityTypeChange } from '../services/activity-type-change.service.js';
 import { incrementActivityTypeUsage } from '../../workspaces/services/workspace-metadata.js';
@@ -587,6 +591,7 @@ router.post('/', authenticateToken, async (req, res) => {
       dueDate,
       tags,
       customFields,
+      priorityOptionId: requestedPriorityOptionId,
     } = req.body;
 
     // Validate required fields
@@ -703,6 +708,20 @@ router.post('/', authenticateToken, async (req, res) => {
 
     const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
+    let resolvedPriorityOptionId: string | null =
+      typeof requestedPriorityOptionId === 'string' && requestedPriorityOptionId
+        ? requestedPriorityOptionId
+        : null;
+    if (resolvedPriorityOptionId) {
+      const check = await assertPriorityOptionInEffectiveScheme(workspaceId, resolvedPriorityOptionId);
+      if (!check.ok) {
+        return res.status(400).json({ error: check.message });
+      }
+    } else {
+      const def = await getDefaultPriorityOptionForWorkspace(workspaceId);
+      resolvedPriorityOptionId = def?.id ?? null;
+    }
+
     const coercedStart = coerceActivityPlanningDateTime(startDate ?? null);
     if (coercedStart === 'invalid') {
       return res.status(400).json({ error: 'Invalid startDate' });
@@ -734,6 +753,7 @@ router.post('/', authenticateToken, async (req, res) => {
           dueDate: coercedDue,
           completedAt,
           tags: Array.isArray(tags) ? tags : undefined,
+          priorityOptionId: resolvedPriorityOptionId,
         },
         include: {
           activityType: {
@@ -1290,6 +1310,7 @@ router.patch('/:id', authenticateToken, async (req, res) => {
       dueDate,
       tags,
       fieldUpdates,
+      priorityOptionId,
       activityTypeId,
       currentStatusId: requestedStatusId,
     } = req.body;
@@ -1376,6 +1397,21 @@ router.patch('/:id', authenticateToken, async (req, res) => {
     }
     if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags : [];
 
+    if (priorityOptionId !== undefined) {
+      if (priorityOptionId === null || priorityOptionId === '') {
+        const def = await getDefaultPriorityOptionForWorkspace(activity.workspaceId);
+        updateData.priorityOptionId = def?.id ?? null;
+      } else if (typeof priorityOptionId === 'string') {
+        const check = await assertPriorityOptionInEffectiveScheme(activity.workspaceId, priorityOptionId);
+        if (!check.ok) {
+          return res.status(400).json({ error: check.message });
+        }
+        updateData.priorityOptionId = priorityOptionId;
+      } else {
+        return res.status(400).json({ error: 'Invalid priorityOptionId' });
+      }
+    }
+
     const ymdFromPatch = (v: unknown): string | null => {
       if (v == null || v === '') return null;
       if (typeof v === 'string') {
@@ -1452,8 +1488,15 @@ router.patch('/:id', authenticateToken, async (req, res) => {
         for (const [fieldId, value] of Object.entries(fieldUpdates)) {
           const field = await tx.fieldDefinition.findUnique({
             where: { id: fieldId },
-            select: { key: true, name: true },
+            select: { key: true, name: true, type: true },
           });
+
+          if (field?.key === 'PRIORITY' || field?.type === 'PRIORITY') {
+            console.warn(
+              `[NG-402-P2] Ignoring fieldUpdates for PRIORITY on activity ${id}; use priorityOptionId`,
+            );
+            continue;
+          }
 
           const fieldValue = await tx.activityFieldValue.findFirst({
             where: {

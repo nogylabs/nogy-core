@@ -11,6 +11,9 @@ erDiagram
   WORKSPACE ||--o{ DOMAIN_EVENT : "domain events (optional FK)"
   WORKSPACE ||--|| NOTIFICATION_SCHEME : "1:1 notification scheme (NG-098)"
   NOTIFICATION_SCHEME ||--o{ NOTIFICATION_RULE : "event x roleKey rows"
+  %% NG-402-P2: optional custom PriorityScheme per workspace (system row has workspaceId null)
+  WORKSPACE ||--o{ PRIORITY_SCHEME : "priority schemes"
+  PRIORITY_SCHEME ||--o{ PRIORITY_OPTION : "options"
   %% NG-071: workspace /plan timeline markers (no Activity FK in MVP0)
   WORKSPACE ||--o{ WORKSPACE_MILESTONE : "plan milestones"
   WORKSPACE ||--o{ WORKSPACE_RELEASE : "plan releases"
@@ -131,6 +134,29 @@ erDiagram
     string eventType
     string roleKey
     boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PRIORITY_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (null = system default)
+    string workspaceId
+    string name
+    boolean isSystemDefault
+    boolean isActive
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PRIORITY_OPTION {
+    string id
+    string schemeId
+    string key
+    string name
+    string color
+    int weight
+    boolean isDefault
     datetime createdAt
     datetime updatedAt
   }

@@ -152,8 +152,9 @@ const defaultFieldSchemes: FieldSchemeDefinition[] = [
       { fieldKey: 'PROGRESS', required: false, hidden: false, orderIndex: 3 },
       { fieldKey: 'DEPENDENCIES', required: false, hidden: false, orderIndex: 4 },
       { fieldKey: 'RISK_LEVEL', required: false, hidden: false, orderIndex: 5 },
-      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 6 },
-      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'PRIORITY', required: true, hidden: false, orderIndex: 6 },
+      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 8 },
     ],
   },
 ];
