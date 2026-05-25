@@ -205,6 +205,8 @@ model Workspace {
   ownerUserId          String
   visibility           WorkspaceVisibility       @default(OPEN)
   lifecycleStatus      WorkspaceLifecycleStatus  @default(ACTIVE)
+  /// Extensible workspace bag (NG-401 activityTypeUsage, future keys) — pattern mirrors Board.configuration.
+  metadata             Json?
   activities           Activity[]
   boards               Board[]
   activityFlowSchema   ActivityFlowSchema?       @relation(fields: [activityFlowSchemaId], references: [id])

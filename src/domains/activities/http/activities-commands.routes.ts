@@ -13,6 +13,8 @@ import {
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
+import { applyActivityTypeChange } from '../services/activity-type-change.service.js';
+import { incrementActivityTypeUsage } from '../../workspaces/services/workspace-metadata.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -838,6 +840,9 @@ router.post('/', authenticateToken, async (req, res) => {
     });
 
     await enrichActivityShallowUsers(activity);
+    if (activity.activityType?.key) {
+      await incrementActivityTypeUsage(workspaceId, activity.activityType.key);
+    }
     res.status(201).json({
       success: true,
       activity,
@@ -1276,7 +1281,18 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
 router.patch('/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { summary, description, assigneeId, reporterId, startDate, dueDate, tags, fieldUpdates } = req.body;
+    const {
+      summary,
+      description,
+      assigneeId,
+      reporterId,
+      startDate,
+      dueDate,
+      tags,
+      fieldUpdates,
+      activityTypeId,
+      currentStatusId: requestedStatusId,
+    } = req.body;
 
     const activity = await prisma.activity.findUnique({
       where: { id },
@@ -1293,6 +1309,42 @@ router.patch('/:id', authenticateToken, async (req, res) => {
 
     if (!activity) {
       return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const actorId = (req as any).user.userId;
+
+    if (activityTypeId !== undefined && activityTypeId !== activity.activityTypeId) {
+      const typeChange = await applyActivityTypeChange({
+        activityId: id,
+        targetActivityTypeId: activityTypeId,
+        targetStatusId: requestedStatusId ?? null,
+        actorId,
+      });
+      if (!typeChange.ok) {
+        return res.status(typeChange.status).json({ error: typeChange.error });
+      }
+      const refreshed = await prisma.activity.findUnique({
+        where: { id },
+        include: {
+          assignee: {
+            select: { id: true, email: true, fullName: true },
+          },
+          activityType: {
+            select: { id: true, key: true, name: true, icon: true, color: true },
+          },
+          currentStatus: {
+            select: { id: true, key: true, name: true, color: true, category: true },
+          },
+        },
+      });
+      await enrichActivityShallowUsers(refreshed);
+      return res.json(refreshed);
+    }
+
+    if (activityTypeId !== undefined && requestedStatusId !== undefined) {
+      return res.status(400).json({
+        error: 'currentStatusId cannot be sent without changing activityTypeId',
+      });
     }
 
     const updateData: any = {};
@@ -1342,7 +1394,6 @@ router.patch('/:id', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Due date must be on or after start date' });
     }
 
-    const actorId = (req as any).user.userId;
     const shouldTrackAssignee = assigneeId !== undefined && (assigneeId || null) !== activity.assigneeId;
     const nextAssignee = shouldTrackAssignee && assigneeId
       ? await prisma.user.findUnique({

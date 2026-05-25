@@ -7,6 +7,7 @@ import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 
 const router = Router();
 
@@ -200,6 +201,27 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
   } catch (error: any) {
     console.error('Get valid transitions error:', error);
     res.status(500).json({ error: 'Failed to fetch valid transitions' });
+  }
+});
+
+// GET /api/activities/:id/type-change-preview — NG-401 flow/status pick before type change
+router.get('/:id/type-change-preview', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const targetActivityTypeId =
+      typeof req.query.targetActivityTypeId === 'string' ? req.query.targetActivityTypeId : '';
+    if (!targetActivityTypeId) {
+      return res.status(400).json({ error: 'targetActivityTypeId query parameter is required' });
+    }
+
+    const preview = await buildTypeChangePreview(id, targetActivityTypeId);
+    if ('error' in preview && 'status' in preview) {
+      return res.status(preview.status).json({ error: preview.error });
+    }
+    res.json(preview);
+  } catch (error) {
+    console.error('Type change preview error:', error);
+    res.status(500).json({ error: 'Failed to build type change preview' });
   }
 });
 

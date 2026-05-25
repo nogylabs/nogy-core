@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { cloneActivityTypeSchemeById } from '../services/clone-activity-type-scheme.service.js';
 
 const router = Router();
 
@@ -146,6 +147,24 @@ router.put('/:id/levels', authenticateToken, requireSystemAdmin, async (req, res
   } catch (error) {
     console.error('Update scheme levels error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// POST /:id/clone — duplicate scheme levels + type assignments
+router.post('/:id/clone', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const cloned = await cloneActivityTypeSchemeById(id);
+    res.status(201).json({ success: true, id: cloned.id, name: cloned.name });
+  } catch (error: any) {
+    console.error('Clone activity type scheme error:', error);
+    if (error.message === 'Activity type scheme not found') {
+      return res.status(404).json({ success: false, message: error.message });
+    }
+    if (error.code === 'P2002') {
+      return res.status(400).json({ success: false, message: 'A scheme with this name already exists' });
+    }
+    res.status(500).json({ success: false, message: 'Failed to clone activity type scheme' });
   }
 });
 
