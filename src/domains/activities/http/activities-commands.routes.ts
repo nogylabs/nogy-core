@@ -19,6 +19,8 @@ import {
 import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
 import { applyActivityTypeChange } from '../services/activity-type-change.service.js';
 import { incrementActivityTypeUsage } from '../../workspaces/services/workspace-metadata.js';
+import { syncActivitySprintMemberships } from '../services/activity-sprint-field.service.js';
+import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -256,11 +258,42 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/activities/:id/children - Create a child activity with summary only (scheme-derived child type)
+// PATCH /api/activities/:id/sprint-memberships — sync SprintActivity rows (NG-402-P1)
+router.patch('/:id/sprint-memberships', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = (req.body || {}) as { addSprintIds?: string[]; removeSprintIds?: string[] };
+    const actorUserId = (req as any).user.userId as string;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!activity) return res.status(404).json({ error: 'Activity not found' });
+
+    const value = await syncActivitySprintMemberships(
+      id,
+      {
+        addSprintIds: Array.isArray(body.addSprintIds) ? body.addSprintIds : [],
+        removeSprintIds: Array.isArray(body.removeSprintIds) ? body.removeSprintIds : [],
+      },
+      actorUserId,
+    );
+    return res.json({ value });
+  } catch (err) {
+    if (err instanceof SprintServiceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    console.error('Sync sprint memberships error:', err);
+    return res.status(500).json({ error: 'Failed to update sprint memberships' });
+  }
+});
+
+// POST /api/activities/:id/children - Create a child activity (optional activityTypeId)
 router.post('/:id/children', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { summary } = req.body as { summary?: string };
+    const { summary, activityTypeId } = req.body as { summary?: string; activityTypeId?: string };
 
     if (!summary || !summary.trim()) {
       return res.status(400).json({ error: 'summary is required' });
@@ -309,7 +342,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Parent activity type has no allowed child level' });
     }
 
-    const childAssignment = await prisma.activityTypeSchemeAssignment.findFirst({
+    const childAssignments = await prisma.activityTypeSchemeAssignment.findMany({
       where: {
         schemeLevel: {
           schemeId: parent.workspace.activityTypeSchemeId,
@@ -320,8 +353,17 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       select: { typeId: true },
     });
 
-    if (!childAssignment) {
+    if (childAssignments.length === 0) {
       return res.status(400).json({ error: 'No activity type configured for child level' });
+    }
+
+    let resolvedTypeId = childAssignments[0].typeId;
+    if (activityTypeId) {
+      const match = childAssignments.find((a) => a.typeId === activityTypeId);
+      if (!match) {
+        return res.status(400).json({ error: 'activityTypeId is not allowed for child level' });
+      }
+      resolvedTypeId = match.typeId;
     }
 
     const currentUserId = (req as any).user.userId;
@@ -329,7 +371,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
 
     const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
       workspaceId: parent.workspaceId,
-      activityTypeId: childAssignment.typeId,
+      activityTypeId: resolvedTypeId,
     });
     const todoStatus = await prisma.activityStatus.findFirst({ where: { key: 'TODO' } });
     const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
@@ -360,7 +402,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
         data: {
           key: activityKey,
           workspaceId: parent.workspaceId,
-          activityTypeId: childAssignment.typeId,
+          activityTypeId: resolvedTypeId,
           currentStatusId: initialStatusRow.id,
           summary: summary.trim(),
           creatorId: currentUserId,
@@ -381,7 +423,8 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
           activityType: { select: { key: true, name: true, icon: true, color: true } },
           assignee: { select: { id: true, email: true, fullName: true } },
           reporter: { select: { id: true, email: true, fullName: true } },
-          currentStatus: { select: { key: true, name: true, color: true, category: true } },
+          currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+          priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
         },
       });
       await emitActivityCreated(tx, {
@@ -1559,10 +1602,15 @@ router.patch('/:id', authenticateToken, async (req, res) => {
         },
         currentStatus: {
           select: {
+            id: true,
             key: true,
             name: true,
             color: true,
+            category: true,
           },
+        },
+        priorityOption: {
+          select: { id: true, key: true, name: true, color: true, weight: true },
         },
         reporter: {
           select: {

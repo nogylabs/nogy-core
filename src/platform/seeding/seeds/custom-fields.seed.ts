@@ -149,15 +149,15 @@ const customFields: FieldDefinitionSeed[] = [
     key: 'ENVIRONMENT',
     name: 'Environment',
     type: 'SINGLE_SELECT',
-    uiHint: 'DROPDOWN',
+    uiHint: 'COLOR_DROPDOWN',
     isSystem: false,
     isEditable: true,
     settings: {},
     description: 'Context where issue occurs',
     options: [
-      { key: 'DEVELOPMENT', label: 'Development', orderIndex: 0 },
-      { key: 'STAGING', label: 'Staging', orderIndex: 1 },
-      { key: 'PRODUCTION', label: 'Production', orderIndex: 2 },
+      { key: 'DEVELOPMENT', label: 'Development', color: '#3B82F6', orderIndex: 0 },
+      { key: 'STAGING', label: 'Staging', color: '#EAB308', orderIndex: 1 },
+      { key: 'PRODUCTION', label: 'Production', color: '#B42318', orderIndex: 2 },
     ],
   },
   {
@@ -343,6 +343,24 @@ export async function seedCustomFields() {
           data: { type: 'PRIORITY' as any },
         });
         console.log(`  → Updated field type to PRIORITY: ${fieldDef.name}`);
+      } else if (fieldDef.key === 'ENVIRONMENT') {
+        await prisma.fieldDefinition.update({
+          where: { key: fieldDef.key },
+          data: { uiHint: 'COLOR_DROPDOWN' as any },
+        });
+        if (fieldDef.options?.length) {
+          for (const option of fieldDef.options) {
+            await prisma.fieldOption.updateMany({
+              where: { fieldId: existing.id, key: option.key },
+              data: {
+                label: option.label,
+                color: option.color || null,
+                orderIndex: option.orderIndex,
+              },
+            });
+          }
+        }
+        console.log(`  → Updated ENVIRONMENT field (COLOR_DROPDOWN + option colors)`);
       } else {
         console.log(`  → Field already exists: ${fieldDef.name}`);
       }

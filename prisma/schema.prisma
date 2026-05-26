@@ -1182,6 +1182,7 @@ enum FieldUiHint {
   CHECKBOXES
   TAGS
   COLOR_TAGS
+  COLOR_DROPDOWN
 }
 
 enum ActivityEventType {

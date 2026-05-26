@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
-import { getActivitySprintOnBoard, SprintServiceError } from '../../boards/shared/sprints.service.js';
+import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
@@ -8,6 +8,7 @@ import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.err
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
 import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-scheme.service.js';
+import { getActivitySprintFieldContext } from '../services/activity-sprint-field.service.js';
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 
 const router = Router();
@@ -63,6 +64,69 @@ router.get('/:id/status-history', authenticateToken, async (req, res) => {
   } catch (error: any) {
     console.error('Get activity status history error:', error);
     res.status(500).json({ error: 'Failed to fetch activity status history' });
+  }
+});
+
+// GET /api/activities/:id/child-type-options — allowed child activity types (NG-402-P1)
+router.get('/:id/child-type-options', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const parent = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        activityTypeId: true,
+        workspace: { select: { activityTypeSchemeId: true } },
+      },
+    });
+    if (!parent) return res.status(404).json({ error: 'Activity not found' });
+    if (!parent.workspace.activityTypeSchemeId) {
+      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
+    }
+
+    const parentAssignment = await prisma.activityTypeSchemeAssignment.findFirst({
+      where: {
+        typeId: parent.activityTypeId,
+        schemeLevel: { schemeId: parent.workspace.activityTypeSchemeId },
+      },
+      include: { schemeLevel: true },
+    });
+    if (!parentAssignment) {
+      return res.status(400).json({ error: 'Parent activity type not available in this workspace scheme' });
+    }
+
+    const childLevel = parentAssignment.schemeLevel.level - 1;
+    if (childLevel < 0) {
+      return res.json({ items: [], defaultTypeId: null });
+    }
+
+    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+      where: {
+        schemeLevel: {
+          schemeId: parent.workspace.activityTypeSchemeId,
+          level: childLevel,
+        },
+      },
+      orderBy: { orderIndex: 'asc' },
+      include: {
+        type: { select: { id: true, key: true, name: true, icon: true, color: true } },
+      },
+    });
+
+    const items = assignments.map((a) => ({
+      id: a.type.id,
+      key: a.type.key,
+      name: a.type.name,
+      icon: a.type.icon,
+      color: a.type.color,
+    }));
+    return res.json({
+      items,
+      defaultTypeId: items[0]?.id ?? null,
+    });
+  } catch (error) {
+    console.error('Get child type options error:', error);
+    res.status(500).json({ error: 'Failed to fetch child type options' });
   }
 });
 
@@ -421,7 +485,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             activityType: { select: { key: true, name: true, icon: true, color: true } },
             assignee: { select: { id: true, email: true, fullName: true } },
             reporter: { select: { id: true, email: true, fullName: true } },
-            currentStatus: { select: { key: true, name: true, color: true, category: true } },
+            currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+            priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
           },
           orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
         },
@@ -465,13 +530,13 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               fullName: true,
             },
           },
-        creator: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
+          creator: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+            },
           },
-        },
           workspace: {
             select: {
               id: true,
@@ -524,7 +589,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               activityType: { select: { key: true, name: true, icon: true, color: true } },
               assignee: { select: { id: true, email: true, fullName: true } },
               reporter: { select: { id: true, email: true, fullName: true } },
-              currentStatus: { select: { key: true, name: true, color: true, category: true } },
+              currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+              priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
             },
             orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
           },
@@ -699,26 +765,28 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       };
     });
 
-    const boardIdParam = typeof req.query.boardId === 'string' ? req.query.boardId.trim() : '';
-    if (boardIdParam) {
+    const sprintFieldIdx = fields.findIndex(
+      (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',
+    );
+    if (sprintFieldIdx >= 0) {
       try {
-        const scrumSprint = await getActivitySprintOnBoard(activity.id, boardIdParam);
-        if (scrumSprint) {
-          const sprintFieldIdx = fields.findIndex(
-            (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',
-          );
-          if (sprintFieldIdx >= 0) {
-            fields[sprintFieldIdx] = {
-              ...fields[sprintFieldIdx],
-              value: scrumSprint.sprintName,
-              isEditable: false,
-            };
-          }
-        }
+        const sprintContext = await getActivitySprintFieldContext(activity.id);
+        fields[sprintFieldIdx] = {
+          ...fields[sprintFieldIdx],
+          value: sprintContext,
+          isEditable: true,
+        };
       } catch (err) {
         if (!(err instanceof SprintServiceError && err.statusCode === 404)) {
           throw err;
         }
+      }
+    }
+
+    for (let i = 0; i < fields.length; i++) {
+      const key = fields[i].fieldKey;
+      if (key === 'FIX_VERSION' || key === 'COMPONENT') {
+        fields[i] = { ...fields[i], isEditable: false };
       }
     }
 
