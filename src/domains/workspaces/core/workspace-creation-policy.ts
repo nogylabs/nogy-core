@@ -1,0 +1,46 @@
+import prisma from '../../../platform/persistence/prisma.js';
+import { isAdminOrSystemAdmin } from '../../access-control/policies/index.js';
+
+export type WorkspaceCreationPolicy = {
+  canCreate: boolean;
+  allowedTypes: string[];
+};
+
+const ADMIN_ALLOWED_TYPES = ['PORTFOLIO', 'DEVELOPMENT', 'CUSTOM'] as const;
+const USER_ALLOWED_TYPES = ['DEVELOPMENT'] as const;
+
+export async function resolveWorkspaceCreationPolicy(
+  globalRole: string | undefined
+): Promise<WorkspaceCreationPolicy> {
+  if (isAdminOrSystemAdmin(globalRole)) {
+    return { canCreate: true, allowedTypes: [...ADMIN_ALLOWED_TYPES] };
+  }
+
+  const settings = await prisma.instanceSettings.findUnique({
+    where: { id: 'INSTANCE' },
+    select: { allowLoggedInUserDevelopmentWorkspaceCreate: true },
+  });
+
+  const enabled = settings?.allowLoggedInUserDevelopmentWorkspaceCreate ?? true;
+  if (!enabled) {
+    return { canCreate: false, allowedTypes: [] };
+  }
+
+  return { canCreate: true, allowedTypes: [...USER_ALLOWED_TYPES] };
+}
+
+export function assertWorkspaceTypeAllowed(
+  policy: WorkspaceCreationPolicy,
+  type: string | undefined
+): string | null {
+  if (!policy.canCreate) {
+    return 'You are not allowed to create workspaces';
+  }
+
+  const workspaceType = type || 'DEVELOPMENT';
+  if (!policy.allowedTypes.includes(workspaceType)) {
+    return `Workspace type "${workspaceType}" is not allowed`;
+  }
+
+  return null;
+}

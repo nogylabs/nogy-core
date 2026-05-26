@@ -2,7 +2,8 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../user-avatar-enrichment.service.js';
-import { sendActivationEmail } from '../../../platform/email/email.service.js';
+import { sendActivationEmail, sendPasswordResetEmail } from '../../../platform/email/email.service.js';
+import { deleteSystemUser } from '../core/system-user-delete.service.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import settingsRoutes from './system-settings.routes.js';
 import smtpRoutes from './system-smtp.routes.js';
@@ -250,11 +251,13 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
   try {
     const { id } = req.params;
     const currentUser = (req as any).user as { userId: string; globalRole: string; email: string };
-    const { email, globalRole, emailVerified, isAccountEnabled } = req.body as {
+    const { email, globalRole, emailVerified, isAccountEnabled, password, sendEmail } = req.body as {
       email?: string;
       globalRole?: string;
       emailVerified?: boolean;
       isAccountEnabled?: boolean;
+      password?: string;
+      sendEmail?: boolean;
     };
 
     if (
@@ -297,32 +300,106 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
       }
     }
 
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
 
     if (email) updateData.email = email;
-    if (globalRole) updateData.globalRole = (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any;
+    if (globalRole) {
+      updateData.globalRole =
+        globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
+    }
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
     if (isAccountEnabled !== undefined) updateData.isAccountEnabled = Boolean(isAccountEnabled);
 
-    if (Object.keys(updateData).length === 0) {
+    if (password) {
+      updateData.password = await bcrypt.hash(password, 10);
+      updateData.emailVerified = true;
+    }
+
+    const hasProfileUpdate = Object.keys(updateData).length > 0;
+
+    if (!hasProfileUpdate && !sendEmail) {
       return res.status(400).json({ success: false, message: 'No valid fields to update' });
     }
 
-    const user = await prisma.user.update({
-      where: { id },
-      data: updateData,
-      select: {
-        id: true,
-        email: true,
-        globalRole: true,
-        emailVerified: true,
-        isAccountEnabled: true,
-      },
-    });
+    const user = hasProfileUpdate
+      ? await prisma.user.update({
+          where: { id },
+          data: updateData,
+          select: {
+            id: true,
+            email: true,
+            globalRole: true,
+            emailVerified: true,
+            isAccountEnabled: true,
+          },
+        })
+      : await prisma.user.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            email: true,
+            globalRole: true,
+            emailVerified: true,
+            isAccountEnabled: true,
+          },
+        });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    let responseMessage = 'User updated successfully';
+
+    if (sendEmail) {
+      const settings = await prisma.instanceSettings.findUnique({
+        where: { id: 'INSTANCE' },
+        select: { passwordTokenTTLHours: true, smtpEnabled: true },
+      });
+
+      if (!settings?.smtpEnabled) {
+        return res.status(400).json({
+          success: false,
+          message: 'SMTP is not configured. Use "Set password now" instead.',
+        });
+      }
+
+      const tokenTTLHours = settings.passwordTokenTTLHours || 48;
+      const resetToken =
+        Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      const expiresAt = new Date();
+      expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
+
+      await prisma.passwordToken.updateMany({
+        where: {
+          userId: id,
+          purpose: 'PASSWORD_RESET',
+          used: false,
+        },
+        data: {
+          used: true,
+          usedAt: new Date(),
+        },
+      });
+
+      await prisma.passwordToken.create({
+        data: {
+          userId: id,
+          token: resetToken,
+          purpose: 'PASSWORD_RESET',
+          expiresAt,
+          used: false,
+        },
+      });
+
+      const emailSent = await sendPasswordResetEmail(user.email, resetToken, tokenTTLHours);
+      responseMessage = emailSent
+        ? 'User updated successfully. Password reset email sent.'
+        : 'User updated successfully, but password reset email failed to send.';
+    }
 
     res.json({
       success: true,
-      message: 'User updated successfully',
+      message: responseMessage,
       user,
     });
   } catch (error) {
@@ -335,10 +412,15 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
 router.delete('/users/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+    const actorUserId = (req as { user?: { userId: string } }).user?.userId;
+    if (!actorUserId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
 
-    await prisma.user.delete({
-      where: { id },
-    });
+    const result = await deleteSystemUser(id, actorUserId);
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
 
     res.json({
       success: true,
