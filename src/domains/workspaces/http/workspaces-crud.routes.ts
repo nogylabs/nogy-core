@@ -4,7 +4,7 @@ import { getWorkspaceTemplate } from '../../../platform/config/workspace-templat
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
 import { ensureDefaultMatrixForWorkspace } from '../../../platform/seeding/seeds/workspace-permission-matrix.seed.js';
-import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
+import { isAdmin, isAdminOrSystemAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import {
   assertCan,
   assertCanPurgeWorkspace,
@@ -17,6 +17,10 @@ import {
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { buildWorkspacePurgePreview } from '../services/workspace-purge-preview.service.js';
 import { executeWorkspacePurge } from '../services/workspace-purge.service.js';
+import {
+  assertWorkspaceTypeAllowed,
+  resolveWorkspaceCreationPolicy,
+} from '../core/workspace-creation-policy.js';
 
 const router = Router();
 
@@ -135,11 +139,27 @@ router.get('/', async (req: any, res) => {
   }
 });
 
+// GET /api/workspaces/creation-policy — NGB-046
+router.get('/creation-policy', async (req: any, res) => {
+  try {
+    const policy = await resolveWorkspaceCreationPolicy(req.user?.globalRole);
+    res.json(policy);
+  } catch (error) {
+    console.error('Get workspace creation policy error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // Create new workspace
 router.post('/', async (req: any, res) => {
   try {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
+
+    const policy = await resolveWorkspaceCreationPolicy(globalRole);
+    if (!policy.canCreate) {
+      return res.status(403).json({ success: false, message: 'You are not allowed to create workspaces' });
+    }
 
     const { name, key, type, description, parentId, ownerId, visibility } = req.body as {
       name?: string;
@@ -192,9 +212,15 @@ router.post('/', async (req: any, res) => {
       rootId = parent.rootId || parent.id;
     }
 
+    const typeError = assertWorkspaceTypeAllowed(policy, type);
+    if (typeError) {
+      return res.status(400).json({ success: false, message: typeError });
+    }
+
     const workspaceType = (type as any) || 'DEVELOPMENT';
 
-    const ownerUserId = await resolveOwnerUserId(ownerId ?? undefined);
+    const effectiveOwnerId = isAdminOrSystemAdmin(globalRole) ? ownerId ?? userId : userId;
+    const ownerUserId = await resolveOwnerUserId(effectiveOwnerId);
 
     const visibilityEnum =
       visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
@@ -214,19 +240,17 @@ router.post('/', async (req: any, res) => {
       },
     });
 
-    if (ownerId) {
-      await prisma.workspaceMembership.upsert({
-        where: {
-          workspaceId_userId: { workspaceId: workspace.id, userId: ownerId },
-        },
-        create: {
-          workspaceId: workspace.id,
-          userId: ownerId,
-          role: 'MANAGER',
-        },
-        update: { role: 'MANAGER' },
-      });
-    }
+    await prisma.workspaceMembership.upsert({
+      where: {
+        workspaceId_userId: { workspaceId: workspace.id, userId: ownerUserId },
+      },
+      create: {
+        workspaceId: workspace.id,
+        userId: ownerUserId,
+        role: 'MANAGER',
+      },
+      update: { role: 'MANAGER' },
+    });
 
     await ensureDefaultMatrixForWorkspace(workspace.id);
 

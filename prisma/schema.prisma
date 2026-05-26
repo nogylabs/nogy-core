@@ -144,6 +144,8 @@ model InstanceSettings {
   logoMimeType                String?
   logoFileName                String?
   selfRegistrationEnabled     Boolean   @default(false)
+  /// NGB-046: when true, normal USERs may create DEVELOPMENT workspaces from Home (admins unaffected)
+  allowLoggedInUserDevelopmentWorkspaceCreate Boolean @default(true)
   accessRequestExpirationDays Int       @default(30)
   domainEventsRetentionDays           Int     @default(30)
   domainEventsRetainIndefinitely      Boolean @default(false)
