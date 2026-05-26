@@ -205,6 +205,8 @@ model Workspace {
   ownerUserId          String
   visibility           WorkspaceVisibility       @default(OPEN)
   lifecycleStatus      WorkspaceLifecycleStatus  @default(ACTIVE)
+  /// Extensible workspace bag (NG-401 activityTypeUsage, future keys) — pattern mirrors Board.configuration.
+  metadata             Json?
   activities           Activity[]
   boards               Board[]
   activityFlowSchema   ActivityFlowSchema?       @relation(fields: [activityFlowSchemaId], references: [id])
@@ -217,6 +219,7 @@ model Workspace {
   preferences          WorkspacePreference[]
   rolePermissions      WorkspaceRolePermission[]
   notificationSchemes  NotificationScheme[]
+  prioritySchemes      PriorityScheme[]
   domainEvents         DomainEvent[]
   planMilestones       WorkspaceMilestone[]
   planReleases         WorkspaceRelease[]
@@ -681,8 +684,10 @@ model Activity {
   dueDate         DateTime?
   completedAt     DateTime?
   tags            Json?
+  priorityOptionId String?
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
+  priorityOption  PriorityOption?      @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
   activityType    ActivityType         @relation(fields: [activityTypeId], references: [id])
   assignee        User?                @relation("ActivityAssignee", fields: [assigneeId], references: [id])
   creator         User?                @relation("ActivityCreator", fields: [creatorId], references: [id])
@@ -710,6 +715,40 @@ model Activity {
   @@index([workspaceId, completedAt])
   @@index([workspaceId, rank])
   @@index([workspaceId, assigneeId, onboardingCatalogKey])
+  @@index([priorityOptionId])
+}
+
+/// NG-402-P2: system + per-workspace priority option sets (weights for sort only).
+model PriorityScheme {
+  id              String           @id @default(uuid())
+  workspaceId     String?
+  name            String
+  isSystemDefault Boolean          @default(false)
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  workspace       Workspace?       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  options         PriorityOption[]
+
+  @@index([workspaceId])
+  @@index([workspaceId, isActive])
+}
+
+model PriorityOption {
+  id         String         @id @default(uuid())
+  schemeId   String
+  key        String
+  name       String
+  color      String?
+  weight     Int
+  isDefault  Boolean        @default(false)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  scheme     PriorityScheme @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+  activities Activity[]
+
+  @@unique([schemeId, key])
+  @@index([schemeId, weight])
 }
 
 model ActivityEvent {
@@ -1127,6 +1166,7 @@ enum FieldType {
   DATE
   DATETIME
   SINGLE_SELECT
+  PRIORITY
   MULTI_SELECT
   USER_SINGLE
   USER_MULTI
@@ -1142,6 +1182,7 @@ enum FieldUiHint {
   CHECKBOXES
   TAGS
   COLOR_TAGS
+  COLOR_DROPDOWN
 }
 
 enum ActivityEventType {

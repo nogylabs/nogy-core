@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { cloneActivityFlowById } from '../services/clone-activity-flow.service.js';
 
 const router = Router();
 
@@ -202,6 +203,24 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
   } catch (error) {
     console.error('Update flow error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// POST /:id/clone — duplicate flow graph (statuses, transitions) with timestamped name
+router.post('/:id/clone', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const cloned = await cloneActivityFlowById(id);
+    res.status(201).json({ success: true, id: cloned.id, name: cloned.name });
+  } catch (error: any) {
+    console.error('Clone activity flow error:', error);
+    if (error.message === 'Activity flow not found') {
+      return res.status(404).json({ success: false, message: error.message });
+    }
+    if (error.code === 'P2002') {
+      return res.status(400).json({ success: false, message: 'A flow with this name already exists' });
+    }
+    res.status(500).json({ success: false, message: 'Failed to clone activity flow' });
   }
 });
 

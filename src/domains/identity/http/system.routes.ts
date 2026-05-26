@@ -10,6 +10,7 @@ import systemNotificationRoutes from '../../notifications/http/system-notificati
 import systemNotificationJobsRoutes from '../../notifications/http/system-notification-jobs.routes.js';
 import systemNotificationPolicyRoutes from '../../notifications/http/system-notification-policy.routes.js';
 import systemWorkspaceNotificationDefaultsRoutes from '../../notifications/http/system-workspace-notification-defaults.routes.js';
+import systemPrioritySchemeRoutes from '../../priorities/http/system-priority-scheme.routes.js';
 
 const router = Router();
 
@@ -20,6 +21,7 @@ router.use('/notifications', systemNotificationRoutes);
 router.use('/notifications', systemNotificationJobsRoutes);
 router.use('/notification-policy', systemNotificationPolicyRoutes);
 router.use('/workspace-notification-defaults', systemWorkspaceNotificationDefaultsRoutes);
+router.use('/priority-scheme', systemPrioritySchemeRoutes);
 
 // Users - List users (SYSADMIN full, ADMIN self + same-domain)
 // GET /api/system/users - List users
