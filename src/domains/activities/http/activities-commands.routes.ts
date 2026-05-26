@@ -12,7 +12,15 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import {
+  assertPriorityOptionInEffectiveScheme,
+  getDefaultPriorityOptionForWorkspace,
+} from '../../priorities/priority-scheme.service.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../services/resolve-initial-activity-status.service.js';
+import { applyActivityTypeChange } from '../services/activity-type-change.service.js';
+import { incrementActivityTypeUsage } from '../../workspaces/services/workspace-metadata.js';
+import { syncActivitySprintMemberships } from '../services/activity-sprint-field.service.js';
+import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -250,11 +258,42 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/activities/:id/children - Create a child activity with summary only (scheme-derived child type)
+// PATCH /api/activities/:id/sprint-memberships — sync SprintActivity rows (NG-402-P1)
+router.patch('/:id/sprint-memberships', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const body = (req.body || {}) as { addSprintIds?: string[]; removeSprintIds?: string[] };
+    const actorUserId = (req as any).user.userId as string;
+
+    const activity = await prisma.activity.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!activity) return res.status(404).json({ error: 'Activity not found' });
+
+    const value = await syncActivitySprintMemberships(
+      id,
+      {
+        addSprintIds: Array.isArray(body.addSprintIds) ? body.addSprintIds : [],
+        removeSprintIds: Array.isArray(body.removeSprintIds) ? body.removeSprintIds : [],
+      },
+      actorUserId,
+    );
+    return res.json({ value });
+  } catch (err) {
+    if (err instanceof SprintServiceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    console.error('Sync sprint memberships error:', err);
+    return res.status(500).json({ error: 'Failed to update sprint memberships' });
+  }
+});
+
+// POST /api/activities/:id/children - Create a child activity (optional activityTypeId)
 router.post('/:id/children', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { summary } = req.body as { summary?: string };
+    const { summary, activityTypeId } = req.body as { summary?: string; activityTypeId?: string };
 
     if (!summary || !summary.trim()) {
       return res.status(400).json({ error: 'summary is required' });
@@ -303,7 +342,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Parent activity type has no allowed child level' });
     }
 
-    const childAssignment = await prisma.activityTypeSchemeAssignment.findFirst({
+    const childAssignments = await prisma.activityTypeSchemeAssignment.findMany({
       where: {
         schemeLevel: {
           schemeId: parent.workspace.activityTypeSchemeId,
@@ -314,8 +353,17 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       select: { typeId: true },
     });
 
-    if (!childAssignment) {
+    if (childAssignments.length === 0) {
       return res.status(400).json({ error: 'No activity type configured for child level' });
+    }
+
+    let resolvedTypeId = childAssignments[0].typeId;
+    if (activityTypeId) {
+      const match = childAssignments.find((a) => a.typeId === activityTypeId);
+      if (!match) {
+        return res.status(400).json({ error: 'activityTypeId is not allowed for child level' });
+      }
+      resolvedTypeId = match.typeId;
     }
 
     const currentUserId = (req as any).user.userId;
@@ -323,7 +371,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
 
     const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
       workspaceId: parent.workspaceId,
-      activityTypeId: childAssignment.typeId,
+      activityTypeId: resolvedTypeId,
     });
     const todoStatus = await prisma.activityStatus.findFirst({ where: { key: 'TODO' } });
     const preferredStatusId = resolvedInitial?.id ?? todoStatus?.id;
@@ -354,7 +402,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
         data: {
           key: activityKey,
           workspaceId: parent.workspaceId,
-          activityTypeId: childAssignment.typeId,
+          activityTypeId: resolvedTypeId,
           currentStatusId: initialStatusRow.id,
           summary: summary.trim(),
           creatorId: currentUserId,
@@ -375,7 +423,8 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
           activityType: { select: { key: true, name: true, icon: true, color: true } },
           assignee: { select: { id: true, email: true, fullName: true } },
           reporter: { select: { id: true, email: true, fullName: true } },
-          currentStatus: { select: { key: true, name: true, color: true, category: true } },
+          currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+          priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
         },
       });
       await emitActivityCreated(tx, {
@@ -585,6 +634,7 @@ router.post('/', authenticateToken, async (req, res) => {
       dueDate,
       tags,
       customFields,
+      priorityOptionId: requestedPriorityOptionId,
     } = req.body;
 
     // Validate required fields
@@ -701,6 +751,20 @@ router.post('/', authenticateToken, async (req, res) => {
 
     const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
+    let resolvedPriorityOptionId: string | null =
+      typeof requestedPriorityOptionId === 'string' && requestedPriorityOptionId
+        ? requestedPriorityOptionId
+        : null;
+    if (resolvedPriorityOptionId) {
+      const check = await assertPriorityOptionInEffectiveScheme(workspaceId, resolvedPriorityOptionId);
+      if (!check.ok) {
+        return res.status(400).json({ error: check.message });
+      }
+    } else {
+      const def = await getDefaultPriorityOptionForWorkspace(workspaceId);
+      resolvedPriorityOptionId = def?.id ?? null;
+    }
+
     const coercedStart = coerceActivityPlanningDateTime(startDate ?? null);
     if (coercedStart === 'invalid') {
       return res.status(400).json({ error: 'Invalid startDate' });
@@ -732,6 +796,7 @@ router.post('/', authenticateToken, async (req, res) => {
           dueDate: coercedDue,
           completedAt,
           tags: Array.isArray(tags) ? tags : undefined,
+          priorityOptionId: resolvedPriorityOptionId,
         },
         include: {
           activityType: {
@@ -838,6 +903,9 @@ router.post('/', authenticateToken, async (req, res) => {
     });
 
     await enrichActivityShallowUsers(activity);
+    if (activity.activityType?.key) {
+      await incrementActivityTypeUsage(workspaceId, activity.activityType.key);
+    }
     res.status(201).json({
       success: true,
       activity,
@@ -1276,7 +1344,19 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
 router.patch('/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const { summary, description, assigneeId, reporterId, startDate, dueDate, tags, fieldUpdates } = req.body;
+    const {
+      summary,
+      description,
+      assigneeId,
+      reporterId,
+      startDate,
+      dueDate,
+      tags,
+      fieldUpdates,
+      priorityOptionId,
+      activityTypeId,
+      currentStatusId: requestedStatusId,
+    } = req.body;
 
     const activity = await prisma.activity.findUnique({
       where: { id },
@@ -1293,6 +1373,42 @@ router.patch('/:id', authenticateToken, async (req, res) => {
 
     if (!activity) {
       return res.status(404).json({ error: 'Activity not found' });
+    }
+
+    const actorId = (req as any).user.userId;
+
+    if (activityTypeId !== undefined && activityTypeId !== activity.activityTypeId) {
+      const typeChange = await applyActivityTypeChange({
+        activityId: id,
+        targetActivityTypeId: activityTypeId,
+        targetStatusId: requestedStatusId ?? null,
+        actorId,
+      });
+      if (!typeChange.ok) {
+        return res.status(typeChange.status).json({ error: typeChange.error });
+      }
+      const refreshed = await prisma.activity.findUnique({
+        where: { id },
+        include: {
+          assignee: {
+            select: { id: true, email: true, fullName: true },
+          },
+          activityType: {
+            select: { id: true, key: true, name: true, icon: true, color: true },
+          },
+          currentStatus: {
+            select: { id: true, key: true, name: true, color: true, category: true },
+          },
+        },
+      });
+      await enrichActivityShallowUsers(refreshed);
+      return res.json(refreshed);
+    }
+
+    if (activityTypeId !== undefined && requestedStatusId !== undefined) {
+      return res.status(400).json({
+        error: 'currentStatusId cannot be sent without changing activityTypeId',
+      });
     }
 
     const updateData: any = {};
@@ -1324,6 +1440,21 @@ router.patch('/:id', authenticateToken, async (req, res) => {
     }
     if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags : [];
 
+    if (priorityOptionId !== undefined) {
+      if (priorityOptionId === null || priorityOptionId === '') {
+        const def = await getDefaultPriorityOptionForWorkspace(activity.workspaceId);
+        updateData.priorityOptionId = def?.id ?? null;
+      } else if (typeof priorityOptionId === 'string') {
+        const check = await assertPriorityOptionInEffectiveScheme(activity.workspaceId, priorityOptionId);
+        if (!check.ok) {
+          return res.status(400).json({ error: check.message });
+        }
+        updateData.priorityOptionId = priorityOptionId;
+      } else {
+        return res.status(400).json({ error: 'Invalid priorityOptionId' });
+      }
+    }
+
     const ymdFromPatch = (v: unknown): string | null => {
       if (v == null || v === '') return null;
       if (typeof v === 'string') {
@@ -1342,7 +1473,6 @@ router.patch('/:id', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Due date must be on or after start date' });
     }
 
-    const actorId = (req as any).user.userId;
     const shouldTrackAssignee = assigneeId !== undefined && (assigneeId || null) !== activity.assigneeId;
     const nextAssignee = shouldTrackAssignee && assigneeId
       ? await prisma.user.findUnique({
@@ -1401,8 +1531,15 @@ router.patch('/:id', authenticateToken, async (req, res) => {
         for (const [fieldId, value] of Object.entries(fieldUpdates)) {
           const field = await tx.fieldDefinition.findUnique({
             where: { id: fieldId },
-            select: { key: true, name: true },
+            select: { key: true, name: true, type: true },
           });
+
+          if (field?.key === 'PRIORITY' || field?.type === 'PRIORITY') {
+            console.warn(
+              `[NG-402-P2] Ignoring fieldUpdates for PRIORITY on activity ${id}; use priorityOptionId`,
+            );
+            continue;
+          }
 
           const fieldValue = await tx.activityFieldValue.findFirst({
             where: {
@@ -1465,10 +1602,15 @@ router.patch('/:id', authenticateToken, async (req, res) => {
         },
         currentStatus: {
           select: {
+            id: true,
             key: true,
             name: true,
             color: true,
+            category: true,
           },
+        },
+        priorityOption: {
+          select: { id: true, key: true, name: true, color: true, weight: true },
         },
         reporter: {
           select: {

@@ -11,6 +11,7 @@ import {
   enrichActivityListRows,
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
+import { getActivityTypeUsageCount } from '../services/workspace-metadata.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
 function collectSubtreeIds(
@@ -388,9 +389,16 @@ router.get('/:id/activity-type-options', async (req: any, res) => {
       throw err;
     }
 
+    const levelParam = req.query.level;
+    const levelFilter =
+      levelParam !== undefined && levelParam !== '' && !Number.isNaN(Number(levelParam))
+        ? Number(levelParam)
+        : null;
+
     const workspace = await prisma.workspace.findUnique({
       where: { id },
       select: {
+        metadata: true,
         activityTypeSchemeId: true,
         activityTypeScheme: {
           include: {
@@ -427,12 +435,44 @@ router.get('/:id/activity-type-options', async (req: any, res) => {
       return res.status(400).json({ error: 'Workspace does not have an Activity Type Scheme configured' });
     }
 
-    // Flatten all types from all levels
-    const types = workspace.activityTypeScheme?.levels.flatMap(level =>
-      level.assignments.map(a => a.type)
-    ) || [];
+    type ActivityTypeOptionRow = {
+      id: string;
+      key: string;
+      name: string;
+      icon: string | null;
+      color: string | null;
+      description: string | null;
+      level: number;
+      usageCount: number;
+      orderIndex: number;
+    };
 
-    res.json(types);
+    const rows: ActivityTypeOptionRow[] = [];
+    for (const schemeLevel of workspace.activityTypeScheme?.levels ?? []) {
+      if (levelFilter != null && schemeLevel.level !== levelFilter) continue;
+      for (const assignment of schemeLevel.assignments) {
+        const t = assignment.type;
+        rows.push({
+          id: t.id,
+          key: t.key,
+          name: t.name,
+          icon: t.icon,
+          color: t.color,
+          description: t.description,
+          level: schemeLevel.level,
+          usageCount: getActivityTypeUsageCount(workspace.metadata, t.key),
+          orderIndex: assignment.orderIndex,
+        });
+      }
+    }
+
+    rows.sort((a, b) => {
+      if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+      if (a.orderIndex !== b.orderIndex) return a.orderIndex - b.orderIndex;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+
+    res.json(rows);
   } catch (error) {
     console.error('Get activity type options error:', error);
     res.status(500).json({ error: 'Failed to fetch activity type options' });

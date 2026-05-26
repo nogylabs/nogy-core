@@ -1,0 +1,35 @@
+erDiagram
+  %% NG-402-P2: system default + per-workspace priority schemes; Activity.priorityOptionId (not FieldOption)
+  WORKSPACE ||--o{ PRIORITY_SCHEME : "custom schemes"
+  PRIORITY_SCHEME ||--o{ PRIORITY_OPTION : "options"
+  PRIORITY_OPTION ||--o{ ACTIVITY : "priority on activities"
+
+  PRIORITY_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (null = system default scheme)
+    string workspaceId
+    string name
+    boolean isSystemDefault
+    boolean isActive
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PRIORITY_OPTION {
+    string id
+    %% FK -> PRIORITY_SCHEME.id
+    string schemeId
+    %% immutable after create (slug for migration/analytics)
+    string key
+    string name
+    string color
+    %% sort only — gaps 0, 10, 20, … (weight DESC, name ASC)
+    int weight
+    boolean isDefault
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% Reference-only (see m_activity.mmd, m_workspace.mmd)
+  WORKSPACE {}
+  ACTIVITY {}

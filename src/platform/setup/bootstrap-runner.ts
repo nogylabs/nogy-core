@@ -5,6 +5,7 @@ import { seedActivityTypes } from '../seeding/seeds/activity-types.seed.js';
 import { seedActivityStatuses } from '../seeding/seeds/activity-statuses.seed.js';
 import { seedSystemFields } from '../seeding/seeds/system-fields.seed.js';
 import { seedCustomFields } from '../seeding/seeds/custom-fields.seed.js';
+import { seedPriorityScheme } from '../seeding/seeds/priority-scheme.seed.js';
 import { seedFieldSchemes } from '../seeding/seeds/field-schemes.seed.js';
 import { seedActivityFlows } from '../seeding/seeds/activity-flows.seed.js';
 import { seedActivityTypeSchemes } from '../seeding/seeds/activity-type-schemes.seed.js';
@@ -34,6 +35,7 @@ export async function runReferenceSeeds(): Promise<void> {
   await seedActivityStatuses();
   await seedSystemFields();
   await seedCustomFields();
+  await seedPriorityScheme();
   currentBootstrapPhase = 'creating_templates';
   await seedFieldSchemes();
   await seedActivityFlows();

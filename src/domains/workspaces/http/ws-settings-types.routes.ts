@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
-
 const router = Router();
 
 // GET /activity-schemes - List all schemes (public read)
