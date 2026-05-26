@@ -26,7 +26,7 @@ const defaultActivityTypes = [
   { key: 'DELIVERABLE', name: 'Deliverable', description: 'Project deliverable', icon: 'Package', color: '#111827' },
   { key: 'ACTION', name: 'Action', description: 'Action item', icon: 'BookmarkCheck', color: '#3B82F6' },
   { key: 'RISK', name: 'Risk', description: 'Project risk', icon: 'OctagonAlert', color: '#F97316' },
-  { key: 'MILESTONE', name: 'Milestone', description: 'Project milestone', icon: 'MapPinCheckInside', color: '#1E3A8A' },
+  { key: 'PHASE', name: 'Phase', description: 'Project phase', icon: 'MapPinCheckInside', color: '#1E3A8A' },
 ];
 
 export async function seedActivityTypes() {

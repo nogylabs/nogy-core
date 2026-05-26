@@ -33,12 +33,40 @@ const defaultFlowSchemes: FlowSchemeDefinition[] = [
   },
   {
     name: 'DEFAULT: Portfolio Flow Scheme',
-    description: 'Strategic planning workflows',
+    description: 'Legacy portfolio workflows',
     typeSchemeKey: 'DEFAULT: Portfolio Type Scheme',
     mappings: [
       { activityTypeKey: 'THEME', flowName: 'DEFAULT: Project & Planning Workflow' },
       { activityTypeKey: 'EPIC', flowName: 'DEFAULT: Project & Planning Workflow' },
       { activityTypeKey: 'INITIATIVE', flowName: 'DEFAULT: Project & Planning Workflow' },
+    ],
+  },
+  {
+    name: 'DEFAULT: Portfolio Full SAFe Flow Scheme',
+    description: 'Full SAFe portfolio workflows',
+    typeSchemeKey: 'DEFAULT: Portfolio Full SAFe Type Scheme',
+    mappings: [
+      { activityTypeKey: 'THEME', flowName: 'DEFAULT: Project & Planning Workflow' },
+      { activityTypeKey: 'INITIATIVE', flowName: 'DEFAULT: Project & Planning Workflow' },
+      { activityTypeKey: 'EPIC', flowName: 'DEFAULT: Project & Planning Workflow' },
+    ],
+  },
+  {
+    name: 'DEFAULT: Portfolio Basic SAFe Flow Scheme',
+    description: 'Basic SAFe portfolio workflows',
+    typeSchemeKey: 'DEFAULT: Portfolio Basic SAFe Type Scheme',
+    mappings: [
+      { activityTypeKey: 'INITIATIVE', flowName: 'DEFAULT: Project & Planning Workflow' },
+      { activityTypeKey: 'EPIC', flowName: 'DEFAULT: Project & Planning Workflow' },
+    ],
+  },
+  {
+    name: 'DEFAULT: Waterfall Portfolio Flow Scheme',
+    description: 'Waterfall portfolio workflows',
+    typeSchemeKey: 'DEFAULT: Waterfall Portfolio Type Scheme',
+    mappings: [
+      { activityTypeKey: 'PROJECT', flowName: 'DEFAULT: Project & Planning Workflow' },
+      { activityTypeKey: 'PHASE', flowName: 'DEFAULT: Project & Planning Workflow' },
     ],
   },
   {
@@ -56,7 +84,7 @@ const defaultFlowSchemes: FlowSchemeDefinition[] = [
     mappings: [
       { activityTypeKey: 'PROJECT', flowName: 'DEFAULT: Project & Planning Workflow' },
       { activityTypeKey: 'DELIVERABLE', flowName: 'DEFAULT: Project & Planning Workflow' },
-      { activityTypeKey: 'MILESTONE', flowName: 'DEFAULT: Project & Planning Workflow' },
+      { activityTypeKey: 'PHASE', flowName: 'DEFAULT: Project & Planning Workflow' },
     ],
   },
   {

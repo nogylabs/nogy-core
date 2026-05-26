@@ -70,7 +70,7 @@ export async function seedScreens() {
         "Due Date",
         "Resolution"
       ],
-      types: ["Project", "Deliverable", "Milestone"]
+      types: ["Project", "Deliverable", "Phase"]
     },
     {
       name: "DEFAULT: Portfolio Screen",

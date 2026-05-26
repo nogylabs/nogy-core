@@ -10,12 +10,40 @@ type TypeSchemeDefinition = {
 const defaultSchemes: TypeSchemeDefinition[] = [
   {
     name: 'DEFAULT: Portfolio Type Scheme',
-    description: 'Three-level hierarchy for portfolio management',
+    description: 'Legacy portfolio hierarchy (superseded by NG-402-P3 template schemes)',
     maxLevels: 3,
     hierarchy: [
-      ['INITIATIVE'],  // L0 (lowest)
-      ['EPIC'],        // L1
-      ['THEME'],       // L2 (highest)
+      ['EPIC'],
+      ['INITIATIVE'],
+      ['THEME'],
+    ],
+  },
+  {
+    name: 'DEFAULT: Portfolio Full SAFe Type Scheme',
+    description: 'Full SAFe portfolio: Theme → Initiative → Epic',
+    maxLevels: 3,
+    hierarchy: [
+      ['EPIC'],
+      ['INITIATIVE'],
+      ['THEME'],
+    ],
+  },
+  {
+    name: 'DEFAULT: Portfolio Basic SAFe Type Scheme',
+    description: 'Basic SAFe portfolio: Initiative → Epic',
+    maxLevels: 2,
+    hierarchy: [
+      ['EPIC'],
+      ['INITIATIVE'],
+    ],
+  },
+  {
+    name: 'DEFAULT: Waterfall Portfolio Type Scheme',
+    description: 'Waterfall portfolio: Project → Phase',
+    maxLevels: 2,
+    hierarchy: [
+      ['PHASE'],
+      ['PROJECT'],
     ],
   },
   {
@@ -67,7 +95,7 @@ const defaultSchemes: TypeSchemeDefinition[] = [
     description: 'Two-level hierarchy for project management',
     maxLevels: 2,
     hierarchy: [
-      ['DELIVERABLE', 'MILESTONE'],  // L0 (lowest)
+      ['DELIVERABLE', 'PHASE'],  // L0 (lowest)
       ['PROJECT'],                   // L1 (highest)
     ],
   },
