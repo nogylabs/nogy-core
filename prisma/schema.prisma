@@ -207,6 +207,8 @@ model Workspace {
   ownerUserId          String
   visibility           WorkspaceVisibility       @default(OPEN)
   lifecycleStatus      WorkspaceLifecycleStatus  @default(ACTIVE)
+  /// NG-402-P3 — required on new PORTFOLIO creates; null for non-portfolio and legacy rows.
+  portfolioTemplate    PortfolioTemplate?
   /// Extensible workspace bag (NG-401 activityTypeUsage, future keys) — pattern mirrors Board.configuration.
   metadata             Json?
   activities           Activity[]
@@ -235,6 +237,7 @@ model Workspace {
   @@index([activityFlowSchemaId])
   @@index([screenSchemeId])
   @@index([ownerUserId])
+  @@index([portfolioTemplate])
 }
 
 /// Catalog of permission keys (stable codes — NG-088 / NG-090).
@@ -1095,6 +1098,13 @@ enum WorkspaceType {
   DEVELOPMENT
   SERVICE_DESK
   CUSTOM
+}
+
+/// NG-402-P3 — portfolio workspace preset (MVP1: three templates only).
+enum PortfolioTemplate {
+  SAFE_FULL
+  SAFE_BASIC
+  WATERFALL
 }
 
 /// Workspace collaboration roles: explicit **`GUEST` \| `MEMBER` \| `MANAGER`** on `WorkspaceMembership` (named users). **Everyone** (OPEN audience) is not stored — NG-088 / NG-045.

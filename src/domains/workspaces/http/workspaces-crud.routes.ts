@@ -21,6 +21,7 @@ import {
   assertWorkspaceTypeAllowed,
   resolveWorkspaceCreationPolicy,
 } from '../core/workspace-creation-policy.js';
+import { resolvePortfolioTemplateForCreate } from '../core/portfolio-template-policy.js';
 
 const router = Router();
 
@@ -152,6 +153,7 @@ router.get('/creation-policy', async (req: any, res) => {
 
 // Create new workspace
 router.post('/', async (req: any, res) => {
+  let createdWorkspaceId: string | null = null;
   try {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
@@ -161,7 +163,7 @@ router.post('/', async (req: any, res) => {
       return res.status(403).json({ success: false, message: 'You are not allowed to create workspaces' });
     }
 
-    const { name, key, type, description, parentId, ownerId, visibility } = req.body as {
+    const { name, key, type, description, parentId, ownerId, visibility, portfolioTemplate } = req.body as {
       name?: string;
       key?: string;
       type?: string;
@@ -170,6 +172,8 @@ router.post('/', async (req: any, res) => {
       ownerId?: string;
       /** NG-088 — OPEN | PRIVATE; defaults OPEN */
       visibility?: 'OPEN' | 'PRIVATE';
+      /** NG-402-P3 — SAFE_FULL | SAFE_BASIC | WATERFALL when type = PORTFOLIO */
+      portfolioTemplate?: string;
     };
 
     if (!name || !key) {
@@ -219,6 +223,12 @@ router.post('/', async (req: any, res) => {
 
     const workspaceType = (type as any) || 'DEVELOPMENT';
 
+    const portfolioResolved = resolvePortfolioTemplateForCreate(workspaceType, portfolioTemplate);
+    if (!portfolioResolved.ok) {
+      return res.status(400).json({ success: false, message: portfolioResolved.message });
+    }
+    const portfolioTemplateValue = portfolioResolved.value;
+
     const effectiveOwnerId = isAdminOrSystemAdmin(globalRole) ? ownerId ?? userId : userId;
     const ownerUserId = await resolveOwnerUserId(effectiveOwnerId);
 
@@ -237,8 +247,10 @@ router.post('/', async (req: any, res) => {
         description: description?.trim() || null,
         ownerUserId,
         ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
+        ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
       },
     });
+    createdWorkspaceId = workspace.id;
 
     await prisma.workspaceMembership.upsert({
       where: {
@@ -255,28 +267,31 @@ router.post('/', async (req: any, res) => {
     await ensureDefaultMatrixForWorkspace(workspace.id);
 
     // Check if this workspace type has a template
-    const template = getWorkspaceTemplate(workspaceType);
+    const template = getWorkspaceTemplate(workspaceType, portfolioTemplateValue);
     let clonedSchemes = null;
 
     if (template) {
-      try {
-        console.log(`🔄 Workspace type ${workspaceType} has a template, starting cloning...`);
-        clonedSchemes = await cloneWorkspaceSchemes(workspace.id, workspaceType, key);
-        
-        // Update workspace with cloned scheme IDs
-        await prisma.workspace.update({
-          where: { id: workspace.id },
-          data: {
-            activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
-            screenSchemeId: clonedSchemes.screenSchemeId,
-            activityFlowSchemaId: clonedSchemes.flowSchemaId,
-          },
-        });
-        
-        console.log(`✅ Workspace ${key} configured with cloned schemes`);
-      } catch (error) {
-        console.error('⚠️  Failed to clone schemes for workspace:', error);
-      }
+      console.log(
+        `🔄 Workspace type ${workspaceType}${portfolioTemplateValue ? ` (${portfolioTemplateValue})` : ''} has a template, starting cloning...`,
+      );
+      clonedSchemes = await cloneWorkspaceSchemes(
+        workspace.id,
+        workspaceType,
+        key,
+        portfolioTemplateValue,
+      );
+
+      // Update workspace with cloned scheme IDs
+      await prisma.workspace.update({
+        where: { id: workspace.id },
+        data: {
+          activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
+          screenSchemeId: clonedSchemes.screenSchemeId,
+          activityFlowSchemaId: clonedSchemes.flowSchemaId,
+        },
+      });
+
+      console.log(`✅ Workspace ${key} configured with cloned schemes`);
     } else {
       console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
     }
@@ -295,6 +310,7 @@ router.post('/', async (req: any, res) => {
         name: workspace.name,
         slug: workspace.slug,
         type: workspace.type,
+        portfolioTemplate: workspace.portfolioTemplate,
         path: workspace.path,
       },
       hasTemplate: !!template,
@@ -302,7 +318,16 @@ router.post('/', async (req: any, res) => {
     });
   } catch (error) {
     console.error('Create workspace error:', error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    // If we created the workspace but failed to attach schemes, delete the partial workspace.
+    // This prevents "201 Created" responses that contain null scheme references.
+    try {
+      if (createdWorkspaceId) {
+        await prisma.workspace.delete({ where: { id: createdWorkspaceId } });
+      }
+    } catch (cleanupErr) {
+      console.error('⚠️  Failed to cleanup partial workspace after error:', cleanupErr);
+    }
+    res.status(500).json({ success: false, message: 'Workspace create failed (template catalogue clone)' });
   }
 });
 

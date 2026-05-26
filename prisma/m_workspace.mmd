@@ -45,6 +45,8 @@ erDiagram
     string visibility
     %% ACTIVE | ARCHIVED
     string lifecycleStatus
+    %% NG-402-P3 — SAFE_FULL | SAFE_BASIC | WATERFALL (PORTFOLIO creates only; null legacy/non-portfolio)
+    string portfolioTemplate
     %% Json optional — NG-401 activityTypeUsage counters keyed by ActivityType.key
     json metadata
     datetime createdAt
