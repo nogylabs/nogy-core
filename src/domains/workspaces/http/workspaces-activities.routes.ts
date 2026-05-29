@@ -60,6 +60,10 @@ const ACTIVITY_LIST_SELECT = {
   rank: true,
   createdAt: true,
   updatedAt: true,
+  startDate: true,
+  dueDate: true,
+  completedAt: true,
+  tags: true,
   parentId: true,
   activityType: {
     select: {
@@ -91,6 +95,9 @@ const ACTIVITY_LIST_SELECT = {
       email: true,
       fullName: true,
     },
+  },
+  priorityOption: {
+    select: { id: true, key: true, name: true, color: true },
   },
 } as const;
 

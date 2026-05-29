@@ -15,6 +15,7 @@ import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
 import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.seed.js';
 import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 import { ensureOnboardingDeskWorkspace } from '../bootstrap/provision-onboarding-desk-workspace.js';
+import { seedDefaultSavedFilters } from '../../domains/filters/seeds/default-saved-filters.seed.js';
 import type { SetupBootstrapPhase } from './setup-lifecycle.js';
 
 export type SetupAdminInput = {
@@ -50,6 +51,7 @@ export async function bootstrapWarmInstance(client: PrismaClient = prisma): Prom
   await seedPermissionsCatalog();
   await ensureDefaultMatricesForAllWorkspaces();
   await ensureOnboardingDeskWorkspace();
+  await seedDefaultSavedFilters();
 }
 
 export async function bootstrapColdInstance(
@@ -142,6 +144,7 @@ export async function bootstrapColdInstance(
   currentBootstrapPhase = 'creating_onboarding_tasks';
   await ensureOnboardingDeskWorkspace(adminUserId);
   await ensureDefaultMatricesForAllWorkspaces();
+  await seedDefaultSavedFilters();
 
   await client.instanceSettings.update({
     where: { id: 'INSTANCE' },

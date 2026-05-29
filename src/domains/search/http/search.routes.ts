@@ -5,7 +5,7 @@ import { assertWorkspaceReadable, listDiscoverableWorkspaceIds } from '../../../
 import { activityRowSelect } from '../shared/activity-row-select.js';
 import { cursorWhere, decodeCursor, encodeCursor } from '../shared/cursor.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
-import { clampPageSize, parseCsv, parseSort } from '../shared/query-params.js';
+import { clampPageSize, parseCsv, parseDuePreset, parseOpenOnly, parseSort, parseStatusCategories } from '../shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
@@ -98,7 +98,10 @@ router.get('/', authenticateToken, async (req, res) => {
 
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
+    const statusCategories = parseStatusCategories(req.query.statusCategories);
     const typeKeys = parseCsv(req.query.typeKeys);
+    const duePreset = parseDuePreset(req.query.duePreset);
+    const openOnly = parseOpenOnly(req.query.openOnly);
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, userId);
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
@@ -115,6 +118,12 @@ router.get('/', authenticateToken, async (req, res) => {
       });
     }
 
+    const instanceSettings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: { defaultTimezone: true },
+    });
+    const instanceTimezone = instanceSettings?.defaultTimezone || 'UTC';
+
     const whereBase = buildActivitySearchWhere({
       effectiveWorkspaceIds,
       q,
@@ -122,6 +131,10 @@ router.get('/', authenticateToken, async (req, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
+      statusCategories,
+      duePreset,
+      openOnly,
+      instanceTimezone,
     });
 
     const where: any = { ...whereBase };
@@ -166,14 +179,26 @@ router.get('/', authenticateToken, async (req, res) => {
                           : sortBy === 'key'
                             ? last.key
                             : sortBy === 'summary'
-                              ? last.summary
-                              : last.updatedAt.toISOString(),
+                            ? last.summary
+                            : sortBy === 'dueDate'
+                              ? last.dueDate?.toISOString() || ''
+                              : sortBy === 'startDate'
+                                ? last.startDate?.toISOString() || ''
+                                : sortBy === 'completedAt'
+                                  ? last.completedAt?.toISOString() || ''
+                                  : last.updatedAt.toISOString(),
             id: last.id,
           })
         : null;
 
     return res.json({
-      items: enrichedItems.map((a: any) => ({ ...a, updatedAt: a.updatedAt.toISOString() })),
+      items: enrichedItems.map((a: any) => ({
+        ...a,
+        updatedAt: a.updatedAt.toISOString(),
+        startDate: a.startDate ? a.startDate.toISOString() : null,
+        dueDate: a.dueDate ? a.dueDate.toISOString() : null,
+        completedAt: a.completedAt ? a.completedAt.toISOString() : null,
+      })),
       nextCursor,
       pageSize,
       totalCount,

@@ -48,6 +48,12 @@ export function cursorWhere(sortBy: SortBy, sortOrder: SortOrder, cursor: Cursor
       return compound((cmp: string, value: string) => ({
         OR: [{ assignee: null, ...(cmp === 'lt' ? {} : {}) }, { assignee: { email: { [cmp]: value } } }],
       }));
+    case 'dueDate':
+      return compound((cmp: string, value: string) => ({ dueDate: { [cmp]: new Date(value) } }));
+    case 'startDate':
+      return compound((cmp: string, value: string) => ({ startDate: { [cmp]: new Date(value) } }));
+    case 'completedAt':
+      return compound((cmp: string, value: string) => ({ completedAt: { [cmp]: new Date(value) } }));
     default:
       return null;
   }

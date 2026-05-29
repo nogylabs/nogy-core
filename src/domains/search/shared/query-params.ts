@@ -1,5 +1,21 @@
-export type SortBy = 'updatedAt' | 'key' | 'summary' | 'workspace' | 'type' | 'status' | 'assignee' | 'reporter';
+import type { ActivityStatusCategory } from '@prisma/client';
+
+export type SortBy =
+  | 'updatedAt'
+  | 'key'
+  | 'summary'
+  | 'workspace'
+  | 'type'
+  | 'status'
+  | 'assignee'
+  | 'reporter'
+  | 'dueDate'
+  | 'startDate'
+  | 'completedAt';
 export type SortOrder = 'asc' | 'desc';
+export type DuePreset = 'today' | 'overdue';
+
+const STATUS_CATEGORIES = new Set<string>(['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE']);
 
 export function parseCsv(raw: unknown): string[] {
   if (typeof raw !== 'string') return [];
@@ -20,7 +36,10 @@ export function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder 
     by === 'type' ||
     by === 'status' ||
     by === 'assignee' ||
-    by === 'reporter'
+    by === 'reporter' ||
+    by === 'dueDate' ||
+    by === 'startDate' ||
+    by === 'completedAt'
       ? (by as SortBy)
       : 'updatedAt';
   const sortOrder: SortOrder = order === 'asc' ? 'asc' : 'desc';
@@ -31,5 +50,18 @@ export function clampPageSize(raw: unknown, defaultsTo = 50): number {
   const n = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : defaultsTo;
   if (!Number.isFinite(n)) return defaultsTo;
   return Math.min(Math.max(Math.floor(n), 1), 200);
+}
+
+export function parseStatusCategories(raw: unknown): ActivityStatusCategory[] {
+  return parseCsv(raw).filter((v): v is ActivityStatusCategory => STATUS_CATEGORIES.has(v)) as ActivityStatusCategory[];
+}
+
+export function parseDuePreset(raw: unknown): DuePreset | null {
+  if (raw === 'today' || raw === 'overdue') return raw;
+  return null;
+}
+
+export function parseOpenOnly(raw: unknown): boolean {
+  return raw === 'true' || raw === true;
 }
 
