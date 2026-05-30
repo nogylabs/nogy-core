@@ -6,10 +6,12 @@ import { ONBOARDING_CATALOG_VERSION } from '../../../platform/seeding/seeds/onbo
 
 const INTENT_SET = new Set<string>(ONBOARDING_INTENT_KEYS as unknown as string[]);
 const DEPT_SET = new Set<string>(ONBOARDING_DEPARTMENT_KEYS as unknown as string[]);
+const PM_TOOL_SET = new Set(['jira', 'excel', 'others', 'none']);
 
 export type UpsertOnboardingProfileInput = {
-  intentKeys: string[];
-  departmentKeys: string[];
+  intentKeys?: string[];
+  departmentKeys?: string[];
+  priorPmTool?: string | null;
 };
 
 function validateKeys(keys: string[], allowed: Set<string>, label: string): string | null {
@@ -23,32 +25,63 @@ export async function getOnboardingProfileForUser(userId: string) {
   return prisma.userOnboardingProfile.findUnique({ where: { userId } });
 }
 
+export async function updateOnboardingPriorPmTool(userId: string, priorPmTool: string) {
+  if (!PM_TOOL_SET.has(priorPmTool)) {
+    throw new Error('Invalid priorPmTool');
+  }
+  return prisma.userOnboardingProfile.upsert({
+    where: { userId },
+    create: {
+      userId,
+      intentKeys: [],
+      departmentKeys: [],
+      priorPmTool,
+      catalogVersion: ONBOARDING_CATALOG_VERSION,
+    },
+    update: {
+      priorPmTool,
+    },
+  });
+}
+
 export async function upsertOnboardingProfile(
   userId: string,
   input: UpsertOnboardingProfileInput,
   globalRole: GlobalRole
 ) {
-  const intentErr = validateKeys(input.intentKeys, INTENT_SET, 'intent');
+  const intentKeys = input.intentKeys ?? [];
+  const departmentKeys = input.departmentKeys ?? [];
+
+  const intentErr = validateKeys(intentKeys, INTENT_SET, 'intent');
   if (intentErr) throw new Error(intentErr);
-  const deptErr = validateKeys(input.departmentKeys, DEPT_SET, 'department');
+  const deptErr = validateKeys(departmentKeys, DEPT_SET, 'department');
   if (deptErr) throw new Error(deptErr);
 
-  if (input.intentKeys.includes('MANAGE_PLATFORM') && globalRole !== 'ADMIN' && globalRole !== 'SYSTEM_ADMIN') {
+  if (input.priorPmTool != null && input.priorPmTool !== '' && !PM_TOOL_SET.has(input.priorPmTool)) {
+    throw new Error('Invalid priorPmTool');
+  }
+
+  if (intentKeys.includes('MANAGE_PLATFORM') && globalRole !== 'ADMIN' && globalRole !== 'SYSTEM_ADMIN') {
     throw new Error('MANAGE_PLATFORM intent is not allowed for this user');
   }
+
+  const priorPmTool =
+    input.priorPmTool !== undefined ? input.priorPmTool : undefined;
 
   return prisma.userOnboardingProfile.upsert({
     where: { userId },
     create: {
       userId,
-      intentKeys: input.intentKeys,
-      departmentKeys: input.departmentKeys,
+      intentKeys,
+      departmentKeys,
+      priorPmTool: priorPmTool ?? null,
       catalogVersion: ONBOARDING_CATALOG_VERSION,
     },
     update: {
-      intentKeys: input.intentKeys,
-      departmentKeys: input.departmentKeys,
+      intentKeys,
+      departmentKeys,
       catalogVersion: ONBOARDING_CATALOG_VERSION,
+      ...(priorPmTool !== undefined ? { priorPmTool } : {}),
     },
   });
 }
