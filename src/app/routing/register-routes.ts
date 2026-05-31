@@ -23,6 +23,7 @@ import homeRouter from '../../domains/home/http/home.routes.js';
 import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
 import userPreferencesRouter from '../../domains/identity/http/user-preferences.routes.js';
 import searchRouter from '../../domains/search/http/search.routes.js';
+import globalSearchRouter from '../../domains/search/http/global-search.routes.js';
 import savedFiltersRouter from '../../domains/filters/http/saved-filters.routes.js';
 import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
 import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
@@ -52,6 +53,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/boards', boardsRouter);
   app.use('/api/sprints', sprintsRouter);
   app.use('/api/search', searchRouter);
+  app.use('/api/global-search', globalSearchRouter);
   app.use('/api/saved-filters', savedFiltersRouter);
   app.use('/api/favorites', favoritesRouter);
 

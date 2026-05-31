@@ -65,6 +65,7 @@ export function buildActivitySearchWhere(args: {
             { key: { contains: q, mode: 'insensitive' } },
             { summary: { contains: q, mode: 'insensitive' } },
             { description: { contains: q, mode: 'insensitive' } },
+            { descriptionSearchExcerpt: { contains: q, mode: 'insensitive' } },
           ],
         }
       : {}),

@@ -12,6 +12,7 @@ import {
 } from './wiki-tree.service.js';
 import { getOrCreateDefaultWikiSpace, resolveWorkspaceIdForWikiSpace } from './wiki-space.service.js';
 import { softDeleteWikiPreviewBlobsForFileIds } from './wiki-attachment.service.js';
+import { buildWikiExcerpt } from '../../search/services/search-document.service.js';
 
 export class WikiVersionConflictError extends Error {
   constructor() {
@@ -194,6 +195,7 @@ export async function createWikiPage(params: {
       title,
       slug,
       contentMarkdown,
+      searchExcerptPlain: buildWikiExcerpt(contentMarkdown),
       sortOrder,
       createdByUserId: params.userId,
       updatedByUserId: params.userId,
@@ -232,6 +234,7 @@ export async function updateWikiPage(params: {
     title?: string;
     slug?: string;
     contentMarkdown?: string;
+    searchExcerptPlain?: string;
     parentPageId?: string | null;
     updatedByUserId: string;
     versionNumber: { increment: number };
@@ -247,6 +250,7 @@ export async function updateWikiPage(params: {
 
   if (params.contentMarkdown !== undefined) {
     data.contentMarkdown = validateMarkdown(params.contentMarkdown);
+    data.searchExcerptPlain = buildWikiExcerpt(data.contentMarkdown);
   }
 
   if (params.parentPageId !== undefined) {

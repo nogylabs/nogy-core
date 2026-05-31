@@ -3,6 +3,11 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import {
+  runWorkspaceActivityListSearch,
+  orderRowsByIds,
+  MIN_TEXT_QUERY_LEN,
+} from '../../search/services/activity-fts-engine.service.js';
 import { parseCsv } from '../../search/shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
@@ -309,6 +314,45 @@ router.get('/:id/activities', async (req: any, res) => {
     }
 
     const typeIdToLevel = await loadTypeIdToLevel(id);
+
+    // NG-605-P2: text search (q ≥ 2) always uses Activity FTS Engine + flat list (Q605.P2.10 C).
+    if (q.length >= MIN_TEXT_QUERY_LEN) {
+      const ftsResult = await runWorkspaceActivityListSearch({
+        workspaceId: id,
+        q,
+        assigneeIds,
+        reporterIds,
+        typeKeys,
+        statusKeys,
+        skip,
+        take,
+      });
+
+      if (ftsResult) {
+        const { ids, totalCount } = ftsResult;
+        const rows =
+          ids.length > 0
+            ? await prisma.activity.findMany({
+                where: { id: { in: ids } },
+                select: { ...ACTIVITY_LIST_SELECT },
+              })
+            : [];
+
+        const ordered = orderRowsByIds(rows, ids);
+        const activitiesWithLevel = mapRowsWithLevel(ordered, typeIdToLevel);
+        const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
+        const enriched = enrichActivityListRows(activitiesWithLevel, avatarMap);
+
+        return res.json({
+          items: enriched,
+          activities: enriched,
+          total: totalCount,
+          totalMode: 'flat',
+          limit: take,
+          offset: skip,
+        });
+      }
+    }
 
     const filterWhere = buildActivitySearchWhere({
       effectiveWorkspaceIds: [id],

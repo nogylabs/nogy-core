@@ -702,6 +702,8 @@ model Activity {
   currentStatusId String
   summary         String
   description     String?
+  /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
+  descriptionSearchExcerpt String? @db.Text
   creatorId       String?
   reporterId      String
   assigneeId      String?
@@ -1369,6 +1371,8 @@ model WikiPage {
   slug             String
   title            String
   contentMarkdown  String    @default("")
+  /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
+  searchExcerptPlain String  @default("") @db.Text
   versionNumber    Int       @default(1)
   sortOrder        Int       @default(0)
   createdByUserId  String

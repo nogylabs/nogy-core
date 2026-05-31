@@ -12,6 +12,7 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import {
   assertPriorityOptionInEffectiveScheme,
   getDefaultPriorityOptionForWorkspace,
@@ -186,6 +187,7 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
             currentStatusId: item.currentStatusId,
             summary: newSummary,
             description: newDescription,
+            descriptionSearchExcerpt: buildActivityExcerpt(newDescription),
             creatorId: currentUserId,
             reporterId: currentUserId,
             assigneeId: item.assigneeId,
@@ -787,6 +789,7 @@ router.post('/', authenticateToken, async (req, res) => {
           currentStatusId: initialStatusRow.id,
           summary,
           description: description || null,
+          descriptionSearchExcerpt: buildActivityExcerpt(description || null),
           creatorId: currentUserId,
           reporterId,
           assigneeId: assigneeId || null,
@@ -1413,7 +1416,10 @@ router.patch('/:id', authenticateToken, async (req, res) => {
 
     const updateData: any = {};
     if (summary !== undefined) updateData.summary = summary;
-    if (description !== undefined) updateData.description = description;
+    if (description !== undefined) {
+      updateData.description = description;
+      updateData.descriptionSearchExcerpt = buildActivityExcerpt(description);
+    }
     if (assigneeId !== undefined) updateData.assigneeId = assigneeId || null;
     if (reporterId !== undefined) updateData.reporterId = reporterId;
     if (startDate !== undefined) {

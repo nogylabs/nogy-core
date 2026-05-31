@@ -7,6 +7,7 @@ import insightsRouter from './workspaces-insights.routes.js';
 import planRouter from './workspaces-plan.routes.js';
 import crudRouter from './workspaces-crud.routes.js';
 import activitiesRouter from './workspaces-activities.routes.js';
+import activitiesSearchRouter from './workspaces-activities-search.routes.js';
 import configRouter from './workspaces-config.routes.js';
 import notificationSchemeRouter from './workspaces-notification-scheme.routes.js';
 import prioritySchemeRouter from './workspaces-priority-scheme.routes.js';
@@ -23,6 +24,7 @@ router.use(capabilitiesRouter);
 router.use(insightsRouter);
 router.use(planRouter);
 router.use(crudRouter);
+router.use(activitiesSearchRouter);
 router.use(activitiesRouter);
 router.use(configRouter);
 

@@ -11,7 +11,8 @@ export type SortBy =
   | 'reporter'
   | 'dueDate'
   | 'startDate'
-  | 'completedAt';
+  | 'completedAt'
+  | 'relevance';
 export type SortOrder = 'asc' | 'desc';
 export type DuePreset = 'today' | 'overdue';
 

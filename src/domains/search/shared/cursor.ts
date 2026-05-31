@@ -2,6 +2,8 @@ import type { SortBy, SortOrder } from './query-params.js';
 
 type CursorValue = { sortBy: SortBy; value: string; id: string };
 
+export type { CursorValue };
+
 export function decodeCursor(raw: unknown): CursorValue | null {
   if (typeof raw !== 'string' || !raw) return null;
   try {
