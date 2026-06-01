@@ -490,41 +490,25 @@ router.patch('/:id/parent', authenticateToken, async (req, res) => {
         select: { id: true, key: true, summary: true, workspaceId: true, activityTypeId: true },
       });
       if (!nextParent) return res.status(404).json({ error: 'Parent activity not found' });
-      if (nextParent.workspaceId !== activity.workspaceId) {
-        return res.status(400).json({ error: 'Invalid parent: parent must be in the same workspace' });
-      }
     }
 
-    // Enforce scheme-level rule (parent must be exactly one level above child)
     if (nextParent) {
-      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
-        where: { schemeLevel: { schemeId: activity.workspace.activityTypeSchemeId } },
-        include: { schemeLevel: true },
-      });
-      const typeIdToLevel = new Map<string, number>();
-      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
-      const childLevel = typeIdToLevel.get(activity.activityTypeId);
-      const parentLevel = typeIdToLevel.get(nextParent.activityTypeId);
-      if (childLevel == null || parentLevel == null) {
-        return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
-      }
-      if (parentLevel !== childLevel + 1) {
-        return res.status(400).json({ error: 'Invalid reparent: parent must be exactly one scheme level above child' });
-      }
-
-      // Prevent cycles (cannot set parent to descendant)
-      let cursorId: string | null = nextParent.id;
-      let steps = 0;
-      while (cursorId && steps < 50) {
-        if (cursorId === activity.id) {
-          return res.status(400).json({ error: 'Invalid reparent: cannot move an activity under itself/descendant' });
-        }
-        const row: { parentId: string | null } | null = await prisma.activity.findUnique({
-          where: { id: cursorId },
-          select: { parentId: true },
+      try {
+        const { validateActivityParentAssignment } = await import(
+          '../services/cross-workspace-parent.validation.js'
+        );
+        await validateActivityParentAssignment({
+          childWorkspaceId: activity.workspaceId,
+          childActivityTypeId: activity.activityTypeId,
+          childActivityId: activity.id,
+          parentActivityId: nextParent.id,
         });
-        cursorId = row?.parentId ?? null;
-        steps++;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'CrossWorkspaceParentError') {
+          const e = err as { statusCode?: number };
+          return res.status(e.statusCode ?? 400).json({ error: err.message });
+        }
+        throw err;
       }
     }
 
@@ -697,25 +681,24 @@ router.post('/', authenticateToken, async (req, res) => {
         select: { id: true, activityTypeId: true, workspaceId: true },
       });
       if (!parentRow) return res.status(404).json({ error: 'Parent activity not found' });
-      if (parentRow.workspaceId !== workspaceId) {
-        return res.status(400).json({ error: 'Invalid parent: parent must be in the same workspace' });
-      }
     }
 
-    if (parentRow && workspace.activityTypeSchemeId) {
-      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
-        where: { schemeLevel: { schemeId: workspace.activityTypeSchemeId } },
-        include: { schemeLevel: true },
-      });
-      const typeIdToLevel = new Map<string, number>();
-      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
-      const childLevel = typeIdToLevel.get(activityTypeId);
-      const parentLevel = typeIdToLevel.get(parentRow.activityTypeId);
-      if (childLevel == null || parentLevel == null) {
-        return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
-      }
-      if (parentLevel !== childLevel + 1) {
-        return res.status(400).json({ error: 'Invalid parent: parent must be exactly one scheme level above child' });
+    if (normalizedParentId) {
+      try {
+        const { validateActivityParentAssignment, CrossWorkspaceParentError } = await import(
+          '../services/cross-workspace-parent.validation.js'
+        );
+        await validateActivityParentAssignment({
+          childWorkspaceId: workspaceId,
+          childActivityTypeId: activityTypeId,
+          parentActivityId: normalizedParentId,
+        });
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'CrossWorkspaceParentError') {
+          const e = err as { statusCode?: number };
+          return res.status(e.statusCode ?? 400).json({ error: err.message });
+        }
+        throw err;
       }
     }
 
@@ -1030,69 +1013,97 @@ router.patch('/reorder-tree', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'workspaceId, draggedId, targetId, and mode are required' });
     }
 
+    const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
+
     const [dragged, target] = await Promise.all([
-      prisma.activity.findFirst({
-        where: { id: draggedId, workspaceId },
-        select: { id: true, parentId: true, rank: true, activityTypeId: true },
+      prisma.activity.findUnique({
+        where: { id: draggedId },
+        select: { id: true, parentId: true, rank: true, activityTypeId: true, workspaceId: true },
       }),
-      prisma.activity.findFirst({
-        where: { id: targetId, workspaceId },
-        select: { id: true, parentId: true, rank: true, activityTypeId: true },
+      prisma.activity.findUnique({
+        where: { id: targetId },
+        select: { id: true, parentId: true, rank: true, activityTypeId: true, workspaceId: true },
       }),
     ]);
 
-    if (!dragged || !target) return res.status(404).json({ error: 'Activity not found in workspace' });
+    if (!dragged || !target) return res.status(404).json({ error: 'Activity not found' });
+
+    const { assertWorkspaceReadable } = await import('../../../platform/authz/workspace-authz.service.js');
+    await assertWorkspaceReadable(actorId, globalRole, dragged.workspaceId);
+    await assertWorkspaceReadable(actorId, globalRole, target.workspaceId);
 
     const newParentId = mode === 'inside' ? target.id : (target.parentId || null);
+    const rankWorkspaceId = dragged.workspaceId;
 
-    // Enforce activity type scheme level rules:
-    // - inside: target level must be exactly one above dragged level (parent level = child level + 1)
-    // - before/after: same level + same sibling set (same parentId)
-    const workspace = await prisma.workspace.findUnique({
-      where: { id: workspaceId },
-      select: { activityTypeSchemeId: true },
-    });
-
-    if (!workspace?.activityTypeSchemeId) {
-      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
-    }
-
-    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
-      where: {
-        schemeLevel: { schemeId: workspace.activityTypeSchemeId },
-      },
-      include: { schemeLevel: true },
-    });
-
-    const typeIdToLevel = new Map<string, number>();
-    assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
-
-    const draggedLevel = typeIdToLevel.get(dragged.activityTypeId);
-    const targetLevel = typeIdToLevel.get(target.activityTypeId);
-
-    if (draggedLevel == null || targetLevel == null) {
-      return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
-    }
-
-    // Orphaning is allowed (set parentId = null) regardless of scheme level.
-    // This is done by dropping before/after a root item (whose parentId is null).
-    if (newParentId === null) {
-      // ok
-    } else if (mode === 'inside') {
-      if (targetLevel !== draggedLevel + 1) {
-        return res.status(400).json({ error: 'Invalid reparent: parent must be exactly one scheme level above child' });
+    if (dragged.workspaceId !== target.workspaceId) {
+      if (mode !== 'inside') {
+        return res.status(400).json({
+          error: 'Cross-workspace link only supports drop inside (not reorder before/after)',
+        });
+      }
+      try {
+        const { validateActivityParentAssignment } = await import(
+          '../services/cross-workspace-parent.validation.js'
+        );
+        await validateActivityParentAssignment({
+          childWorkspaceId: dragged.workspaceId,
+          childActivityTypeId: dragged.activityTypeId,
+          childActivityId: dragged.id,
+          parentActivityId: target.id,
+        });
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'CrossWorkspaceParentError') {
+          const e = err as { statusCode?: number };
+          return res.status(e.statusCode ?? 400).json({ error: err.message });
+        }
+        throw err;
       }
     } else {
-      // before/after = reorder within sibling set (same parent). Root extraction is handled above.
-      if (draggedLevel !== targetLevel) {
-        return res.status(400).json({ error: 'Invalid reorder: activities must be at the same scheme level' });
+      const workspace = await prisma.workspace.findUnique({
+        where: { id: dragged.workspaceId },
+        select: { activityTypeSchemeId: true },
+      });
+
+      if (!workspace?.activityTypeSchemeId) {
+        return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
       }
-      if ((dragged.parentId || null) !== (target.parentId || null)) {
-        return res.status(400).json({ error: 'Invalid reorder: activities must share the same parent' });
+
+      const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+        where: {
+          schemeLevel: { schemeId: workspace.activityTypeSchemeId },
+        },
+        include: { schemeLevel: true },
+      });
+
+      const typeIdToLevel = new Map<string, number>();
+      assignments.forEach((a) => typeIdToLevel.set(a.typeId, a.schemeLevel.level));
+
+      const draggedLevel = typeIdToLevel.get(dragged.activityTypeId);
+      const targetLevel = typeIdToLevel.get(target.activityTypeId);
+
+      if (draggedLevel == null || targetLevel == null) {
+        return res.status(400).json({ error: 'Unable to resolve activity type levels for this workspace scheme' });
+      }
+
+      if (newParentId === null) {
+        // ok — orphan
+      } else if (mode === 'inside') {
+        if (targetLevel !== draggedLevel + 1) {
+          return res.status(400).json({
+            error: 'Invalid reparent: parent must be exactly one scheme level above child',
+          });
+        }
+      } else {
+        if (draggedLevel !== targetLevel) {
+          return res.status(400).json({ error: 'Invalid reorder: activities must be at the same scheme level' });
+        }
+        if ((dragged.parentId || null) !== (target.parentId || null)) {
+          return res.status(400).json({ error: 'Invalid reorder: activities must share the same parent' });
+        }
       }
     }
 
-    // Prevent cycles (moving an ancestor under its descendant)
     if (newParentId) {
       let cursorId: string | null = newParentId;
       let steps = 0;
@@ -1109,9 +1120,8 @@ router.patch('/reorder-tree', authenticateToken, async (req, res) => {
       }
     }
 
-    // Compute new rank relative to siblings under newParentId.
     const siblings = await prisma.activity.findMany({
-      where: { workspaceId, parentId: newParentId },
+      where: { workspaceId: rankWorkspaceId, parentId: newParentId },
       select: { id: true, rank: true, createdAt: true },
       orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
     });

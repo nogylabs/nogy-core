@@ -17,6 +17,10 @@ import {
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
 import { getActivityTypeUsageCount } from '../services/workspace-metadata.js';
+import {
+  filterRollupRootRows,
+  loadPortfolioRollupFlatRows,
+} from '../services/workspace-portfolio-rollup.service.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
 function collectSubtreeIds(
@@ -238,15 +242,63 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
 });
 
 // NG-113: lazy-load direct children for expand (workspace-scoped).
+// NG-606: scope=portfolioRollup returns federated children (incl. cross-workspace bridge).
 router.get('/:id/activities/:activityId/children', async (req: any, res) => {
   try {
     const { id, activityId } = req.params;
+    const scopeRaw = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
 
     try {
       await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
     } catch (err) {
       if (sendAuthz(res, err)) return;
       throw err;
+    }
+
+    if (scopeRaw === 'portfolioRollup') {
+      const gate = await prisma.workspace.findUnique({
+        where: { id },
+        select: { type: true },
+      });
+      if (gate?.type !== 'PORTFOLIO') {
+        return res.status(400).json({ error: 'scope=portfolioRollup requires a Portfolio workspace' });
+      }
+      const userId = req.user.userId as string;
+      const globalRole = req.user.globalRole as string | undefined;
+      const { rows: flatRows } = await loadPortfolioRollupFlatRows(id, userId, globalRole);
+      const federatedIds = new Set(flatRows.map((r) => r.id));
+      if (!federatedIds.has(activityId)) {
+        return res.status(404).json({ error: 'Activity not found in portfolio rollup' });
+      }
+      const childFlat = flatRows.filter((r) => r.parentId === activityId);
+      if (childFlat.length === 0) {
+        return res.json({ items: [] });
+      }
+      const order = new Map(childFlat.map((r, i) => [r.id, i]));
+      const ids = childFlat.map((r) => r.id);
+      const rows = await prisma.activity.findMany({
+        where: { id: { in: ids } },
+        select: {
+          ...ACTIVITY_LIST_SELECT,
+          workspaceId: true,
+        },
+      });
+      rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      const schemeLevelByWs = new Map<string, Map<string, number>>();
+      for (const wsId of new Set(rows.map((r) => r.workspaceId))) {
+        schemeLevelByWs.set(wsId, await loadTypeIdToLevel(wsId));
+      }
+      const hasChildInRollup = (childId: string) => flatRows.some((r) => r.parentId === childId);
+      const withLevel = rows.map((a) => ({
+        ...a,
+        parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
+        activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
+        treeHasChildren: hasChildInRollup(a.id),
+        rollupSourceWorkspaceId: a.workspaceId,
+      }));
+      const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
+      const enriched = enrichActivityListRows(withLevel, avatarMap);
+      return res.json({ items: enriched });
     }
 
     const parent = await prisma.activity.findFirst({
@@ -311,6 +363,97 @@ router.get('/:id/activities', async (req: any, res) => {
     } catch (err) {
       if (sendAuthz(res, err)) return;
       throw err;
+    }
+
+    const scopeRaw = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+    if (scopeRaw === 'portfolioRollup') {
+      const gate = await prisma.workspace.findUnique({
+        where: { id },
+        select: { type: true },
+      });
+      if (gate?.type !== 'PORTFOLIO') {
+        return res.status(400).json({ error: 'scope=portfolioRollup requires a Portfolio workspace' });
+      }
+      const userId = req.user.userId as string;
+      const globalRole = req.user.globalRole as string | undefined;
+      const { rows: flatRows, bridgeLevels } = await loadPortfolioRollupFlatRows(id, userId, globalRole);
+      const federatedIds = new Set(flatRows.map((r) => r.id));
+      const hasChildInRollupTree = (childActivityId: string) =>
+        flatRows.some((r) => r.parentId === childActivityId);
+
+      if (listMode === 'roots') {
+        const roots = filterRollupRootRows(flatRows);
+        const total = roots.length;
+        const page = roots.slice(skip, skip + take);
+        const ids = page.map((r) => r.id);
+        const rows =
+          ids.length > 0
+            ? await prisma.activity.findMany({
+                where: { id: { in: ids } },
+                select: { ...ACTIVITY_LIST_SELECT, workspaceId: true },
+              })
+            : [];
+        const order = new Map(ids.map((aid, i) => [aid, i]));
+        rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+
+        const schemeLevelByWs = new Map<string, Map<string, number>>();
+        for (const wsId of new Set(rows.map((r) => r.workspaceId))) {
+          schemeLevelByWs.set(wsId, await loadTypeIdToLevel(wsId));
+        }
+        const withLevel = rows.map((a) => ({
+          ...a,
+          parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
+          activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
+          treeHasChildren: hasChildInRollupTree(a.id),
+          rollupSourceWorkspaceId: a.workspaceId,
+        }));
+        const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
+        const enriched = enrichActivityListRows(withLevel, avatarMap);
+        return res.json({
+          items: enriched,
+          activities: enriched,
+          total,
+          totalMode: 'roots',
+          limit: take,
+          offset: skip,
+          scope: 'portfolioRollup',
+          rollupBridge: bridgeLevels,
+        });
+      }
+
+      const flatPage = flatRows.slice(skip, skip + take);
+      const ids = flatPage.map((r) => r.id);
+      const rows =
+        ids.length > 0
+          ? await prisma.activity.findMany({
+              where: { id: { in: ids } },
+              select: { ...ACTIVITY_LIST_SELECT, workspaceId: true },
+            })
+          : [];
+      const order = new Map(ids.map((aid, i) => [aid, i]));
+      rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      const schemeLevelByWs = new Map<string, Map<string, number>>();
+      for (const wsId of new Set(rows.map((r) => r.workspaceId))) {
+        schemeLevelByWs.set(wsId, await loadTypeIdToLevel(wsId));
+      }
+      const withLevel = rows.map((a) => ({
+        ...a,
+        parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
+        activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
+        rollupSourceWorkspaceId: a.workspaceId,
+      }));
+      const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
+      const enriched = enrichActivityListRows(withLevel, avatarMap);
+      return res.json({
+        items: enriched,
+        activities: enriched,
+        total: flatRows.length,
+        totalMode: 'flat',
+        limit: take,
+        offset: skip,
+        scope: 'portfolioRollup',
+        rollupBridge: bridgeLevels,
+      });
     }
 
     const typeIdToLevel = await loadTypeIdToLevel(id);
@@ -621,7 +764,7 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { activityTypeSchemeId: true },
+      select: { activityTypeSchemeId: true, type: true, parentId: true },
     });
     if (!workspace?.activityTypeSchemeId) {
       return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
@@ -638,9 +781,15 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
       return res.status(400).json({ error: 'Unable to resolve activity type level for this workspace scheme' });
     }
 
+    const { loadSchemeLevelProfile, resolvePortfolioBridgeLevels } = await import(
+      '../../activities/services/cross-workspace-parent.validation.js'
+    );
+    const childProfile = await loadSchemeLevelProfile(workspace.activityTypeSchemeId);
+
     const parentLevel = childLevel + 1;
-    const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
-    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
+    const allowedParentTypeIds = assignments
+      .filter((a) => a.schemeLevel.level === parentLevel)
+      .map((a) => a.typeId);
 
     const textFilter =
       q.length > 0
@@ -653,13 +802,68 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
           }
         : {};
 
+    const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
+
+    const activitySelect = {
+      id: true,
+      key: true,
+      summary: true,
+      updatedAt: true,
+      workspaceId: true,
+      activityType: { select: { key: true, name: true, icon: true, color: true } },
+    } as const;
+
+    if (allowedParentTypeIds.length === 0 && childProfile && childLevel === childProfile.maxLevel) {
+      const bridge = await resolvePortfolioBridgeLevels(workspaceId);
+      if (bridge) {
+        const portfolioWs = await prisma.workspace.findUnique({
+          where: { id: bridge.portfolioId },
+          select: { activityTypeSchemeId: true },
+        });
+        const portfolioProfile = await loadSchemeLevelProfile(portfolioWs?.activityTypeSchemeId ?? null);
+        if (portfolioProfile) {
+          const portfolioTypeRows = await prisma.activityTypeSchemeAssignment.findMany({
+            where: {
+              schemeLevel: { schemeId: portfolioProfile.schemeId, level: portfolioProfile.minLevel },
+            },
+            select: { typeId: true },
+          });
+          const crossTypeIds = portfolioTypeRows.map((t) => t.typeId);
+          if (crossTypeIds.length) {
+            const crossItems = await prisma.activity.findMany({
+              where: {
+                workspaceId: bridge.portfolioId,
+                activityTypeId: { in: crossTypeIds },
+                ...textFilter,
+              },
+              select: activitySelect,
+              orderBy: { updatedAt: 'desc' },
+              take,
+            });
+            return res.json({
+              items: crossItems.map((r) => ({
+                id: r.id,
+                key: r.key,
+                summary: r.summary,
+                updatedAt: r.updatedAt,
+                activityType: r.activityType,
+                crossWorkspaceParent: true,
+              })),
+              rollupBridge: bridge,
+            });
+          }
+        }
+      }
+      return res.json({ items: [] });
+    }
+
+    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
+
     const baseWhere: any = {
       workspaceId,
       activityTypeId: { in: allowedParentTypeIds },
       ...textFilter,
     };
-
-    const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
 
     const relevant = await prisma.activity.findMany({
       where: {

@@ -22,6 +22,12 @@ import {
   resolveWorkspaceCreationPolicy,
 } from '../core/workspace-creation-policy.js';
 import { resolvePortfolioTemplateForCreate } from '../core/portfolio-template-policy.js';
+import { listDevelopmentParentCandidates } from '../core/workspace-parent-candidates.policy.js';
+import {
+  backfillGuestsOnNewChild,
+  listDevelopmentChildWorkspaceIds,
+  recalcGuestsOnChildReparent,
+} from '../services/workspace-membership-sync.service.js';
 
 const router = Router();
 
@@ -137,6 +143,23 @@ router.get('/', async (req: any, res) => {
   } catch (error) {
     console.error('Get workspaces error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT → PORTFOLIO parent picker
+router.get('/parent-candidates', async (req: any, res) => {
+  try {
+    const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'DEVELOPMENT';
+    if (type !== 'DEVELOPMENT') {
+      return res.status(400).json({ success: false, message: 'Only type=DEVELOPMENT is supported' });
+    }
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const items = await listDevelopmentParentCandidates(userId, globalRole);
+    return res.json(items);
+  } catch (error) {
+    console.error('Get parent candidates error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
@@ -302,6 +325,14 @@ router.post('/', async (req: any, res) => {
       console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
 
+    if (workspaceType === 'DEVELOPMENT' && parentId) {
+      try {
+        await backfillGuestsOnNewChild(workspace.id, parentId, userId);
+      } catch (syncErr) {
+        console.error('⚠️  Portfolio guest backfill failed (workspace still created):', syncErr);
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: 'Workspace created',
@@ -328,6 +359,95 @@ router.post('/', async (req: any, res) => {
       console.error('⚠️  Failed to cleanup partial workspace after error:', cleanupErr);
     }
     res.status(500).json({ success: false, message: 'Workspace create failed (template catalogue clone)' });
+  }
+});
+
+// GET /api/workspaces/:id/child-workspaces — NG-606 Ph9 PORTFOLIO → DEVELOPMENT children (discoverable)
+router.get('/:id/child-workspaces', async (req: any, res) => {
+  try {
+    const { id: portfolioId } = req.params;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    const portfolio = await prisma.workspace.findUnique({
+      where: { id: portfolioId },
+      select: { id: true, type: true },
+    });
+    if (!portfolio || portfolio.type !== 'PORTFOLIO') {
+      return res.status(400).json({
+        success: false,
+        message: 'Child workspaces listing requires a Portfolio workspace',
+      });
+    }
+
+    try {
+      await assertWorkspaceReadable(userId, globalRole, portfolioId);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
+    const childIds = await listDevelopmentChildWorkspaceIds(portfolioId);
+    if (childIds.length === 0) {
+      return res.json([]);
+    }
+
+    const discoverable = new Set(await listDiscoverableWorkspaceIds(userId, globalRole));
+    const visibleIds = childIds.filter((cid) => discoverable.has(cid));
+    if (visibleIds.length === 0) {
+      return res.json([]);
+    }
+
+    const baseSelect = {
+      id: true,
+      name: true,
+      slug: true,
+      type: true,
+      parentId: true,
+      parent: { select: { id: true, name: true } },
+      path: true,
+      description: true,
+      createdAt: true,
+      updatedAt: true,
+      _count: {
+        select: {
+          activities: true,
+          memberships: true,
+          boards: true,
+        },
+      },
+      ownerUserId: true,
+      visibility: true,
+      lifecycleStatus: true,
+      memberships: {
+        where: { role: 'MANAGER' },
+        take: 1,
+        select: {
+          user: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      },
+    } as const;
+
+    const rows = await prisma.workspace.findMany({
+      where: { id: { in: visibleIds } },
+      select: baseSelect,
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const workspaces = rows.map((row: any) => {
+      const { memberships, ...w } = row;
+      return {
+        ...w,
+        owner: memberships[0]?.user ?? null,
+      };
+    });
+
+    return res.json(workspaces);
+  } catch (error) {
+    console.error('Get child workspaces error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
@@ -551,6 +671,18 @@ router.patch('/:id', async (req: any, res) => {
             data: updateData,
           })
         : existing;
+
+    if (
+      existing.type === 'DEVELOPMENT' &&
+      parentId !== undefined &&
+      finalParentId !== existing.parentId
+    ) {
+      try {
+        await recalcGuestsOnChildReparent(id, existing.parentId, finalParentId, userId);
+      } catch (syncErr) {
+        console.error('⚠️  Portfolio guest recalc on reparent failed:', syncErr);
+      }
+    }
 
     if (updateData.lifecycleStatus && prevLifecycle !== workspace.lifecycleStatus) {
       const action =

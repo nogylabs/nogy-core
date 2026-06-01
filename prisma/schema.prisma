@@ -293,18 +293,21 @@ model WorkspaceRolePermission {
 }
 
 model WorkspaceMembership {
-  id          String        @id @default(uuid())
-  workspaceId String
-  userId      String
-  role        WorkspaceRole
-  createdAt   DateTime      @default(now())
-  createdBy   String?
-  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id                    String        @id @default(uuid())
+  workspaceId           String
+  userId                String
+  role                  WorkspaceRole
+  createdAt             DateTime      @default(now())
+  createdBy             String?
+  /// NG-606 — GUEST rows auto-propagated from portfolio parent membership (revoke on portfolio remove).
+  syncedFromPortfolioId String?
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace             Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@unique([workspaceId, userId])
   @@index([userId, role])
   @@index([workspaceId, role])
+  @@index([syncedFromPortfolioId])
 }
 
 model WorkspacePreference {

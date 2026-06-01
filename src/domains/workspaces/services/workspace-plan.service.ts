@@ -84,11 +84,12 @@ function compareActivitiesForTree(
   return a.createdAt.getTime() - b.createdAt.getTime();
 }
 
-type FlatRow = {
+export type FlatRow = {
   id: string;
   key: string;
   summary: string;
   parentId: string | null;
+  workspaceId?: string;
   activityTypeKey: string;
   activityTypeName: string;
   activityTypeIcon: string;
@@ -134,7 +135,7 @@ function innerProgressPct(
   return Math.round((100 * done) / total);
 }
 
-function buildDtoTree(rows: FlatRow[]): PlanActivityDto[] {
+export function buildPlanDtoTreeFromFlat(rows: FlatRow[]): PlanActivityDto[] {
   const childList = new Map<string | null, FlatRow[]>();
   for (const r of rows) {
     const pid = r.parentId;
@@ -268,7 +269,78 @@ function timelineBoundsFromPlanData(
   return { start, end };
 }
 
-export async function getWorkspacePlanV1(workspaceId: string): Promise<WorkspacePlanV1Dto> {
+export async function getPortfolioWorkspacePlanV1(
+  portfolioId: string,
+  userId: string,
+  globalRole: string | undefined
+): Promise<WorkspacePlanV1Dto> {
+  const { loadPortfolioRollupFlatRows } = await import('./workspace-portfolio-rollup.service.js');
+  const { rows: flat } = await loadPortfolioRollupFlatRows(portfolioId, userId, globalRole);
+
+  const [milestones, releases] = await Promise.all([
+    prisma.workspaceMilestone.findMany({
+      where: { workspaceId: portfolioId },
+      orderBy: { targetDate: 'asc' },
+    }),
+    prisma.workspaceRelease.findMany({
+      where: { workspaceId: portfolioId },
+      orderBy: { releaseDate: 'asc' },
+      include: {
+        driver: { select: { id: true, email: true, fullName: true } },
+      },
+    }),
+  ]);
+
+  const activities = buildPlanDtoTreeFromFlat(flat);
+  const forKpis: PlanActivityDto[] = [];
+  flattenPlanActivities(activities, forKpis);
+  const kpis = computeKpis(forKpis);
+  const datedForTimeline: PlanActivityDto[] = [];
+  collectDatedActivities(activities, datedForTimeline);
+  const { start, end } = timelineBoundsFromPlanData(datedForTimeline, milestones, releases);
+
+  return {
+    version: 1,
+    timelineStart: toYmdUtc(start),
+    timelineEnd: toYmdUtc(end),
+    kpis,
+    activities,
+    milestones: milestones.map((m) => ({
+      id: m.id,
+      name: m.name,
+      description: m.description,
+      targetDate: toYmdUtc(m.targetDate),
+      lineColor: m.lineColor,
+    })),
+    releases: releases.map((r) => ({
+      id: r.id,
+      name: r.name,
+      description: r.description,
+      startDate: toYmdUtc(r.startDate),
+      releaseDate: toYmdUtc(r.releaseDate),
+      lineColor: r.lineColor,
+      driver: r.driver
+        ? { id: r.driver.id, email: r.driver.email, fullName: r.driver.fullName }
+        : null,
+    })),
+  };
+}
+
+export async function getWorkspacePlanV1(
+  workspaceId: string,
+  userId?: string,
+  globalRole?: string
+): Promise<WorkspacePlanV1Dto> {
+  if (userId) {
+    const gate = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { type: true },
+    });
+    if (gate?.type === 'PORTFOLIO') {
+      return getPortfolioWorkspacePlanV1(workspaceId, userId, globalRole);
+    }
+  }
+
   const [rawActivities, milestones, releases] = await Promise.all([
     prisma.activity.findMany({
       where: { workspaceId },
@@ -322,7 +394,7 @@ export async function getWorkspacePlanV1(workspaceId: string): Promise<Workspace
     createdAt: a.createdAt,
   }));
 
-  const activities = buildDtoTree(flat);
+  const activities = buildPlanDtoTreeFromFlat(flat);
   const forKpis: PlanActivityDto[] = [];
   flattenPlanActivities(activities, forKpis);
   const kpis = computeKpis(forKpis);
