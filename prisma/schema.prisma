@@ -47,6 +47,25 @@ model User {
   sprintsCreated          Sprint[]                 @relation("SprintCreatedBy")
   wikiPagesCreated        WikiPage[]               @relation("WikiPageCreatedBy")
   wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
+  personalAccessTokens    PersonalAccessToken[]
+}
+
+/// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
+model PersonalAccessToken {
+  id          String    @id @default(uuid())
+  userId      String
+  name        String    @db.VarChar(120)
+  tokenPrefix String    @db.VarChar(16)
+  tokenHash   String    @db.VarChar(255)
+  expiresAt   DateTime?
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  createdBy   String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenPrefix])
+  @@index([userId])
 }
 
 model UserPreference {

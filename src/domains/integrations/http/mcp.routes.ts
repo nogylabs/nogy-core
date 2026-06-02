@@ -1,0 +1,216 @@
+import { Router } from 'express';
+import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import prisma from '../../../platform/persistence/prisma.js';
+import { runGlobalSearch } from '../../search/services/global-search.service.js';
+import { stripPlainTextForSearch } from '../../search/shared/strip-plain-text-for-search.js';
+import { getWikiPageById, getWorkspaceIdForPage, updateWikiPage } from '../../wiki/services/wiki-page.service.js';
+import { assertWikiEdit, assertWikiView } from '../../wiki/wiki-authz.js';
+import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
+import { mcpErr, mcpOk } from './mcp-response.js';
+
+const router = Router();
+
+function requireCoreEnabled(): { ok: true } | { ok: false; status: number; message: string } {
+  if (process.env.MCP_CORE_ROUTES_ENABLED === 'true') return { ok: true };
+  return { ok: false, status: 404, message: 'MCP routes disabled' };
+}
+
+function requireWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
+  if (process.env.NOGIRA_MCP_WRITE_ENABLED === 'true') return { ok: true };
+  return { ok: false, status: 403, message: 'MCP write disabled' };
+}
+
+function requireActivityWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
+  if (process.env.NOGIRA_MCP_ACTIVITY_WRITE_ENABLED === 'true') return { ok: true };
+  return { ok: false, status: 403, message: 'MCP activity write disabled' };
+}
+
+function clampLimit(raw: unknown): number {
+  const def = 20;
+  const max = 50;
+  if (raw === undefined || raw === '') return def;
+  const n = typeof raw === 'string' ? parseInt(raw, 10) : Number(raw);
+  if (!Number.isFinite(n) || n < 1) return def;
+  return Math.min(max, Math.floor(n));
+}
+
+function actor(req: any) {
+  return { userId: req.user.userId as string, globalRole: req.user.globalRole as string | undefined };
+}
+
+router.use((req, res, next) => {
+  const enabled = requireCoreEnabled();
+  if (!enabled.ok) return res.status(enabled.status).json(mcpErr('NOT_FOUND', enabled.message));
+  next();
+});
+
+// Gate 1: searchEverything
+router.get('/search', authenticateToken, async (req, res) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'q must be at least 2 characters'));
+
+    const limit = clampLimit(req.query.limit);
+    const a = actor(req);
+
+    // Reuse NG-605 global search engines.
+    const result = await runGlobalSearch({ userId: a.userId, globalRole: a.globalRole, q });
+    const hits = [
+      ...result.activities.map((h) => ({
+        entityType: 'activity' as const,
+        entityId: h.id,
+        title: h.summary,
+        summary: h.snippet ?? '',
+        urlPath: `/workspaces/${h.workspace.slug}`, // stable minimum; UI deep-link may vary
+      })),
+      ...result.wikiPages.map((h) => ({
+        entityType: 'wiki' as const,
+        entityId: h.pageId,
+        title: h.title,
+        summary: h.snippet ?? '',
+        urlPath: `/workspaces/${h.workspace.id}/wiki/pages/${h.pageId}`,
+      })),
+    ]
+      .map((h) => ({ ...h, summary: stripPlainTextForSearch(h.summary || '').slice(0, 800) }))
+      .slice(0, limit);
+
+    return res.json(mcpOk({ hits }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'searchEverything failed', { message: e?.message }));
+  }
+});
+
+// Gate 1: getWikiPage
+router.get('/wiki/pages/:pageId', authenticateToken, async (req, res) => {
+  try {
+    const page = await getWikiPageById(req.params.pageId);
+    if (!page) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    await assertWikiView(actor(req), page.workspaceId);
+    return res.json(mcpOk({ page }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWikiPage failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: updateWikiPage full-body replace with optional optimistic concurrency
+router.put('/wiki/pages/:pageId', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const workspaceId = await getWorkspaceIdForPage(req.params.pageId);
+    if (!workspaceId) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+
+    const a = actor(req);
+    await assertWikiEdit(a, workspaceId);
+
+    const body = typeof req.body?.body === 'string' ? req.body.body : '';
+    if (!body) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'body is required'));
+
+    const expectedUpdatedAt =
+      typeof req.body?.expectedUpdatedAt === 'string' ? req.body.expectedUpdatedAt : undefined;
+
+    const existing = await getWikiPageById(req.params.pageId);
+    if (!existing) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    if (expectedUpdatedAt) {
+      const expected = Date.parse(expectedUpdatedAt);
+      const updatedAtMs = Date.parse((existing as any).updatedAt);
+      if (Number.isFinite(expected) && Number.isFinite(updatedAtMs) && updatedAtMs > expected) {
+        return res.status(409).json(mcpErr('CONFLICT', 'Wiki page was updated after expectedUpdatedAt'));
+      }
+    }
+
+    // Reuse the same wiki update service + versioning (use current version number as last-known).
+    const page = await updateWikiPage({
+      pageId: req.params.pageId,
+      userId: a.userId,
+      lastKnownVersionNumber: existing.versionNumber,
+      contentMarkdown: body,
+    } as any);
+
+    return res.json(mcpOk({ page }));
+  } catch (e: any) {
+    // wiki-page.service already uses 409 for version conflict; map to MCP contract.
+    if (e?.statusCode === 409) {
+      return res.status(409).json(mcpErr('CONFLICT', e.message || 'Conflict'));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'updateWikiPage failed', { message: e?.message }));
+  }
+});
+
+// Gate 1: getActivity (reuse existing activity query service)
+router.get('/activities/:id', authenticateToken, async (req, res) => {
+  try {
+    const activity = await prisma.activity.findUnique({
+      where: { id: req.params.id },
+      include: {
+        activityType: { select: { id: true, key: true, name: true, icon: true, color: true } },
+        currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+        reporter: { select: { id: true, email: true, fullName: true } },
+        assignee: { select: { id: true, email: true, fullName: true } },
+        creator: { select: { id: true, email: true, fullName: true } },
+        priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
+        workspace: { select: { id: true } },
+        fieldValues: true,
+      },
+    });
+    if (!activity) return res.status(404).json(mcpErr('NOT_FOUND', 'Activity not found'));
+    return res.json(mcpOk({ activity }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivity failed', { message: e?.message }));
+  }
+});
+
+// Gate 4: updateActivity (shared UI-parity service)
+router.patch('/activities/:id', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+  const activityWrite = requireActivityWriteEnabled();
+  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
+
+  try {
+    const a = actor(req);
+    const patch = typeof req.body?.patch === 'object' && req.body.patch ? req.body.patch : null;
+    if (!patch) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'patch is required'));
+
+    const result = await updateActivityFieldsShared({
+      activityId: req.params.id,
+      actorUserId: a.userId,
+      patch,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json(mcpErr(result.code, result.message));
+    }
+    return res.json(mcpOk({ activity: result.activity }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'updateActivity failed', { message: e?.message }));
+  }
+});
+
+// Gate 1: listWorkspaceActivities (simple list; adapters should evolve to reuse list/search engines)
+router.get('/workspaces/:id/activities', authenticateToken, async (req, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const limit = clampLimit(req.query.limit);
+
+    const items = await prisma.activity.findMany({
+      where: { workspaceId },
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+      select: {
+        id: true,
+        key: true,
+        summary: true,
+        updatedAt: true,
+        activityType: { select: { key: true, name: true, icon: true, color: true } },
+      },
+    });
+
+    return res.json(mcpOk({ items }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'listWorkspaceActivities failed', { message: e?.message }));
+  }
+});
+
+export default router;
+
