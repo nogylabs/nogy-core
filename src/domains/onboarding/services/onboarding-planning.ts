@@ -7,8 +7,7 @@ export function onboardingParentPlanningWindow(now = new Date()): { startDate: D
   return { startDate, dueDate };
 }
 
-export function formatOnboardingParentSummary(user: { fullName: string | null; email: string }, now = new Date()): string {
+export function formatOnboardingParentSummary(user: { fullName: string | null; email: string }): string {
   const who = user.fullName?.trim() || user.email;
-  const datePart = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-  return `Onboarding Task for ${who} on ${datePart}`;
+  return `Welcome ${who} to NoGira!`;
 }

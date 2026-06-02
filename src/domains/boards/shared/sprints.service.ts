@@ -23,6 +23,7 @@ import {
   type PaginatedListResult,
   type SprintListPageQuery,
 } from './sprint-list-pagination.js';
+import { searchActivityIdsInWorkspace } from '../../search/services/activity-fts-engine.service.js';
 
 export class SprintServiceError extends Error {
   constructor(
@@ -206,6 +207,7 @@ function buildActivityListFilterAnd(
       OR: [
         { summary: { contains: filters.search, mode: 'insensitive' } },
         { key: { contains: filters.search, mode: 'insensitive' } },
+        { descriptionSearchExcerpt: { contains: filters.search, mode: 'insensitive' } },
       ],
     });
   }
@@ -230,8 +232,26 @@ export async function listBacklogActivitiesPage(
   const andClauses: Prisma.ActivityWhereInput[] = [
     { workspaceId: board.workspaceId },
     ...(reservedIds.length > 0 ? [{ id: { notIn: reservedIds } }] : []),
-    ...buildActivityListFilterAnd(query),
   ];
+
+  if (query.search?.trim()) {
+    const ftsIds = await searchActivityIdsInWorkspace({
+      workspaceId: board.workspaceId,
+      q: query.search.trim(),
+      excludeIds: reservedIds,
+    });
+    andClauses.push(ftsIds.length > 0 ? { id: { in: ftsIds } } : { id: { in: [] } });
+    const { userIds, includeUnassigned } = parseAssigneeFilterIds(query.assigneeIds);
+    if (userIds.length > 0 || includeUnassigned) {
+      const or: Prisma.ActivityWhereInput[] = [];
+      if (userIds.length > 0) or.push({ assigneeId: { in: userIds } });
+      if (includeUnassigned) or.push({ assigneeId: null });
+      andClauses.push({ OR: or });
+    }
+  } else {
+    andClauses.push(...buildActivityListFilterAnd(query));
+  }
+
   const where: Prisma.ActivityWhereInput = { AND: andClauses };
 
   const [total, rows] = await prisma.$transaction([

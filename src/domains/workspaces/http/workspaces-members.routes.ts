@@ -10,6 +10,11 @@ import {
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  fanOutPortfolioMembersAsGuestOnChildren,
+  revokeSyncedGuestsForPortfolioMember,
+  shouldSyncMembershipRole,
+} from '../services/workspace-membership-sync.service.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
@@ -440,6 +445,16 @@ router.post('/:id/members', async (req: any, res) => {
       throw e;
     }
 
+    if (shouldSyncMembershipRole(desiredRole)) {
+      const portfolio = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { type: true },
+      });
+      if (portfolio?.type === 'PORTFOLIO') {
+        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, [newMemberId], actorId);
+      }
+    }
+
     return res.status(201).json({ success: true });
   } catch (err) {
     if (sendAuthzError(res, err)) return;
@@ -518,6 +533,16 @@ router.post('/:id/members/batch', async (req: any, res) => {
         }
       }
     });
+
+    if (shouldSyncMembershipRole(desiredRole)) {
+      const portfolio = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { type: true },
+      });
+      if (portfolio?.type === 'PORTFOLIO') {
+        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, ids, actorId);
+      }
+    }
 
     return res.status(201).json({ success: true, created, skipped });
   } catch (err) {
@@ -626,6 +651,14 @@ router.delete('/:id/members/:userId', async (req: any, res) => {
     });
     if (del === 0) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    const portfolio = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { type: true },
+    });
+    if (portfolio?.type === 'PORTFOLIO') {
+      await revokeSyncedGuestsForPortfolioMember(workspaceId, targetUserId);
     }
 
     return res.json({ success: true });

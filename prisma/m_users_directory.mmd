@@ -4,6 +4,7 @@ erDiagram
   DIRECTORY ||--o{ USER_DIRECTORY_ACCOUNT : "maps accounts"
   USER ||--|| USER_PREFERENCE : "has preferences"
   USER ||--o| USER_ONBOARDING_PROFILE : "onboarding profile (optional 1:1, NG-099)"
+  USER ||--o{ USER_ONBOARDING_WIZARD : "wizard progress (NG-608)"
   USER ||--o{ SAVED_FILTER : "owns saved filters"
   USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
   SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shares"
@@ -86,7 +87,24 @@ erDiagram
     string id
     string userId
     int catalogVersion
+    string priorPmTool
     datetime completedFirstRunAt
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% Detailed: USER_ONBOARDING_WIZARD (NG-608)
+  USER_ONBOARDING_WIZARD {
+    string id
+    string userId
+    string wizardKey
+    int wizardVersion
+    string status
+    string currentStepKey
+    json contextJson
+    datetime startedAt
+    datetime completedAt
+    datetime lastSeenAt
     datetime createdAt
     datetime updatedAt
   }

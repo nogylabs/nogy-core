@@ -326,7 +326,6 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
     }
     const parentLevel = childLevel + 1;
     const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
-    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
 
     const textFilter =
       q.length > 0
@@ -338,6 +337,56 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
             ],
           }
         : {};
+
+    const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
+
+    if (allowedParentTypeIds.length === 0) {
+      const { loadSchemeLevelProfile, resolvePortfolioBridgeLevels } = await import(
+        '../services/cross-workspace-parent.validation.js'
+      );
+      const childProfile = await loadSchemeLevelProfile(activity.workspace.activityTypeSchemeId);
+      if (childProfile && childLevel === childProfile.maxLevel) {
+        const bridge = await resolvePortfolioBridgeLevels(activity.workspaceId);
+        if (bridge) {
+          const portfolioWs = await prisma.workspace.findUnique({
+            where: { id: bridge.portfolioId },
+            select: { activityTypeSchemeId: true },
+          });
+          const portfolioProfile = await loadSchemeLevelProfile(portfolioWs?.activityTypeSchemeId ?? null);
+          if (portfolioProfile) {
+            const portfolioTypeRows = await prisma.activityTypeSchemeAssignment.findMany({
+              where: {
+                schemeLevel: { schemeId: portfolioProfile.schemeId, level: portfolioProfile.minLevel },
+              },
+              select: { typeId: true },
+            });
+            const crossTypeIds = portfolioTypeRows.map((t) => t.typeId);
+            if (crossTypeIds.length) {
+              const crossItems = await prisma.activity.findMany({
+                where: {
+                  workspaceId: bridge.portfolioId,
+                  activityTypeId: { in: crossTypeIds },
+                  ...textFilter,
+                },
+                select: {
+                  id: true,
+                  key: true,
+                  summary: true,
+                  updatedAt: true,
+                  activityType: { select: { key: true, name: true, icon: true, color: true } },
+                },
+                orderBy: { updatedAt: 'desc' },
+                take,
+              });
+              return res.json({
+                items: crossItems.map((r) => ({ ...r, crossWorkspaceParent: true })),
+              });
+            }
+          }
+        }
+      }
+      return res.json({ items: [] });
+    }
 
     const baseWhere: any = {
       workspaceId: activity.workspaceId,
@@ -585,6 +634,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               key: true,
               summary: true,
+              workspaceId: true,
               updatedAt: true,
               activityType: { select: { key: true, name: true, icon: true, color: true } },
               assignee: { select: { id: true, email: true, fullName: true } },

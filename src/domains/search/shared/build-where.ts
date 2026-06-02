@@ -1,4 +1,6 @@
-import type { SortBy, SortOrder } from './query-params.js';
+import type { ActivityStatusCategory } from '@prisma/client';
+import type { DuePreset, SortBy, SortOrder } from './query-params.js';
+import { buildDuePresetWhere } from './due-date-presets.js';
 
 // MVP0 visibility model:
 //
@@ -24,25 +26,58 @@ export function buildActivitySearchWhere(args: {
   reporterIds: string[];
   typeKeys: string[];
   statusKeys: string[];
+  statusCategories?: ActivityStatusCategory[];
+  duePreset?: DuePreset | null;
+  openOnly?: boolean;
+  instanceTimezone?: string;
+  refDate?: Date;
 }): any {
-  const { effectiveWorkspaceIds, q, assigneeIds, reporterIds, typeKeys, statusKeys } = args;
+  const {
+    effectiveWorkspaceIds,
+    q,
+    assigneeIds,
+    reporterIds,
+    typeKeys,
+    statusKeys,
+    statusCategories = [],
+    duePreset = null,
+    openOnly = false,
+    instanceTimezone = 'UTC',
+    refDate = new Date(),
+  } = args;
 
-  return {
+  const dueWhere = duePreset ? buildDuePresetWhere(duePreset, instanceTimezone, refDate) : {};
+
+  const statusClauses: any[] = [];
+  if (statusKeys.length > 0) statusClauses.push({ currentStatus: { key: { in: statusKeys } } });
+  if (statusCategories.length > 0) statusClauses.push({ currentStatus: { category: { in: statusCategories } } });
+
+  const base: any = {
     ...(effectiveWorkspaceIds && effectiveWorkspaceIds.length > 0 ? { workspaceId: { in: effectiveWorkspaceIds } } : {}),
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
     ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
-    ...(statusKeys.length > 0 ? { currentStatus: { key: { in: statusKeys } } } : {}),
+    ...(openOnly ? { completedAt: null } : {}),
+    ...dueWhere,
     ...(q
       ? {
           OR: [
             { key: { contains: q, mode: 'insensitive' } },
             { summary: { contains: q, mode: 'insensitive' } },
             { description: { contains: q, mode: 'insensitive' } },
+            { descriptionSearchExcerpt: { contains: q, mode: 'insensitive' } },
           ],
         }
       : {}),
   };
+
+  if (statusClauses.length === 1) {
+    return { ...base, ...statusClauses[0] };
+  }
+  if (statusClauses.length > 1) {
+    return { ...base, AND: statusClauses };
+  }
+  return base;
 }
 
 export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder): any[] {
@@ -64,6 +99,12 @@ export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder)
       return [{ reporter: { email: ord } }, { id: ord }];
     case 'assignee':
       return [{ assignee: { email: ord } }, { id: ord }];
+    case 'dueDate':
+      return [{ dueDate: ord }, { id: ord }];
+    case 'startDate':
+      return [{ startDate: ord }, { id: ord }];
+    case 'completedAt':
+      return [{ completedAt: ord }, { id: ord }];
     default:
       return [{ updatedAt: ord }, { id: ord }];
   }

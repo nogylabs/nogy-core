@@ -2,6 +2,8 @@ import type { SortBy, SortOrder } from './query-params.js';
 
 type CursorValue = { sortBy: SortBy; value: string; id: string };
 
+export type { CursorValue };
+
 export function decodeCursor(raw: unknown): CursorValue | null {
   if (typeof raw !== 'string' || !raw) return null;
   try {
@@ -48,6 +50,12 @@ export function cursorWhere(sortBy: SortBy, sortOrder: SortOrder, cursor: Cursor
       return compound((cmp: string, value: string) => ({
         OR: [{ assignee: null, ...(cmp === 'lt' ? {} : {}) }, { assignee: { email: { [cmp]: value } } }],
       }));
+    case 'dueDate':
+      return compound((cmp: string, value: string) => ({ dueDate: { [cmp]: new Date(value) } }));
+    case 'startDate':
+      return compound((cmp: string, value: string) => ({ startDate: { [cmp]: new Date(value) } }));
+    case 'completedAt':
+      return compound((cmp: string, value: string) => ({ completedAt: { [cmp]: new Date(value) } }));
     default:
       return null;
   }

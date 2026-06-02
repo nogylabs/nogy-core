@@ -4,6 +4,7 @@ import { getHighestRank } from '../../activities/lib/rank.js';
 import { createActivityEvent, isDoneStatus } from '../../activities/services/activity-events.service.js';
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';
+import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 
 export type OnboardingDeskActivityTypeKey = 'TASK' | 'SUB_TASK';
 
@@ -106,6 +107,7 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
         currentStatusId: initialStatusRow.id,
         summary,
         description: description ?? null,
+        descriptionSearchExcerpt: buildActivityExcerpt(description),
         creatorId: actorUserId,
         reporterId: actorUserId,
         assigneeId,
