@@ -21,6 +21,12 @@ import {
   WikiValidationError,
   WikiVersionConflictError,
 } from '../services/wiki-page.service.js';
+import prisma from '../../../platform/persistence/prisma.js';
+import {
+  emitPlatformWikipageCreated,
+  emitPlatformWikipageUpdated,
+  emitPlatformWikipageViewed,
+} from '../../../platform/events/platform-product-event-emitters.js';
 
 const router = Router();
 
@@ -113,6 +119,13 @@ router.post('/pages', authenticateToken, async (req, res) => {
       title: typeof req.body?.title === 'string' ? req.body.title : '',
       contentMarkdown: typeof req.body?.contentMarkdown === 'string' ? req.body.contentMarkdown : '',
     });
+    await prisma.$transaction((tx) =>
+      emitPlatformWikipageCreated(tx, {
+        pageId: page.id,
+        workspaceId,
+        actorUserId: a.userId,
+      }),
+    );
     return res.status(201).json({ page });
   } catch (error) {
     return handleError(res, error);
@@ -126,6 +139,14 @@ router.get('/pages/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Page not found' });
     }
     await assertWikiView(actor(req), page.workspaceId);
+    const a = actor(req);
+    await prisma.$transaction((tx) =>
+      emitPlatformWikipageViewed(tx, {
+        pageId: page.id,
+        workspaceId: page.workspaceId,
+        actorUserId: a.userId,
+      }),
+    );
     return res.json({ page });
   } catch (error) {
     return handleError(res, error);
@@ -155,6 +176,13 @@ router.put('/pages/:id', authenticateToken, async (req, res) => {
       parentPageId: req.body?.parentPageId !== undefined ? req.body.parentPageId : undefined,
       allowReparent,
     });
+    await prisma.$transaction((tx) =>
+      emitPlatformWikipageUpdated(tx, {
+        pageId: page.id,
+        workspaceId,
+        actorUserId: a.userId,
+      }),
+    );
     return res.json({ page });
   } catch (error) {
     return handleError(res, error);

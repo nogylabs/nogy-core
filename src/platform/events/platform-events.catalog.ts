@@ -1,0 +1,43 @@
+/** NG-702 — SSOT for PlatformEvent eventType strings (VARCHAR in DB, not enum). */
+
+export const PLATFORM_EVENT_TYPES = {
+  USER_LOGIN: 'USER_LOGIN',
+  USER_REGISTERED: 'USER_REGISTERED',
+  ACTIVITIES_VIEWED: 'ACTIVITIES_VIEWED',
+  PLAN_VIEWED: 'PLAN_VIEWED',
+  INSIGHTS_VIEWED: 'INSIGHTS_VIEWED',
+  WIKIPAGE_VIEWED: 'WIKIPAGE_VIEWED',
+  ACTIVITY_CREATED: 'ACTIVITY_CREATED',
+  ACTIVITY_UPDATED: 'ACTIVITY_UPDATED',
+  ACTIVITY_COMPLETED: 'ACTIVITY_COMPLETED',
+  ACTIVITY_COMMENTED: 'ACTIVITY_COMMENTED',
+  ACTIVITY_ATTACHMENT_ADDED: 'ACTIVITY_ATTACHMENT_ADDED',
+  WIKIPAGE_CREATED: 'WIKIPAGE_CREATED',
+  WIKIPAGE_UPDATED: 'WIKIPAGE_UPDATED',
+  CHALLENGE_CTA_CLICKED: 'CHALLENGE_CTA_CLICKED',
+} as const;
+
+export type PlatformEventType = (typeof PLATFORM_EVENT_TYPES)[keyof typeof PLATFORM_EVENT_TYPES];
+
+const TRACKABLE_VIEW_TYPES = new Set<string>([
+  PLATFORM_EVENT_TYPES.ACTIVITIES_VIEWED,
+  PLATFORM_EVENT_TYPES.PLAN_VIEWED,
+  PLATFORM_EVENT_TYPES.INSIGHTS_VIEWED,
+  PLATFORM_EVENT_TYPES.WIKIPAGE_VIEWED,
+]);
+
+export function isTrackableViewEventType(eventType: string): boolean {
+  return TRACKABLE_VIEW_TYPES.has(eventType);
+}
+
+export function isKnownPlatformEventType(eventType: string): boolean {
+  return Object.values(PLATFORM_EVENT_TYPES).includes(eventType as PlatformEventType);
+}
+
+/** UI track endpoint → source dot-path */
+export const VIEW_EVENT_SOURCE_MAP: Record<string, string> = {
+  [PLATFORM_EVENT_TYPES.ACTIVITIES_VIEWED]: 'workspace.activities.view',
+  [PLATFORM_EVENT_TYPES.PLAN_VIEWED]: 'workspace.plan.view',
+  [PLATFORM_EVENT_TYPES.INSIGHTS_VIEWED]: 'workspace.insights.view',
+  [PLATFORM_EVENT_TYPES.WIKIPAGE_VIEWED]: 'workspace.wikipage.view',
+};

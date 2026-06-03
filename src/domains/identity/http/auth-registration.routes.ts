@@ -150,6 +150,11 @@ router.post('/register', async (req, res) => {
 
     console.log(`[AUTH] User self-registered (pending email verification): ${email}`);
 
+    const { emitPlatformUserRegistered } = await import(
+      '../../../platform/events/platform-product-event-emitters.js'
+    );
+    await prisma.$transaction((tx) => emitPlatformUserRegistered(tx, { userId: user.id }));
+
     return res.json({
       success: true,
       message: 'Registration successful. Please check your email to confirm your account.',

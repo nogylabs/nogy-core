@@ -98,6 +98,11 @@ router.post('/login', async (req, res) => {
       { expiresIn: '48h' }
     );
 
+    const { emitPlatformUserLogin } = await import(
+      '../../../platform/events/platform-product-event-emitters.js'
+    );
+    await prisma.$transaction((tx) => emitPlatformUserLogin(tx, { userId: user.id }));
+
     return res.json({
       success: true,
       message: 'Login successful',

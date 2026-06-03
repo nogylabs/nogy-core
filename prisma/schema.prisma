@@ -48,6 +48,9 @@ model User {
   wikiPagesCreated        WikiPage[]               @relation("WikiPageCreatedBy")
   wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
   personalAccessTokens    PersonalAccessToken[]
+  platformEventsAsActor   PlatformEvent[]            @relation("PlatformEventActor")
+  eventChallengesCreated  EventChallenge[]           @relation("EventChallengeCreatedBy")
+  eventChallengeParticipants EventChallengeParticipant[]
 }
 
 /// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
@@ -269,6 +272,9 @@ model Workspace {
   planMilestones       WorkspaceMilestone[]
   planReleases         WorkspaceRelease[]
   wikiSpaces           WikiSpace[]
+  platformEvents       PlatformEvent[]
+  eventChallenges      EventChallenge[]
+  eventChallengeParticipants EventChallengeParticipant[]
 
   @@index([parentId])
   @@index([rootId])
@@ -320,6 +326,9 @@ model WorkspaceMembership {
   createdBy             String?
   /// NG-606 — GUEST rows auto-propagated from portfolio parent membership (revoke on portfolio remove).
   syncedFromPortfolioId String?
+  /// NG-700 — how the user joined (CHALLENGE, INVITE, …).
+  source                String?
+  sourceReferenceId     String?
   user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace             Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -327,6 +336,7 @@ model WorkspaceMembership {
   @@index([userId, role])
   @@index([workspaceId, role])
   @@index([syncedFromPortfolioId])
+  @@index([source, sourceReferenceId])
 }
 
 model WorkspacePreference {
@@ -1413,4 +1423,112 @@ model WikiPage {
   @@index([wikiSpaceId, parentPageId, sortOrder])
   @@index([parentPageId])
   @@index([deletedAt])
+}
+
+/// NG-702 — append-only product event stream (no UPDATE/DELETE in application code).
+model PlatformEvent {
+  id           String   @id @default(uuid())
+  eventType    String
+  actorUserId  String?
+  workspaceId  String?
+  entityType   String?
+  entityId     String?
+  sourceType   String
+  source       String
+  dedupeKey    String?
+  metadataJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  actor     User?      @relation("PlatformEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  workspace   Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  scoreEvents EventChallengeScoreEvent[]
+
+  @@index([createdAt])
+  @@index([eventType, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+/// NG-700 — system-level event challenge.
+model EventChallenge {
+  id                     String    @id @default(uuid())
+  code                   String    @unique
+  joinToken              String    @unique
+  name                   String
+  description            String?
+  workspaceId            String
+  status                 String    @default("DRAFT")
+  currentPhase           String    @default("QUEUE")
+  currentPhaseStartedAt  DateTime?
+  currentPhaseEndsAt     DateTime?
+  registrationOpen       Boolean   @default(false)
+  startedAt              DateTime?
+  endedAt                DateTime?
+  createdByUserId        String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  workspace    Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy    User?                      @relation("EventChallengeCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  steps        EventChallengeStep[]
+  participants EventChallengeParticipant[]
+  scoreEvents  EventChallengeScoreEvent[]
+
+  @@index([workspaceId])
+  @@index([status])
+}
+
+model EventChallengeStep {
+  id          String @id @default(uuid())
+  challengeId String
+  stepOrder   Int
+  stepKey     String
+
+  challenge EventChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, stepOrder])
+  @@unique([challengeId, stepKey])
+}
+
+model EventChallengeParticipant {
+  id                    String    @id @default(uuid())
+  challengeId           String
+  userId                String
+  workspaceId           String
+  status                String    @default("JOINED")
+  score                 Int       @default(0)
+  joinedAt              DateTime  @default(now())
+  startedAt             DateTime?
+  finishedAt            DateTime?
+  lastScoreAt           DateTime?
+  lastProcessedEventAt  DateTime?
+
+  challenge   EventChallenge            @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user        User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  scoreEvents EventChallengeScoreEvent[]
+
+  @@unique([challengeId, userId])
+  @@index([challengeId, score])
+}
+
+model EventChallengeScoreEvent {
+  id              String   @id @default(uuid())
+  challengeId     String
+  participantId   String
+  userId          String
+  platformEventId String?
+  stepKey         String?
+  actionKey       String
+  basePoints      Int
+  multiplier      Float    @default(1)
+  finalPoints     Int
+  occurredAt      DateTime @default(now())
+
+  challenge     EventChallenge            @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  participant   EventChallengeParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  platformEvent PlatformEvent?            @relation(fields: [platformEventId], references: [id], onDelete: SetNull)
+
+  @@unique([challengeId, participantId, actionKey])
+  @@index([challengeId, occurredAt])
 }

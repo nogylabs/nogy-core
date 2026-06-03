@@ -1,0 +1,72 @@
+erDiagram
+  %% NG-702 / NG-700 — PlatformEvent + Event Challenge (migration 20260603120000_ng702_ng700_platform_events_and_challenges)
+
+  USER ||--o{ PLATFORM_EVENT : "actor"
+  WORKSPACE ||--o{ PLATFORM_EVENT : "scoped"
+  PLATFORM_EVENT ||--o{ EVENT_CHALLENGE_SCORE_EVENT : "source"
+
+  WORKSPACE ||--o{ EVENT_CHALLENGE : "hosts"
+  USER ||--o{ EVENT_CHALLENGE : "created by"
+  EVENT_CHALLENGE ||--o{ EVENT_CHALLENGE_STEP : "steps"
+  EVENT_CHALLENGE ||--o{ EVENT_CHALLENGE_PARTICIPANT : "participants"
+  EVENT_CHALLENGE ||--o{ EVENT_CHALLENGE_SCORE_EVENT : "ledger"
+  USER ||--o{ EVENT_CHALLENGE_PARTICIPANT : "plays"
+  EVENT_CHALLENGE_PARTICIPANT ||--o{ EVENT_CHALLENGE_SCORE_EVENT : "scores"
+
+  PLATFORM_EVENT {
+    string id
+    string eventType
+    string actorUserId
+    string workspaceId
+    string entityType
+    string entityId
+    string sourceType
+    string source
+    string dedupeKey
+    json metadataJson
+    datetime createdAt
+  }
+
+  EVENT_CHALLENGE {
+    string id
+    string code
+    string joinToken
+    string name
+    string workspaceId
+    string status
+    string currentPhase
+    datetime currentPhaseEndsAt
+    boolean registrationOpen
+    datetime startedAt
+    datetime endedAt
+  }
+
+  EVENT_CHALLENGE_STEP {
+    string id
+    string challengeId
+    int stepOrder
+    string stepKey
+  }
+
+  EVENT_CHALLENGE_PARTICIPANT {
+    string id
+    string challengeId
+    string userId
+    string workspaceId
+    int score
+    datetime joinedAt
+  }
+
+  EVENT_CHALLENGE_SCORE_EVENT {
+    string id
+    string challengeId
+    string participantId
+    string platformEventId
+    string actionKey
+    int basePoints
+    float multiplier
+    int finalPoints
+  }
+
+  USER {}
+  WORKSPACE {}
