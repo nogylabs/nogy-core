@@ -29,6 +29,7 @@ import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
 import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
 import setupRouter from '../../domains/setup/http/setup.routes.js';
 import wikiRouter from '../../domains/wiki/http/wiki.routes.js';
+import mcpRouter from '../../domains/integrations/http/mcp.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
 
 export function registerApiRoutes(app: Express): void {
@@ -47,6 +48,9 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/my-work', myWorkRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/wiki', wikiRouter);
+  if (process.env.MCP_CORE_ROUTES_ENABLED === 'true') {
+    app.use('/api/mcp', mcpRouter);
+  }
   app.use('/api', activityCommentsRouter);
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
