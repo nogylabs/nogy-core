@@ -284,8 +284,10 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
   try {
     const { id } = req.params;
     const currentUser = (req as any).user as { userId: string; globalRole: string; email: string };
-    const { email, globalRole, emailVerified, isAccountEnabled, password, sendEmail, origin } = req.body as {
+    const { email, fullName, globalRole, emailVerified, isAccountEnabled, password, sendEmail, origin } =
+      req.body as {
       email?: string;
+      fullName?: string;
       globalRole?: string;
       emailVerified?: boolean;
       isAccountEnabled?: boolean;
@@ -362,6 +364,10 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
     const updateData: Record<string, unknown> = {};
 
     if (email) updateData.email = email;
+    if (fullName !== undefined) {
+      const trimmed = typeof fullName === 'string' ? fullName.trim() : '';
+      updateData.fullName = trimmed.length > 0 ? trimmed : null;
+    }
     if (globalRole) {
       updateData.globalRole =
         globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
