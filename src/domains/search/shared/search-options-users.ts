@@ -28,7 +28,7 @@ export async function fetchSearchOptionsUsersForWorkspaces(workspaceIds: string[
   });
 
   const adminUsers = await prisma.user.findMany({
-    where: { globalRole: { in: ['ADMIN', 'SYSTEM_ADMIN'] } },
+    where: { globalRole: { in: ['ADMIN', 'SYSTEM_ADMIN'] }, lifecycleStatus: 'ACTIVE' },
     select: { id: true },
     orderBy: { email: 'asc' },
     take: 250,
@@ -42,8 +42,8 @@ export async function fetchSearchOptionsUsersForWorkspaces(workspaceIds: string[
   if (userIdSet.size === 0) return [];
 
   const users = await prisma.user.findMany({
-    where: { id: { in: [...userIdSet] } },
-    select: { id: true, email: true, fullName: true, globalRole: true },
+    where: { id: { in: [...userIdSet] }, lifecycleStatus: 'ACTIVE' },
+    select: { id: true, email: true, fullName: true, globalRole: true, lifecycleStatus: true },
   });
 
   const membershipByUser = new Map<string, { hasManager: boolean; hasMember: boolean }>();

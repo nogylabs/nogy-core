@@ -3,7 +3,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 
 type Actor = {
   id: string;
-  email: string;
+  email: string | null;
   fullName: string | null;
 } | null;
 

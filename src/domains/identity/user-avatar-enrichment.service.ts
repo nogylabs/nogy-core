@@ -5,6 +5,7 @@ import { getStoredFileBufferById } from '../../platform/storage/stored-file.serv
 import { isAdmin, isSystemAdmin } from '../access-control/policies/index.js';
 import { listDiscoverableWorkspaceIds } from '../../platform/authz/workspace-authz.service.js';
 import type { AvatarMeta, UserLiteCore, UserLiteDto } from './user-lite.dto.js';
+import { applyUserLiteDisplay, isAnonymizedUser } from './user-lite.dto.js';
 
 /** Latest AVATAR link per user (by `createdAt` desc). */
 export async function loadAvatarMetaByUserIds(userIds: string[]): Promise<Map<string, AvatarMeta>> {
@@ -46,13 +47,39 @@ export async function loadAvatarMetaByUserIds(userIds: string[]): Promise<Map<st
   return out;
 }
 
+export async function loadLifecycleStatusByUserIds(
+  userIds: string[],
+): Promise<Map<string, import('@prisma/client').UserLifecycleStatus>> {
+  const uniq = [...new Set(userIds.filter(Boolean))];
+  if (uniq.length === 0) return new Map();
+  const rows = await prisma.user.findMany({
+    where: { id: { in: uniq } },
+    select: { id: true, lifecycleStatus: true },
+  });
+  return new Map(rows.map((r) => [r.id, r.lifecycleStatus]));
+}
+
+export function mergeLifecycleIntoUserCores(
+  users: Iterable<UserLiteCore | null | undefined>,
+  lifecycleByUserId: Map<string, import('@prisma/client').UserLifecycleStatus>,
+): void {
+  for (const u of users) {
+    if (!u?.id) continue;
+    const ls = lifecycleByUserId.get(u.id);
+    if (ls) u.lifecycleStatus = ls;
+  }
+}
+
 export function toUserLiteDto(user: UserLiteCore, avatarByUserId: Map<string, AvatarMeta>): UserLiteDto {
-  const av = avatarByUserId.get(user.id);
+  const display = applyUserLiteDisplay(user);
+  const anonymized = isAnonymizedUser(display);
+  const av = anonymized ? undefined : avatarByUserId.get(user.id);
   const fileId = av?.fileId ?? null;
   return {
-    id: user.id,
-    email: user.email,
-    fullName: user.fullName,
+    id: display.id,
+    email: display.email,
+    fullName: display.fullName,
+    lifecycleStatus: display.lifecycleStatus,
     avatarFileId: fileId,
     avatarVersion: fileId,
     avatarUpdatedAt: av ? av.updatedAt.toISOString() : null,
@@ -93,7 +120,11 @@ export function enrichActivityListRows<T extends { reporter?: UserLiteCore | nul
 export async function enrichActivityShallowUsers(row: any): Promise<void> {
   const ids = new Set(collectReporterAssigneeIds([row]));
   if (row.creator?.id) ids.add(row.creator.id);
-  const map = await loadAvatarMetaByUserIds([...ids]);
+  const [map, lifecycleMap] = await Promise.all([
+    loadAvatarMetaByUserIds([...ids]),
+    loadLifecycleStatusByUserIds([...ids]),
+  ]);
+  mergeLifecycleIntoUserCores([row.reporter, row.assignee, row.creator], lifecycleMap);
   row.reporter = nullableUserLite(row.reporter, map);
   row.assignee = nullableUserLite(row.assignee, map);
   if (row.creator !== undefined) row.creator = nullableUserLite(row.creator, map);
@@ -112,7 +143,14 @@ export async function enrichActivityGraphUsers(activity: any): Promise<void> {
     take(ch.reporter);
     take(ch.assignee);
   }
-  const map = await loadAvatarMetaByUserIds([...ids]);
+  const [map, lifecycleMap] = await Promise.all([
+    loadAvatarMetaByUserIds([...ids]),
+    loadLifecycleStatusByUserIds([...ids]),
+  ]);
+  mergeLifecycleIntoUserCores(
+    [activity.reporter, activity.assignee, activity.creator, ...(activity.children || []).flatMap((ch: any) => [ch.reporter, ch.assignee])],
+    lifecycleMap,
+  );
   activity.reporter = nullableUserLite(activity.reporter, map);
   activity.assignee = nullableUserLite(activity.assignee, map);
   activity.creator = nullableUserLite(activity.creator, map);
@@ -155,6 +193,15 @@ export async function streamUserAvatarToResponse(
   targetUserId: string,
   v: string | undefined,
 ): Promise<void> {
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { lifecycleStatus: true },
+  });
+  if (!target || target.lifecycleStatus === 'ANONYMIZED') {
+    res.status(404).end();
+    return;
+  }
+
   const link = await prisma.storedFileLink.findFirst({
     where: {
       ownerType: StoredFileOwnerType.USER,

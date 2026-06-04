@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { findUserByEmail } from '../user-email-lookup.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { sendAccessRequestNotification, sendAccessRequestConfirmation, sendAccessRequestDecision } from '../../../platform/email/email.service.js';
 
@@ -19,9 +20,7 @@ router.post('/', async (req, res) => {
     }
 
     // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
+    const existingUser = await findUserByEmail(email);
 
     if (existingUser) {
       return res.status(409).json({ success: false, message: 'A user with this email already exists' });
@@ -74,6 +73,7 @@ router.post('/', async (req, res) => {
       });
 
       for (const admin of admins) {
+        if (!admin.email) continue;
         try {
           await sendAccessRequestNotification(admin.email, email, fullName || email, reason);
         } catch (emailError) {
@@ -220,6 +220,8 @@ router.patch('/admin/:id', authenticateToken, requireSystemAdmin, async (req, re
             password: null,
             emailVerified: false,
             globalRole: role === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : role === 'ADMIN' ? 'ADMIN' : 'USER',
+            origin: 'INVITED',
+            lifecycleStatus: 'ACTIVE',
           },
         });
 

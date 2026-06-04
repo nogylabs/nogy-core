@@ -45,7 +45,7 @@ const SYSTEM_FILTERS: Array<{ slug: string; name: string; description: string; q
 
 export async function seedDefaultSavedFilters(): Promise<void> {
   const admin = await prisma.user.findFirst({
-    where: { globalRole: 'SYSTEM_ADMIN', isAccountEnabled: true },
+    where: { globalRole: 'SYSTEM_ADMIN', lifecycleStatus: 'ACTIVE' },
     orderBy: { createdAt: 'asc' },
     select: { id: true },
   });

@@ -9,6 +9,7 @@ import { WorkspaceAuthzError } from '../authz/workspace-authz.errors.js';
 import type { PermissionKey } from '../authz/workspace-authz.types.js';
 import prisma from '../persistence/prisma.js';
 import {
+  assertUserMayAuthenticate,
   attachAuthenticatedUser,
   loadUserForAuth,
   toReqUser,
@@ -50,11 +51,12 @@ async function authenticateJwtBearer(req: any, res: any, token: string): Promise
       return false;
     }
 
-    if (!user.isAccountEnabled) {
+    const authGate = assertUserMayAuthenticate(user.lifecycleStatus);
+    if (!authGate.ok) {
       res.status(401).json({
         success: false,
-        message: 'Account disabled',
-        error: 'Account disabled',
+        message: authGate.message,
+        error: authGate.message,
       });
       return false;
     }

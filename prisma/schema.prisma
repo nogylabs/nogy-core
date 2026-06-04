@@ -9,13 +9,21 @@ datasource db {
 
 model User {
   id                      String                   @id @default(uuid())
-  email                   String                   @unique
+  email                   String?
   password                String?
   fullName                String?
   timezone                String                   @default("UTC")
   emailVerified           Boolean                  @default(false)
   /// When false, user cannot authenticate (NG-111); default true for all eligible accounts.
   isAccountEnabled        Boolean                  @default(true)
+  /// NG-708 (NGF-051): how the account was created.
+  origin                  UserOrigin               @default(ADMIN_CREATED)
+  /// NG-708 (NGF-051): ACTIVE | ARCHIVED | ANONYMIZED — supersedes disable semantics long-term.
+  lifecycleStatus         UserLifecycleStatus      @default(ACTIVE)
+  archivedAt              DateTime?
+  archivedByUserId        String?
+  anonymizedAt            DateTime?
+  anonymizedByUserId      String?
   globalRole              GlobalRole               @default(USER)
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
@@ -92,6 +100,8 @@ model UserOnboardingProfile {
   priorPmTool          String?
   /// Set when the user completes **Start** after first-run preview (NG-099 Ph3 gate).
   completedFirstRunAt DateTime?
+  /// Set when Layout performed the one-time wizard-OFF board redirect (NG-713).
+  onboardingFirstRunRedirectedAt DateTime?
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -191,6 +201,14 @@ model InstanceSettings {
   /// NGB-046: when true, normal USERs may create DEVELOPMENT workspaces from Home (admins unaffected)
   allowLoggedInUserDevelopmentWorkspaceCreate Boolean @default(true)
   accessRequestExpirationDays Int       @default(30)
+  /// NGF-051 / NG-708 — self-service delete (NG-709)
+  allowAccountDeletion        Boolean   @default(true)
+  /// NGF-051 / NG-708 — admin archive/restore (NG-710)
+  allowUserArchiving            Boolean   @default(true)
+  /// NGF-051 / NG-708 — admin/self anonymize
+  allowUserAnonymization        Boolean   @default(true)
+  /// NGF-051 / NG-713 — first-run wizard auto-open
+  enableOnboardingWizard        Boolean   @default(true)
   domainEventsRetentionDays           Int     @default(30)
   domainEventsRetainIndefinitely      Boolean @default(false)
   notificationJobsDoneRetentionDays   Int     @default(30)
@@ -1140,6 +1158,22 @@ model NotificationRule {
 
   @@unique([schemeId, eventType, roleKey])
   @@index([schemeId])
+}
+
+/// NG-708 (NGF-051) — account provenance for self-delete eligibility and guards.
+enum UserOrigin {
+  SELF_REGISTERED
+  INVITED
+  ADMIN_CREATED
+  IMPORTED
+  SYSTEM
+}
+
+/// NG-708 (NGF-051) — ACTIVE | ARCHIVED | ANONYMIZED (no DISABLED).
+enum UserLifecycleStatus {
+  ACTIVE
+  ARCHIVED
+  ANONYMIZED
 }
 
 enum GlobalRole {

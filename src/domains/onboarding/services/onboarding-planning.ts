@@ -7,7 +7,7 @@ export function onboardingParentPlanningWindow(now = new Date()): { startDate: D
   return { startDate, dueDate };
 }
 
-export function formatOnboardingParentSummary(user: { fullName: string | null; email: string }): string {
+export function formatOnboardingParentSummary(user: { fullName: string | null; email: string | null }): string {
   const who = user.fullName?.trim() || user.email;
   return `Welcome ${who} to NoGira!`;
 }

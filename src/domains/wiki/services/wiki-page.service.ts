@@ -30,7 +30,7 @@ export class WikiValidationError extends Error {
   }
 }
 
-function mapUserLite(u: { id: string; email: string; fullName: string | null }) {
+function mapUserLite(u: { id: string; email: string | null; fullName: string | null }) {
   return { id: u.id, email: u.email, fullName: u.fullName };
 }
 
@@ -79,8 +79,8 @@ function toPageDto(row: {
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
-  createdBy: { id: string; email: string; fullName: string | null };
-  updatedBy: { id: string; email: string; fullName: string | null };
+  createdBy: { id: string; email: string | null; fullName: string | null };
+  updatedBy: { id: string; email: string | null; fullName: string | null };
   wikiSpace: { workspaceId: string };
 }): WikiPageDto {
   return {

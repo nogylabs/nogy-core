@@ -162,7 +162,7 @@ router.get('/:id/members', async (req: any, res) => {
     ];
     const avatarByUserId = await loadAvatarMetaByUserIds([...new Set(memberUserIds)]);
 
-    const enrichMemberRow = (row: { userId: string; email: string; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
+    const enrichMemberRow = (row: { userId: string; email: string | null; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
       const lite = toUserLiteDto({ id: row.userId, email: row.email, fullName: row.fullName }, avatarByUserId);
       return {
         ...row,
@@ -240,15 +240,17 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
         q.length < 1
           ? {
               id: { notIn: excludedIds },
+              lifecycleStatus: 'ACTIVE',
             }
           : {
               id: { notIn: excludedIds },
+              lifecycleStatus: 'ACTIVE',
               OR: [
                 { email: { contains: q, mode: 'insensitive' } },
                 { fullName: { contains: q, mode: 'insensitive' } },
               ],
             },
-      select: { id: true, email: true, fullName: true },
+      select: { id: true, email: true, fullName: true, lifecycleStatus: true },
       orderBy: { email: 'asc' },
       take,
     });
@@ -350,7 +352,7 @@ router.get('/:id/ownership/transfer-candidates', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
-    const byId = new Map<string, { id: string; email: string; fullName: string | null }>();
+    const byId = new Map<string, { id: string; email: string | null; fullName: string | null }>();
 
     for (const m of ws.memberships) {
       if (m.userId === ws.ownerUserId) continue;
@@ -374,7 +376,7 @@ router.get('/:id/ownership/transfer-candidates', async (req: any, res) => {
     if (q.length > 0) {
       users = users.filter(
         (u) =>
-          u.email.toLowerCase().includes(q) ||
+          (u.email?.toLowerCase().includes(q) ?? false) ||
           (u.fullName && u.fullName.toLowerCase().includes(q)),
       );
     }

@@ -3,9 +3,12 @@ import { Prisma } from '@prisma/client';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { ONBOARDING_DEPARTMENTS } from '../../../platform/seeding/seeds/onboarding-departments.seed.js';
 import { ONBOARDING_INTENTS } from '../../../platform/seeding/seeds/onboarding-intents.seed.js';
+import prisma from '../../../platform/persistence/prisma.js';
 import {
+  ensureDefaultOnboardingProfile,
   getOnboardingProfileForUser,
   markOnboardingFirstRunCompleted,
+  markOnboardingFirstRunRedirected,
   updateOnboardingPriorPmTool,
   upsertOnboardingProfile,
 } from '../services/onboarding-profile.service.js';
@@ -86,12 +89,19 @@ router.put('/profile', authenticateToken, async (req: any, res) => {
 
 router.post('/provision-tasks', authenticateToken, async (req: any, res) => {
   try {
-    const profile = await getOnboardingProfileForUser(req.user.userId);
-    if (!profile) {
-      return res.status(400).json({ error: 'Save onboarding profile first' });
-    }
-    if (!profile.intentKeys.length) {
-      return res.status(400).json({ error: 'Select at least one intent before provisioning' });
+    let profile = await getOnboardingProfileForUser(req.user.userId);
+    if (!profile?.intentKeys?.length) {
+      const settings = await prisma.instanceSettings.findUnique({
+        where: { id: 'INSTANCE' },
+        select: { enableOnboardingWizard: true },
+      });
+      if (settings?.enableOnboardingWizard === false) {
+        profile = await ensureDefaultOnboardingProfile(req.user.userId, req.user.globalRole);
+      } else if (!profile) {
+        return res.status(400).json({ error: 'Save onboarding profile first' });
+      } else {
+        return res.status(400).json({ error: 'Select at least one intent before provisioning' });
+      }
     }
     const result = await provisionOnboardingTasks({
       userId: req.user.userId,
@@ -120,6 +130,69 @@ router.post('/complete-first-run', authenticateToken, async (req: any, res) => {
       return res.status(400).json({ error: msg });
     }
     console.error('onboarding complete-first-run', e);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/** NG-713 — wizard OFF: ensure profile, provision tasks, mark one-time redirect (atomic server-side). */
+router.post('/wizard-off-bootstrap', authenticateToken, async (req: any, res) => {
+  try {
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole;
+
+    const settings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: { enableOnboardingWizard: true },
+    });
+    if (settings?.enableOnboardingWizard !== false) {
+      return res.json({ skipped: true, reason: 'WIZARD_ENABLED' });
+    }
+
+    const existing = await getOnboardingProfileForUser(userId);
+    if (existing?.onboardingFirstRunRedirectedAt) {
+      return res.json({
+        skipped: true,
+        reason: 'ALREADY_REDIRECTED',
+        onboardingFirstRunRedirected: true,
+      });
+    }
+
+    const profile = await ensureDefaultOnboardingProfile(userId, globalRole);
+    const result = await provisionOnboardingTasks({
+      userId,
+      globalRole,
+      intentKeys: profile.intentKeys,
+      departmentKeys: profile.departmentKeys,
+    });
+    await markOnboardingFirstRunRedirected(userId);
+
+    return res.json({
+      skipped: false,
+      workspaceId: result.workspaceId,
+      defaultKanbanBoardId: result.defaultKanbanBoardId,
+      items: result.items,
+      onboardingFirstRunRedirected: true,
+    });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Internal server error';
+    console.error('onboarding wizard-off-bootstrap', e);
+    if (msg.includes('not found')) {
+      return res.status(503).json({ error: msg });
+    }
+    return res.status(500).json({ error: msg });
+  }
+});
+
+router.post('/mark-first-run-redirected', authenticateToken, async (req: any, res) => {
+  try {
+    await markOnboardingFirstRunRedirected(req.user.userId);
+    res.json({ ok: true });
+  } catch (e: any) {
+    const msg = typeof e?.message === 'string' ? e.message : 'Internal server error';
+    if (msg === 'Onboarding profile not found') {
+      return res.status(400).json({ error: msg });
+    }
+    console.error('onboarding mark-first-run-redirected', e);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

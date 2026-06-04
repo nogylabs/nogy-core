@@ -45,7 +45,7 @@ export type PlanMarkerReleaseDto = {
   startDate: string;
   releaseDate: string;
   lineColor: string;
-  driver: { id: string; email: string; fullName: string | null } | null;
+  driver: { id: string; email: string | null; fullName: string | null } | null;
 };
 
 export type WorkspacePlanV1Dto = {
