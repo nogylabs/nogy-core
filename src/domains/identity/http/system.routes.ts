@@ -284,14 +284,40 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
   try {
     const { id } = req.params;
     const currentUser = (req as any).user as { userId: string; globalRole: string; email: string };
-    const { email, globalRole, emailVerified, isAccountEnabled, password, sendEmail } = req.body as {
+    const { email, globalRole, emailVerified, isAccountEnabled, password, sendEmail, origin } = req.body as {
       email?: string;
       globalRole?: string;
       emailVerified?: boolean;
       isAccountEnabled?: boolean;
       password?: string;
       sendEmail?: boolean;
+      origin?: string;
     };
+
+    const VALID_ORIGINS = new Set([
+      'SELF_REGISTERED',
+      'INVITED',
+      'ADMIN_CREATED',
+      'IMPORTED',
+      'SYSTEM',
+    ]);
+
+    if (origin !== undefined) {
+      if (currentUser.globalRole !== 'SYSTEM_ADMIN') {
+        return res.status(403).json({
+          success: false,
+          message: 'Only system administrators can change account source',
+          code: 'ORIGIN_UPDATE_FORBIDDEN',
+        });
+      }
+      if (!VALID_ORIGINS.has(origin)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid account source',
+          code: 'INVALID_ORIGIN',
+        });
+      }
+    }
 
     if (
       isAccountEnabled === false &&
@@ -341,6 +367,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
         globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
     }
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
+    if (origin !== undefined) updateData.origin = origin;
     const hasLifecycleToggle = isAccountEnabled !== undefined;
     if (hasLifecycleToggle) {
       const enabled = Boolean(isAccountEnabled);
