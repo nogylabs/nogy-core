@@ -77,7 +77,13 @@ export async function startServer(): Promise<void> {
 
   await runStartupInitialization();
 
-  app.listen(port, '0.0.0.0', () => {
+  const { createHttpServerWithApp, attachWhiteboardWebSocket } = await import(
+    '../../domains/whiteboards/realtime/whiteboard-ws.handler.js'
+  );
+  const httpServer = createHttpServerWithApp(app);
+  attachWhiteboardWebSocket(httpServer);
+
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`✅ NoGira core listening on ${port}`);
   });
 }

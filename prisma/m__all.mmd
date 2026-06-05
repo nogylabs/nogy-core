@@ -58,6 +58,11 @@ erDiagram
   USER ||--o{ WIKI_PAGE : "wiki created"
   USER ||--o{ WIKI_PAGE : "wiki updated"
   WIKI_PAGE o|..o{ STORED_FILE_LINK : "attachments (kind=WIKI_ATTACHMENT, NG-513)"
+  %% NG-714: workspace whiteboards (NGF-052)
+  WORKSPACE ||--o{ WHITEBOARD : "whiteboards"
+  USER ||--o{ WHITEBOARD : "whiteboard created"
+  USER ||--o{ WHITEBOARD : "whiteboard updated"
+  WHITEBOARD o|..o{ STORED_FILE_LINK : "attachments (kind=WHITEBOARD_ATTACHMENT)"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
@@ -268,7 +273,7 @@ erDiagram
     string id
     %% FK -> USER.id
     string userId
-    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD
+    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD | WHITEBOARD
     string targetType
     string targetId
     datetime createdAt
@@ -976,6 +981,21 @@ erDiagram
     string contentMarkdown
     int versionNumber
     int sortOrder
+    string createdByUserId
+    string updatedByUserId
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
+  %% NG-714 / NGF-052 — Whiteboard (see m_whiteboard.mmd)
+  WHITEBOARD {
+    string id
+    string workspaceId
+    string title
+    string description
+    json documentJson
+    int versionNumber
     string createdByUserId
     string updatedByUserId
     datetime createdAt

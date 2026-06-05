@@ -1,5 +1,5 @@
 import type { WorkspaceRole } from '@prisma/client';
-import { WORKSPACE_PERMISSION_CODES } from '../../../platform/authz/workspace-authz.types.js';
+import { MATRIX_PERMISSION_CODES } from '../../../platform/authz/workspace-authz.types.js';
 
 /**
  * Guest column: only **workspace-admin** keys stay forbidden (NG-090 governance for OPEN/implicit guests).
@@ -17,7 +17,7 @@ export type MatrixRoleFlags = {
 export type MatrixRowNormalized = MatrixRoleFlags & { permissionCode: string };
 
 export function expectedPermissionCodes(): readonly string[] {
-  return WORKSPACE_PERMISSION_CODES;
+  return MATRIX_PERMISSION_CODES;
 }
 
 /** Monotonicity Guest → Member → Manager (NG-090 Critical 6): expand upward only. */
@@ -59,7 +59,7 @@ export function normalizeMatrixRows(
   }
 
   for (const code of byCode.keys()) {
-    if (!WORKSPACE_PERMISSION_CODES.includes(code as (typeof WORKSPACE_PERMISSION_CODES)[number])) {
+    if (!MATRIX_PERMISSION_CODES.includes(code as (typeof MATRIX_PERMISSION_CODES)[number])) {
       errors.push(`Unknown permission code: ${code}`);
     }
   }

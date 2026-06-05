@@ -27,7 +27,20 @@ export const WORKSPACE_PERMISSION_CODES = [
 
 export type WorkspacePermissionCode = (typeof WORKSPACE_PERMISSION_CODES)[number];
 
-export type PermissionKey = WorkspacePermissionCode | (string & {});
+/** Matrix-editable permission codes (workspace + activity + wiki + whiteboard — NG-714). */
+export const MATRIX_PERMISSION_CODES = [
+  ...WORKSPACE_PERMISSION_CODES,
+  'VIEW_WIKI',
+  'EDIT_WIKI',
+  'MANAGE_WIKI',
+  'VIEW_WHITEBOARD',
+  'EDIT_WHITEBOARD',
+  'MANAGE_WHITEBOARD',
+] as const;
+
+export type MatrixPermissionCode = (typeof MATRIX_PERMISSION_CODES)[number];
+
+export type PermissionKey = WorkspacePermissionCode | MatrixPermissionCode | (string & {});
 
 /** Permissions blocked for everyone (except global instance admins) when workspace is ARCHIVED (NG-044 / NG-091 contract). */
 export const ARCHIVED_BLOCKED_PERMISSIONS: ReadonlySet<string> = new Set([
@@ -40,6 +53,10 @@ export const ARCHIVED_BLOCKED_PERMISSIONS: ReadonlySet<string> = new Set([
   'MANAGE_MEMBERS',
   'MANAGE_BOARDS',
   'CONFIGURE_WORKSPACE',
+  'EDIT_WIKI',
+  'MANAGE_WIKI',
+  'EDIT_WHITEBOARD',
+  'MANAGE_WHITEBOARD',
 ]);
 
 export function matrixRoleForEffective(role: EffectiveWorkspaceRole): WorkspaceRole | null {

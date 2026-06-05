@@ -42,22 +42,36 @@ router.get('/:id/capabilities', async (req: any, res) => {
         canViewWiki: true,
         canEditWiki: !archived,
         canManageWiki: !archived,
+        canViewWhiteboard: true,
+        canEditWhiteboard: !archived,
+        canManageWhiteboard: !archived,
       });
     }
 
     const effective = await getEffectiveWorkspaceRole(userId, globalRole, workspaceId);
     const canAccessWorkspaceSettings = effective !== 'NONE' && effective !== 'WORKSPACE_GUEST_IMPLICIT';
 
-    const [canConfigureWorkspace, canManageBoards, canViewWiki, canEditWiki, canManageWiki] =
-      archived
-        ? [false, false, false, false, false]
-        : await Promise.all([
-            can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
-            can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
-            can(userId, globalRole, workspaceId, 'VIEW_WIKI'),
-            can(userId, globalRole, workspaceId, 'EDIT_WIKI'),
-            can(userId, globalRole, workspaceId, 'MANAGE_WIKI'),
-          ]);
+    const [
+      canConfigureWorkspace,
+      canManageBoards,
+      canViewWiki,
+      canEditWiki,
+      canManageWiki,
+      canViewWhiteboard,
+      canEditWhiteboard,
+      canManageWhiteboard,
+    ] = archived
+      ? [false, false, true, false, false, true, false, false]
+      : await Promise.all([
+          can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
+          can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
+          can(userId, globalRole, workspaceId, 'VIEW_WIKI'),
+          can(userId, globalRole, workspaceId, 'EDIT_WIKI'),
+          can(userId, globalRole, workspaceId, 'MANAGE_WIKI'),
+          can(userId, globalRole, workspaceId, 'VIEW_WHITEBOARD'),
+          can(userId, globalRole, workspaceId, 'EDIT_WHITEBOARD'),
+          can(userId, globalRole, workspaceId, 'MANAGE_WHITEBOARD'),
+        ]);
 
     return res.json({
       lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
@@ -67,6 +81,9 @@ router.get('/:id/capabilities', async (req: any, res) => {
       canViewWiki,
       canEditWiki,
       canManageWiki,
+      canViewWhiteboard,
+      canEditWhiteboard,
+      canManageWhiteboard,
     });
   } catch (err) {
     if (sendAuthzError(res, err)) return;

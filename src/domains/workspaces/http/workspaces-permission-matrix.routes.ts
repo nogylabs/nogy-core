@@ -7,7 +7,7 @@ import {
   getEffectiveWorkspaceRole,
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
-import { WORKSPACE_PERMISSION_CODES } from '../../../platform/authz/workspace-authz.types.js';
+import { MATRIX_PERMISSION_CODES } from '../../../platform/authz/workspace-authz.types.js';
 import {
   expectedPermissionCodes,
   matrixRowsToRoleUpdates,
@@ -27,7 +27,7 @@ function sendAuthzError(res: any, err: unknown): boolean {
 
 async function loadMatrixPayload(workspaceId: string) {
   const permissions = await prisma.permission.findMany({
-    where: { code: { in: [...WORKSPACE_PERMISSION_CODES] } },
+    where: { code: { in: [...MATRIX_PERMISSION_CODES] } },
     select: { id: true, code: true, label: true, category: true },
     orderBy: { code: 'asc' },
   });
@@ -54,7 +54,7 @@ async function loadMatrixPayload(workspaceId: string) {
     if (row.role === 'MANAGER') f.manager = row.enabled;
   }
 
-  const permissionRows = [...WORKSPACE_PERMISSION_CODES].map((code) => {
+  const permissionRows = [...MATRIX_PERMISSION_CODES].map((code) => {
     const meta = permissions.find((p) => p.code === code);
     const f = flags.get(code)!;
     return {
