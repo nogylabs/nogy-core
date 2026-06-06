@@ -37,7 +37,7 @@ async function viewerCanDeleteAnyAttachment(params: {
   if (isAdminOrSystemAdmin(params.viewerGlobalRole)) {
     return true;
   }
-  return can(params.viewerUserId, params.viewerGlobalRole, params.workspaceId, 'DELETE_ACTIVITIES');
+  return can(params.viewerUserId, params.viewerGlobalRole, params.workspaceId, 'EDIT_ACTIVITIES');
 }
 
 function toListItem(params: {

@@ -57,6 +57,7 @@ function toListItem(row: {
   updatedAt: Date;
   createdBy: { id: string; email: string | null; fullName: string | null } | null;
   updatedBy: { id: string; email: string | null; fullName: string | null } | null;
+  archivedAt?: Date | null;
 }): WhiteboardListItemDto {
   return {
     id: row.id,
@@ -69,6 +70,7 @@ function toListItem(row: {
     updatedAt: row.updatedAt.toISOString(),
     createdBy: mapUserLite(row.createdBy),
     updatedBy: mapUserLite(row.updatedBy),
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
   };
 }
 
@@ -101,6 +103,7 @@ const listSelect = {
   updatedAt: true,
   createdBy: { select: userSelect },
   updatedBy: { select: userSelect },
+  archivedAt: true,
 } as const;
 
 export async function listWhiteboards(args: {
@@ -115,7 +118,7 @@ export async function listWhiteboards(args: {
 
   const where: Prisma.WhiteboardWhereInput = {
     workspaceId: args.workspaceId,
-    deletedAt: null,
+    archivedAt: null,
   };
 
   const q = args.q?.trim();
@@ -150,10 +153,11 @@ export async function createWhiteboard(args: {
   actor: WhiteboardActor;
   title: string;
   description?: string | null;
+  documentJson?: WhiteboardDocumentV1;
 }): Promise<WhiteboardDetailDto> {
   const title = validateTitle(args.title);
   const description = validateDescription(args.description);
-  const documentJson = createEmptyWhiteboardDocument();
+  const documentJson = args.documentJson ?? createEmptyWhiteboardDocument();
 
   const row = await prisma.whiteboard.create({
     data: {
@@ -180,12 +184,13 @@ export async function createWhiteboard(args: {
 export async function getWhiteboardById(args: {
   workspaceId: string;
   whiteboardId: string;
+  includeArchived?: boolean;
 }): Promise<WhiteboardDetailDto> {
   const row = await prisma.whiteboard.findFirst({
     where: {
       id: args.whiteboardId,
       workspaceId: args.workspaceId,
-      deletedAt: null,
+      ...(args.includeArchived ? {} : { archivedAt: null }),
     },
     select: {
       ...listSelect,
@@ -214,7 +219,7 @@ export async function updateWhiteboard(args: {
     where: {
       id: args.whiteboardId,
       workspaceId: args.workspaceId,
-      deletedAt: null,
+      archivedAt: null,
     },
     select: { id: true, versionNumber: true },
   });
@@ -266,7 +271,7 @@ export async function softDeleteWhiteboard(args: {
     where: {
       id: args.whiteboardId,
       workspaceId: args.workspaceId,
-      deletedAt: null,
+      archivedAt: null,
     },
     select: { id: true },
   });
@@ -276,7 +281,8 @@ export async function softDeleteWhiteboard(args: {
   await prisma.whiteboard.update({
     where: { id: existing.id },
     data: {
-      deletedAt: new Date(),
+      archivedAt: new Date(),
+      archivedByUserId: args.actor.userId,
       updatedById: args.actor.userId,
     },
   });
@@ -284,7 +290,7 @@ export async function softDeleteWhiteboard(args: {
 
 export async function getWorkspaceIdForWhiteboard(whiteboardId: string): Promise<string | null> {
   const row = await prisma.whiteboard.findFirst({
-    where: { id: whiteboardId, deletedAt: null },
+    where: { id: whiteboardId },
     select: { workspaceId: true },
   });
   return row?.workspaceId ?? null;

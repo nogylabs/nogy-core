@@ -85,6 +85,8 @@ function buildActivityFtsWhereSql(
     parts.push(`a."parentId" IS NULL`);
   }
 
+  parts.push(`a."archivedAt" IS NULL`);
+
   return { sql: parts.join(' AND '), params, nextIndex: i };
 }
 
@@ -170,7 +172,7 @@ export async function queryWikiPagesWithFts(
     `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain"
      FROM "WikiPage" wp
      WHERE wp."wikiSpaceId"::text = $1
-       AND wp."deletedAt" IS NULL
+       AND wp."archivedAt" IS NULL
        AND (
          ${vectorExpr} @@ plainto_tsquery('${FTS_TEXT_CONFIG}', $2)
          OR wp."title" ILIKE $3
@@ -215,7 +217,7 @@ export async function queryWikiPagesGlobalWithFts(
      INNER JOIN "Workspace" w ON w."id" = ws."workspaceId"
      WHERE ws."workspaceId"::text = ANY($1::text[])
        AND ws."deletedAt" IS NULL
-       AND wp."deletedAt" IS NULL
+       AND wp."archivedAt" IS NULL
        AND (
          ${vectorExpr} @@ plainto_tsquery('${FTS_TEXT_CONFIG}', $2)
          OR wp."title" ILIKE $3

@@ -102,7 +102,7 @@ export function attachWhiteboardWebSocket(server: Server): void {
     }
 
     const board = await prisma.whiteboard.findFirst({
-      where: { id: whiteboardId, workspaceId, deletedAt: null },
+      where: { id: whiteboardId, workspaceId, archivedAt: null },
       select: { id: true },
     });
     if (!board) {

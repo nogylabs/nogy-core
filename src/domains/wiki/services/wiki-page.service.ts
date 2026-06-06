@@ -11,7 +11,23 @@ import {
   WikiTreeCycleError,
 } from './wiki-tree.service.js';
 import { getOrCreateDefaultWikiSpace, resolveWorkspaceIdForWikiSpace } from './wiki-space.service.js';
-import { softDeleteWikiPreviewBlobsForFileIds } from './wiki-attachment.service.js';
+import {
+  restoreWikiPreviewBlobsForFileIds,
+  softDeleteWikiPreviewBlobsForFileIds,
+} from './wiki-attachment.service.js';
+
+const WIKI_ATTACHMENT_ID_IN_MARKDOWN =
+  /\/api\/wiki\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//gi;
+
+export function extractWikiAttachmentIdsFromMarkdown(markdown: string): string[] {
+  const ids = new Set<string>();
+  const re = new RegExp(WIKI_ATTACHMENT_ID_IN_MARKDOWN.source, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    ids.add(match[1]!);
+  }
+  return [...ids];
+}
 import { buildWikiExcerpt } from '../../search/services/search-document.service.js';
 
 export class WikiVersionConflictError extends Error {
@@ -66,6 +82,7 @@ const pageSelect = {
   createdBy: { select: { id: true, email: true, fullName: true } },
   updatedBy: { select: { id: true, email: true, fullName: true } },
   wikiSpace: { select: { workspaceId: true } },
+  archivedAt: true,
 } as const;
 
 function toPageDto(row: {
@@ -82,6 +99,7 @@ function toPageDto(row: {
   createdBy: { id: string; email: string | null; fullName: string | null };
   updatedBy: { id: string; email: string | null; fullName: string | null };
   wikiSpace: { workspaceId: string };
+  archivedAt?: Date | null;
 }): WikiPageDto {
   return {
     id: row.id,
@@ -97,6 +115,7 @@ function toPageDto(row: {
     updatedAt: row.updatedAt.toISOString(),
     createdBy: mapUserLite(row.createdBy),
     updatedBy: mapUserLite(row.updatedBy),
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
   };
 }
 
@@ -123,7 +142,7 @@ export async function ensureWikiHomePage(
 ): Promise<WikiPageDto | null> {
   const space = await getOrCreateDefaultWikiSpace(workspaceId);
   const count = await prisma.wikiPage.count({
-    where: { wikiSpaceId: space.id, deletedAt: null },
+    where: { wikiSpaceId: space.id, archivedAt: null },
   });
   if (count > 0) return null;
 
@@ -139,7 +158,7 @@ export async function ensureWikiHomePage(
 export async function getWikiTreeForWorkspace(workspaceId: string): Promise<WikiTreeNodeDto[]> {
   const space = await getOrCreateDefaultWikiSpace(workspaceId);
   const pages = await prisma.wikiPage.findMany({
-    where: { wikiSpaceId: space.id, deletedAt: null },
+    where: { wikiSpaceId: space.id, archivedAt: null },
     select: {
       id: true,
       parentPageId: true,
@@ -155,7 +174,16 @@ export async function getWikiTreeForWorkspace(workspaceId: string): Promise<Wiki
 
 export async function getWikiPageById(pageId: string): Promise<WikiPageDto | null> {
   const row = await prisma.wikiPage.findFirst({
-    where: { id: pageId, deletedAt: null },
+    where: { id: pageId, archivedAt: null },
+    select: pageSelect,
+  });
+  return row ? toPageDto(row) : null;
+}
+
+/** Includes archived pages — for callers with VIEW_ARCHIVE (NG-715-P20). */
+export async function getWikiPageByIdIncludingArchived(pageId: string): Promise<WikiPageDto | null> {
+  const row = await prisma.wikiPage.findFirst({
+    where: { id: pageId },
     select: pageSelect,
   });
   return row ? toPageDto(row) : null;
@@ -175,7 +203,7 @@ export async function createWikiPage(params: {
   let parentPageId: string | null = params.parentPageId ?? null;
   if (parentPageId) {
     const parent = await prisma.wikiPage.findFirst({
-      where: { id: parentPageId, wikiSpaceId: space.id, deletedAt: null },
+      where: { id: parentPageId, wikiSpaceId: space.id, archivedAt: null },
       select: { id: true },
     });
     if (!parent) throw new WikiValidationError('Parent page not found');
@@ -183,7 +211,7 @@ export async function createWikiPage(params: {
 
   const slug = await allocateUniquePageSlug(space.id, title);
   const maxSort = await prisma.wikiPage.aggregate({
-    where: { wikiSpaceId: space.id, parentPageId, deletedAt: null },
+    where: { wikiSpaceId: space.id, parentPageId, archivedAt: null },
     _max: { sortOrder: true },
   });
   const sortOrder = (maxSort._max.sortOrder ?? -1) + 1;
@@ -215,7 +243,7 @@ export async function updateWikiPage(params: {
   allowReparent: boolean;
 }): Promise<WikiPageDto> {
   const existing = await prisma.wikiPage.findFirst({
-    where: { id: params.pageId, deletedAt: null },
+    where: { id: params.pageId, archivedAt: null },
     select: {
       id: true,
       wikiSpaceId: true,
@@ -260,7 +288,7 @@ export async function updateWikiPage(params: {
     const newParent = params.parentPageId;
     if (newParent) {
       const parent = await prisma.wikiPage.findFirst({
-        where: { id: newParent, wikiSpaceId: existing.wikiSpaceId, deletedAt: null },
+        where: { id: newParent, wikiSpaceId: existing.wikiSpaceId, archivedAt: null },
         select: { id: true },
       });
       if (!parent) throw new WikiValidationError('Parent page not found');
@@ -285,7 +313,7 @@ export async function reorderWikiPages(params: {
   const ids = params.items.map((i) => i.id);
 
   const pages = await prisma.wikiPage.findMany({
-    where: { id: { in: ids }, wikiSpaceId: space.id, deletedAt: null },
+    where: { id: { in: ids }, wikiSpaceId: space.id, archivedAt: null },
     select: { id: true },
   });
   if (pages.length !== ids.length) {
@@ -310,7 +338,30 @@ export async function reorderWikiPages(params: {
   );
 }
 
-async function softDeleteWikiAttachmentsForPages(pageIds: string[]): Promise<void> {
+/** Reversible archive — soft-delete files, keep page↔file links (NGB-052). */
+export async function archiveWikiAttachmentsForPages(pageIds: string[]): Promise<void> {
+  if (pageIds.length === 0) return;
+  const links = await prisma.storedFileLink.findMany({
+    where: {
+      ownerType: StoredFileOwnerType.WIKI_PAGE,
+      ownerId: { in: pageIds },
+      kind: StoredFileKind.WIKI_ATTACHMENT,
+    },
+    select: { fileId: true },
+  });
+  if (links.length === 0) return;
+
+  const fileIds = [...new Set(links.map((l) => l.fileId))];
+  const now = new Date();
+  await prisma.storedFile.updateMany({
+    where: { id: { in: fileIds }, deletedAt: null },
+    data: { deletedAt: now },
+  });
+  await softDeleteWikiPreviewBlobsForFileIds(fileIds, now);
+}
+
+/** Permanent delete / purge — remove links and soft-delete files. */
+export async function softDeleteWikiAttachmentsForPages(pageIds: string[]): Promise<void> {
   if (pageIds.length === 0) return;
   const links = await prisma.storedFileLink.findMany({
     where: {
@@ -334,9 +385,74 @@ async function softDeleteWikiAttachmentsForPages(pageIds: string[]): Promise<voi
   await softDeleteWikiPreviewBlobsForFileIds(fileIds, now);
 }
 
-export async function softDeleteWikiPageSubtree(pageId: string): Promise<void> {
+/** Restore attachments after wiki page archive restore (NGB-052). */
+export async function restoreWikiAttachmentsForPages(pageIds: string[]): Promise<void> {
+  if (pageIds.length === 0) return;
+
+  const pages = await prisma.wikiPage.findMany({
+    where: { id: { in: pageIds } },
+    select: { id: true, contentMarkdown: true },
+  });
+
+  const links = await prisma.storedFileLink.findMany({
+    where: {
+      ownerType: StoredFileOwnerType.WIKI_PAGE,
+      ownerId: { in: pageIds },
+      kind: StoredFileKind.WIKI_ATTACHMENT,
+    },
+    select: { fileId: true, ownerId: true },
+  });
+
+  const fileIds = new Set<string>(links.map((l) => l.fileId));
+  for (const page of pages) {
+    for (const id of extractWikiAttachmentIdsFromMarkdown(page.contentMarkdown)) {
+      fileIds.add(id);
+    }
+  }
+  if (fileIds.size === 0) return;
+
+  const fileIdList = [...fileIds];
+  await prisma.storedFile.updateMany({
+    where: { id: { in: fileIdList } },
+    data: { deletedAt: null },
+  });
+  await restoreWikiPreviewBlobsForFileIds(fileIdList);
+
+  const existingLinkKeys = new Set(links.map((l) => `${l.ownerId}:${l.fileId}`));
+  const linkCreates: {
+    fileId: string;
+    ownerId: string;
+    ownerType: StoredFileOwnerType;
+    kind: StoredFileKind;
+  }[] = [];
+
+  for (const page of pages) {
+    for (const fileId of extractWikiAttachmentIdsFromMarkdown(page.contentMarkdown)) {
+      const key = `${page.id}:${fileId}`;
+      if (existingLinkKeys.has(key)) continue;
+      const file = await prisma.storedFile.findFirst({
+        where: { id: fileId },
+        select: { id: true },
+      });
+      if (!file) continue;
+      existingLinkKeys.add(key);
+      linkCreates.push({
+        fileId,
+        ownerId: page.id,
+        ownerType: StoredFileOwnerType.WIKI_PAGE,
+        kind: StoredFileKind.WIKI_ATTACHMENT,
+      });
+    }
+  }
+
+  if (linkCreates.length > 0) {
+    await prisma.storedFileLink.createMany({ data: linkCreates, skipDuplicates: true });
+  }
+}
+
+export async function softDeleteWikiPageSubtree(pageId: string, actorId?: string): Promise<void> {
   const page = await prisma.wikiPage.findFirst({
-    where: { id: pageId, deletedAt: null },
+    where: { id: pageId, archivedAt: null },
     select: { id: true, wikiSpaceId: true },
   });
   if (!page) throw new WikiValidationError('Page not found', 404);
@@ -345,10 +461,13 @@ export async function softDeleteWikiPageSubtree(pageId: string): Promise<void> {
   const allIds = [page.id, ...descendantIds];
   const now = new Date();
 
-  await softDeleteWikiAttachmentsForPages(allIds);
+  await archiveWikiAttachmentsForPages(allIds);
   await prisma.wikiPage.updateMany({
     where: { id: { in: allIds } },
-    data: { deletedAt: now },
+    data: {
+      archivedAt: now,
+      ...(actorId ? { archivedByUserId: actorId } : {}),
+    },
   });
 }
 
@@ -364,7 +483,7 @@ export async function duplicateWikiPage(params: {
     where: {
       wikiSpaceId: source.wikiSpaceId,
       parentPageId: source.parentPageId,
-      deletedAt: null,
+      archivedAt: null,
       title: copyTitle,
     },
     select: { id: true },
@@ -384,7 +503,7 @@ export async function duplicateWikiPage(params: {
 
 export async function getWorkspaceIdForPage(pageId: string): Promise<string | null> {
   const row = await prisma.wikiPage.findFirst({
-    where: { id: pageId, deletedAt: null },
+    where: { id: pageId, archivedAt: null },
     select: { wikiSpace: { select: { workspaceId: true } } },
   });
   return row?.wikiSpace.workspaceId ?? null;

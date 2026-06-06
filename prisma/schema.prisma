@@ -57,6 +57,9 @@ model User {
   wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
   whiteboardsCreated      Whiteboard[]             @relation("WhiteboardCreatedBy")
   whiteboardsUpdated      Whiteboard[]             @relation("WhiteboardUpdatedBy")
+  activitiesArchived      Activity[]               @relation("ActivityArchivedBy")
+  wikiPagesArchived       WikiPage[]               @relation("WikiPageArchivedBy")
+  whiteboardsArchived     Whiteboard[]             @relation("WhiteboardArchivedBy")
   personalAccessTokens    PersonalAccessToken[]
   platformEventsAsActor   PlatformEvent[]            @relation("PlatformEventActor")
   eventChallengesCreated  EventChallenge[]           @relation("EventChallengeCreatedBy")
@@ -767,8 +770,12 @@ model Activity {
   completedAt     DateTime?
   tags            Json?
   priorityOptionId String?
+  /// NGF-044 / NG-715 — soft archive (null = active).
+  archivedAt       DateTime?
+  archivedByUserId String?
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
+  archivedBy      User?                @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
   priorityOption  PriorityOption?      @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
   activityType    ActivityType         @relation(fields: [activityTypeId], references: [id])
   assignee        User?                @relation("ActivityAssignee", fields: [assigneeId], references: [id])
@@ -798,6 +805,7 @@ model Activity {
   @@index([workspaceId, rank])
   @@index([workspaceId, assigneeId, onboardingCatalogKey])
   @@index([priorityOptionId])
+  @@index([workspaceId, archivedAt])
 }
 
 /// NG-402-P2: system + per-workspace priority option sets (weights for sort only).
@@ -1297,6 +1305,9 @@ enum ActivityEventType {
   FIELD_CHANGED
   COMPLETED_SET
   COMPLETED_CLEARED
+  ARCHIVED
+  RESTORED
+  PURGED
 }
 
 enum StoredFileOwnerType {
@@ -1451,18 +1462,20 @@ model WikiPage {
   updatedByUserId  String
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
-  deletedAt        DateTime?
+  archivedAt       DateTime?
+  archivedByUserId String?
 
   wikiSpace  WikiSpace  @relation(fields: [wikiSpaceId], references: [id], onDelete: Cascade)
   parent     WikiPage?  @relation("WikiPageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
   children   WikiPage[] @relation("WikiPageHierarchy")
   createdBy  User       @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
   updatedBy  User       @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
+  archivedBy User?      @relation("WikiPageArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([wikiSpaceId, slug])
   @@index([wikiSpaceId, parentPageId, sortOrder])
   @@index([parentPageId])
-  @@index([deletedAt])
+  @@index([archivedAt])
 }
 
 /// NG-714 — workspace whiteboard canvas (JSON document snapshot).
@@ -1477,15 +1490,17 @@ model Whiteboard {
   updatedById   String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
-  deletedAt     DateTime?
+  archivedAt    DateTime?
+  archivedByUserId String?
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy User?     @relation("WhiteboardCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?     @relation("WhiteboardUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy  User?     @relation("WhiteboardCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy  User?     @relation("WhiteboardUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  archivedBy User?     @relation("WhiteboardArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId])
-  @@index([workspaceId, deletedAt])
-  @@index([deletedAt])
+  @@index([workspaceId, archivedAt])
+  @@index([archivedAt])
 }
 
 /// NG-702 — append-only product event stream (no UPDATE/DELETE in application code).

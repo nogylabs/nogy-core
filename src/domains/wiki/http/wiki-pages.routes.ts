@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import prisma from '../../../platform/persistence/prisma.js';
+import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
+import { can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
   assertWikiEdit,
@@ -11,17 +14,29 @@ import {
   createWikiPage,
   duplicateWikiPage,
   ensureWikiHomePage,
+  extractWikiAttachmentIdsFromMarkdown,
   getWikiPageById,
+  getWikiPageByIdIncludingArchived,
   getWikiTreeForWorkspace,
   getWorkspaceIdForPage,
   reorderWikiPages,
-  softDeleteWikiPageSubtree,
+  restoreWikiAttachmentsForPages,
   updateWikiPage,
   WikiTreeCycleError,
   WikiValidationError,
   WikiVersionConflictError,
 } from '../services/wiki-page.service.js';
-import prisma from '../../../platform/persistence/prisma.js';
+import {
+  archiveWikiPageSubtree,
+  purgeArchivedWikiPage,
+  restoreWikiPage,
+  WikiArchiveError,
+} from '../services/wiki-archive.service.js';
+import {
+  assertArchiveWikiPages,
+  assertDeleteArchivedItems,
+  assertRestoreArchivedItems,
+} from '../../../platform/authz/archive-authz.js';
 import {
   emitPlatformWikipageCreated,
   emitPlatformWikipageUpdated,
@@ -134,11 +149,59 @@ router.post('/pages', authenticateToken, async (req, res) => {
 
 router.get('/pages/:id', authenticateToken, async (req, res) => {
   try {
-    const page = await getWikiPageById(req.params.id);
+    const existing = await prisma.wikiPage.findFirst({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        archivedAt: true,
+        archivedBy: { select: { fullName: true, email: true } },
+        wikiSpace: { select: { workspaceId: true } },
+      },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    const workspaceId = existing.wikiSpace.workspaceId;
+    await assertWikiView(actor(req), workspaceId);
+
+    if (existing.archivedAt) {
+      const a = actor(req);
+      const canViewArchive =
+        isSystemAdmin(a.globalRole) ||
+        isAdmin(a.globalRole) ||
+        (await can(a.userId, a.globalRole, workspaceId, 'VIEW_ARCHIVE'));
+      if (!canViewArchive) {
+        return res.json({
+          restricted: true,
+          archived: true,
+          key: existing.slug,
+          title: existing.title,
+          workspaceId,
+          archivedAt: existing.archivedAt.toISOString(),
+          archivedBy: existing.archivedBy?.fullName || existing.archivedBy?.email || null,
+        });
+      }
+    }
+
+    const page = existing.archivedAt
+      ? await getWikiPageByIdIncludingArchived(req.params.id)
+      : await getWikiPageById(req.params.id);
     if (!page) {
       return res.status(404).json({ error: 'Page not found' });
     }
-    await assertWikiView(actor(req), page.workspaceId);
+    if (!page.archivedAt) {
+      const attachmentIds = extractWikiAttachmentIdsFromMarkdown(page.contentMarkdown);
+      if (attachmentIds.length > 0) {
+        const brokenCount = await prisma.storedFile.count({
+          where: { id: { in: attachmentIds }, deletedAt: { not: null } },
+        });
+        if (brokenCount > 0) {
+          await restoreWikiAttachmentsForPages([page.id]);
+        }
+      }
+    }
     const a = actor(req);
     await prisma.$transaction((tx) =>
       emitPlatformWikipageViewed(tx, {
@@ -189,16 +252,68 @@ router.put('/pages/:id', authenticateToken, async (req, res) => {
   }
 });
 
-router.delete('/pages/:id', authenticateToken, async (req, res) => {
+router.post('/pages/:id/archive', authenticateToken, async (req, res) => {
   try {
     const workspaceId = await getWorkspaceIdForPage(req.params.id);
     if (!workspaceId) {
       return res.status(404).json({ error: 'Page not found' });
     }
-    await assertWikiManage(actor(req), workspaceId);
-    await softDeleteWikiPageSubtree(req.params.id);
+    const a = actor(req);
+    await assertArchiveWikiPages(a.userId, a.globalRole, workspaceId);
+    await archiveWikiPageSubtree({ pageId: req.params.id, actorId: a.userId });
     return res.json({ ok: true });
   } catch (error) {
+    if (error instanceof WikiArchiveError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    return handleError(res, error);
+  }
+});
+
+router.post('/pages/:id/restore', authenticateToken, async (req, res) => {
+  try {
+    const page = await prisma.wikiPage.findUnique({
+      where: { id: req.params.id },
+      select: { wikiSpace: { select: { workspaceId: true } } },
+    });
+    if (!page) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    const a = actor(req);
+    await assertRestoreArchivedItems(a.userId, a.globalRole, page.wikiSpace.workspaceId);
+    await restoreWikiPage({ pageId: req.params.id, actorId: a.userId });
+    return res.json({ ok: true });
+  } catch (error) {
+    if (error instanceof WikiArchiveError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    return handleError(res, error);
+  }
+});
+
+router.delete('/pages/:id', authenticateToken, async (req, res) => {
+  try {
+    const page = await prisma.wikiPage.findUnique({
+      where: { id: req.params.id },
+      select: { archivedAt: true, wikiSpace: { select: { workspaceId: true } }, title: true },
+    });
+    if (!page) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    if (!page.archivedAt) {
+      return res.status(403).json({
+        error: 'Active wiki pages cannot be permanently deleted. Archive the page first, then purge from the workspace Archive page.',
+        code: 'ARCHIVE_REQUIRED',
+      });
+    }
+    const a = actor(req);
+    await assertDeleteArchivedItems(a.userId, a.globalRole, page.wikiSpace.workspaceId);
+    await purgeArchivedWikiPage({ pageId: req.params.id, actorId: a.userId });
+    return res.json({ ok: true });
+  } catch (error) {
+    if (error instanceof WikiArchiveError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     return handleError(res, error);
   }
 });

@@ -33,7 +33,7 @@ export async function assertNoWikiPageCycle(pageId: string, newParentPageId: str
     if (seen.has(cursor)) break;
     seen.add(cursor);
     const parentRow: { parentPageId: string | null } | null = await prisma.wikiPage.findFirst({
-      where: { id: cursor, deletedAt: null },
+      where: { id: cursor, archivedAt: null },
       select: { parentPageId: true },
     });
     if (!parentRow) break;
@@ -74,7 +74,7 @@ export async function collectWikiPageDescendantIds(
   rootPageId: string
 ): Promise<string[]> {
   const flat = await prisma.wikiPage.findMany({
-    where: { wikiSpaceId, deletedAt: null },
+    where: { wikiSpaceId, archivedAt: null },
     select: { id: true, parentPageId: true },
   });
 

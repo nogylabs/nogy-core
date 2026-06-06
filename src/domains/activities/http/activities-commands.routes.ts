@@ -23,6 +23,9 @@ import { incrementActivityTypeUsage } from '../../workspaces/services/workspace-
 import { syncActivitySprintMemberships } from '../services/activity-sprint-field.service.js';
 import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { updateActivityFieldsShared } from '../services/update-activity-fields.shared.js';
+import { purgeArchivedActivity, ActivityArchiveError } from '../services/activity-archive.service.js';
+import { assertDeleteArchivedItems } from '../../../platform/authz/archive-authz.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -553,54 +556,47 @@ router.patch('/:id/parent', authenticateToken, async (req, res) => {
   }
 });
 
-// DELETE /api/activities/:id - Delete activity (blocked if has children)
+// DELETE /api/activities/:id - Purge archived activity only (NGF-044)
 router.delete('/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-
-    const childCount = await prisma.activity.count({ where: { parentId: id } });
-    if (childCount > 0) {
-      return res.status(409).json({
-        error: 'Activity has child activities and cannot be deleted',
-        childCount,
-      });
-    }
+    const actorId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
     const snap = await prisma.activity.findUnique({
       where: { id },
       select: {
         id: true,
         workspaceId: true,
-        key: true,
-        summary: true,
-        reporterId: true,
-        assigneeId: true,
+        archivedAt: true,
       },
     });
     if (!snap) {
       return res.status(404).json({ error: 'Activity not found' });
     }
 
-    const actorId = (req as any).user.userId as string;
-
-    await prisma.$transaction(async (tx) => {
-      await tx.storedFileLink.deleteMany({
-        where: { ownerType: 'ACTIVITY', ownerId: id, kind: 'ATTACHMENT' },
+    if (!snap.archivedAt) {
+      return res.status(403).json({
+        error: 'Active activities cannot be permanently deleted. Archive the activity first, then purge from the workspace Archive page.',
+        code: 'ARCHIVE_REQUIRED',
       });
-      await tx.activity.delete({ where: { id } });
-      await emitActivityDeleted(tx, {
-        activityId: snap.id,
-        workspaceId: snap.workspaceId,
-        key: snap.key,
-        summary: snap.summary,
-        reporterId: snap.reporterId,
-        assigneeId: snap.assigneeId,
-        actorUserId: actorId,
-      });
-    });
+    }
 
+    try {
+      await assertDeleteArchivedItems(actorId, globalRole, snap.workspaceId);
+    } catch (err) {
+      if (err instanceof WorkspaceAuthzError) {
+        return res.status(err.statusCode).json({ error: err.message });
+      }
+      throw err;
+    }
+
+    await purgeArchivedActivity({ activityId: id, actorId });
     return res.json({ ok: true });
   } catch (error) {
+    if (error instanceof ActivityArchiveError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('Delete activity error:', error);
     return res.status(500).json({ error: 'Failed to delete activity' });
   }
