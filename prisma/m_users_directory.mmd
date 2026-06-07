@@ -14,12 +14,18 @@ erDiagram
   USER {
     string id
     string email
-    %% bcrypt hash for INTERNAL dir (nullable for LDAP-only)
+    %% bcrypt hash for INTERNAL dir (nullable when ANONYMIZED — NG-708)
     string password
     string fullName
     string timezone
     boolean emailVerified
     boolean isAccountEnabled
+    %% SELF_REGISTERED | INVITED | ADMIN_CREATED | IMPORTED | SYSTEM (NG-708)
+    string origin
+    %% ACTIVE | ARCHIVED | ANONYMIZED (NG-708)
+    string lifecycleStatus
+    datetime archivedAt
+    datetime anonymizedAt
     %% USER | ADMIN | SYSTEM_ADMIN
     string globalRole
     datetime createdAt

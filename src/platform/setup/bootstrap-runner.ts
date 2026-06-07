@@ -97,7 +97,7 @@ export async function bootstrapColdInstance(
   const email = admin.email.trim().toLowerCase();
   const hashedPassword = await bcrypt.hash(admin.password, 10);
 
-  const existingAdmin = await client.user.findUnique({ where: { email } });
+  const existingAdmin = await client.user.findFirst({ where: { email } });
   let adminUserId: string;
   if (existingAdmin) {
     adminUserId = existingAdmin.id;
@@ -109,6 +109,8 @@ export async function bootstrapColdInstance(
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
         isAccountEnabled: true,
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
   } else {
@@ -120,6 +122,8 @@ export async function bootstrapColdInstance(
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
         isAccountEnabled: true,
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
     adminUserId = adminUser.id;

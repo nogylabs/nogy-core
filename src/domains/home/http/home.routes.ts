@@ -15,10 +15,10 @@ function parseIsoDate(value: string | undefined): Date | null {
   return d;
 }
 
-/** Active account = verified (not pending invite) and enabled — matches Manage Users “Active”. */
+/** Active account = verified (not pending invite) and lifecycle ACTIVE (NG-708). */
 const ACTIVE_USER_WHERE = {
   emailVerified: true,
-  isAccountEnabled: true,
+  lifecycleStatus: 'ACTIVE' as const,
 } as const;
 
 /** Users created in [start, end] or pending users activated (verified) during the window. */

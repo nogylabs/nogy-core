@@ -25,6 +25,55 @@ export async function getOnboardingProfileForUser(userId: string) {
   return prisma.userOnboardingProfile.findUnique({ where: { userId } });
 }
 
+/**
+ * NG-713 — intents for wizard-OFF auto-bootstrap.
+ * Must NOT be sole `JUST_EXPLORING` (NG-609 Q609.7 limits catalog to 3 missions).
+ * Aligns with NG-712 static preview: all six USER catalog missions.
+ */
+export function wizardOffDefaultIntentKeys(globalRole: GlobalRole): string[] {
+  const keys = [...ONBOARDING_INTENT_KEYS] as string[];
+  if (globalRole === 'ADMIN' || globalRole === 'SYSTEM_ADMIN') {
+    return keys;
+  }
+  return keys.filter((k) => k !== 'MANAGE_PLATFORM');
+}
+
+async function repairWizardOffProfileIntents(
+  userId: string,
+  globalRole: GlobalRole,
+  existing: NonNullable<Awaited<ReturnType<typeof getOnboardingProfileForUser>>>,
+) {
+  const soleJustExploring =
+    existing.intentKeys.length === 1 && existing.intentKeys[0] === 'JUST_EXPLORING';
+  if (!soleJustExploring) {
+    return existing;
+  }
+  return upsertOnboardingProfile(
+    userId,
+    {
+      intentKeys: wizardOffDefaultIntentKeys(globalRole),
+      departmentKeys: existing.departmentKeys ?? [],
+    },
+    globalRole,
+  );
+}
+
+/** NG-713 — self-registered users skip the wizard UI; ensure a profile exists before provision. */
+export async function ensureDefaultOnboardingProfile(userId: string, globalRole: GlobalRole) {
+  const existing = await getOnboardingProfileForUser(userId);
+  if (existing?.intentKeys?.length) {
+    return repairWizardOffProfileIntents(userId, globalRole, existing);
+  }
+  return upsertOnboardingProfile(
+    userId,
+    {
+      intentKeys: wizardOffDefaultIntentKeys(globalRole),
+      departmentKeys: [],
+    },
+    globalRole,
+  );
+}
+
 export async function updateOnboardingPriorPmTool(userId: string, priorPmTool: string) {
   if (!PM_TOOL_SET.has(priorPmTool)) {
     throw new Error('Invalid priorPmTool');
@@ -94,5 +143,20 @@ export async function markOnboardingFirstRunCompleted(userId: string) {
   await prisma.userOnboardingProfile.update({
     where: { userId },
     data: { completedFirstRunAt: new Date() },
+  });
+}
+
+/** NG-713 — idempotent; records one-time wizard-OFF auto-redirect. */
+export async function markOnboardingFirstRunRedirected(userId: string) {
+  const existing = await prisma.userOnboardingProfile.findUnique({ where: { userId } });
+  if (!existing) {
+    throw new Error('Onboarding profile not found');
+  }
+  if (existing.onboardingFirstRunRedirectedAt) {
+    return existing;
+  }
+  return prisma.userOnboardingProfile.update({
+    where: { userId },
+    data: { onboardingFirstRunRedirectedAt: new Date() },
   });
 }

@@ -26,7 +26,7 @@ export type WikiPageDto = {
 
 export type WikiUserLiteDto = {
   id: string;
-  email: string;
+  email: string | null;
   fullName: string | null;
 };
 

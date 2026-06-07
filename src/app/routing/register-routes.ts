@@ -30,6 +30,9 @@ import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js
 import setupRouter from '../../domains/setup/http/setup.routes.js';
 import wikiRouter from '../../domains/wiki/http/wiki.routes.js';
 import mcpRouter from '../../domains/integrations/http/mcp.routes.js';
+import platformEventsRouter from '../../domains/platform-events/http/platform-events.routes.js';
+import challengesAdminRouter from '../../domains/challenge/http/challenges-admin.routes.js';
+import challengesParticipantRouter from '../../domains/challenge/http/challenges-participant.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
 
 export function registerApiRoutes(app: Express): void {
@@ -76,4 +79,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/system', systemRouter);
   app.use('/api/access-requests', accessRequestsRouter);
   app.use('/api/users', userPreferencesRouter);
+  app.use('/api/platform-events', platformEventsRouter);
+  app.use('/api/admin/challenges', challengesAdminRouter);
+  app.use('/api/challenges', challengesParticipantRouter);
 }

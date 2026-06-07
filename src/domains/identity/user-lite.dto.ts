@@ -1,11 +1,15 @@
+import type { UserLifecycleStatus } from '@prisma/client';
+import { DELETED_USER_DISPLAY_NAME } from './services/user-lifecycle.constants.js';
+
 /**
  * NGB-020 — embedded user shape for assignee / reporter / members / pickers.
- * Keep in sync with `nogira-context/execution/bugs/ngb-020-*.md`.
+ * NG-708 — lifecycle-aware display for anonymized actors.
  */
 export type UserLiteDto = {
   id: string;
-  email: string;
+  email: string | null;
   fullName: string | null;
+  lifecycleStatus?: UserLifecycleStatus;
   avatarFileId: string | null;
   avatarVersion: string | null;
   avatarUpdatedAt: string | null;
@@ -15,8 +19,9 @@ export type UserLiteDto = {
 
 export type UserLiteCore = {
   id: string;
-  email: string;
+  email: string | null;
   fullName: string | null;
+  lifecycleStatus?: UserLifecycleStatus;
 };
 
 export type AvatarMeta = {
@@ -25,3 +30,26 @@ export type AvatarMeta = {
   checksumSha256: string;
   mimeType: string | null;
 };
+
+/** Prisma select fragment for user-lite enrichment (NG-708). */
+export const USER_LITE_DB_SELECT = {
+  id: true,
+  email: true,
+  fullName: true,
+  lifecycleStatus: true,
+} as const;
+
+export function applyUserLiteDisplay(user: UserLiteCore): UserLiteCore {
+  if (user.lifecycleStatus === 'ANONYMIZED') {
+    return {
+      ...user,
+      email: null,
+      fullName: DELETED_USER_DISPLAY_NAME,
+    };
+  }
+  return user;
+}
+
+export function isAnonymizedUser(user: Pick<UserLiteCore, 'lifecycleStatus' | 'fullName'>): boolean {
+  return user.lifecycleStatus === 'ANONYMIZED' || user.fullName === DELETED_USER_DISPLAY_NAME;
+}

@@ -3,11 +3,18 @@ import multer from 'multer';
 import jwt from 'jsonwebtoken';
 import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { assertUserMayAuthenticate } from '../../../platform/auth/authenticated-user.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { getMaxUploadBytes } from '../../activities/attachments/activity-attachment.service.js';
 import { createStoredFile, linkStoredFile, unlinkStoredFileLink } from '../../../platform/storage/stored-file.service.js';
 import { getStorageAdapter } from '../../../platform/storage/storage.service.js';
+import { findUserByEmail } from '../user-email-lookup.js';
 import { streamUserAvatarToResponse } from '../user-avatar-enrichment.service.js';
+import {
+  assertAccountDeletionAllowed,
+  resolveAccountDeletionEligibility,
+} from '../services/account-deletion-eligibility.service.js';
+import { anonymizeUser } from '../services/anonymize-user.service.js';
 
 const router = Router();
 
@@ -60,8 +67,13 @@ router.post('/login', async (req, res) => {
     }
     const { default: bcrypt } = await import('bcrypt');
 
-    const user = await prisma.user.findUnique({
-      where: { email },
+    const user = await findUserByEmail(email);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password' });
+    }
+
+    const userWithDirs = await prisma.user.findUnique({
+      where: { id: user.id },
       include: {
         directoryAccounts: {
           where: { isActive: true },
@@ -70,43 +82,49 @@ router.post('/login', async (req, res) => {
       },
     });
 
-    if (!user) {
+    if (!userWithDirs) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const internalAccount = user.directoryAccounts.find(
+    const internalAccount = userWithDirs.directoryAccounts.find(
       (acc: any) => acc.directory.type === 'INTERNAL' && acc.directory.isActive
     );
 
-    if (!internalAccount || !user.password) {
+    if (!internalAccount || !userWithDirs.password) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const passwordValid = await bcrypt.compare(password, user.password);
+    const passwordValid = await bcrypt.compare(password, userWithDirs.password);
     if (!passwordValid) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    if (!user.isAccountEnabled) {
-      return res.status(401).json({ success: false, message: 'Account disabled' });
+    const authGate = assertUserMayAuthenticate(userWithDirs.lifecycleStatus);
+    if (!authGate.ok) {
+      return res.status(401).json({ success: false, message: authGate.message });
     }
 
     const secret = process.env.JWT_SECRET || 'dev-secret';
     const token = jwt.sign(
-      { userId: user.id, email: user.email, globalRole: user.globalRole },
+      { userId: userWithDirs.id, email: userWithDirs.email ?? '', globalRole: userWithDirs.globalRole },
       secret,
       { expiresIn: '48h' }
     );
+
+    const { emitPlatformUserLogin } = await import(
+      '../../../platform/events/platform-product-event-emitters.js'
+    );
+    await prisma.$transaction((tx) => emitPlatformUserLogin(tx, { userId: userWithDirs.id }));
 
     return res.json({
       success: true,
       message: 'Login successful',
       token,
       user: {
-        id: user.id,
-        email: user.email,
-        globalRole: user.globalRole,
-        emailVerified: user.emailVerified,
+        id: userWithDirs.id,
+        email: userWithDirs.email,
+        globalRole: userWithDirs.globalRole,
+        emailVerified: userWithDirs.emailVerified,
       },
     });
   } catch (error) {
@@ -205,6 +223,8 @@ router.get('/me', authenticateToken, async (req: any, res) => {
         emailVerified: true,
         globalRole: true,
         isAccountEnabled: true,
+        lifecycleStatus: true,
+        origin: true,
         createdAt: true,
         updatedAt: true,
         directoryAccounts: {
@@ -225,10 +245,18 @@ router.get('/me', authenticateToken, async (req: any, res) => {
 
     const directoryType = user.directoryAccounts[0]?.directory?.type || 'INTERNAL';
     const avatar = await loadUserAvatarSummary(user.id);
-    const onboardingProfile = await prisma.userOnboardingProfile.findUnique({
-      where: { userId: user.id },
-      select: { completedFirstRunAt: true },
-    });
+    const [onboardingProfile, instanceSettings] = await Promise.all([
+      prisma.userOnboardingProfile.findUnique({
+        where: { userId: user.id },
+        select: { completedFirstRunAt: true, onboardingFirstRunRedirectedAt: true },
+      }),
+      prisma.instanceSettings.findUnique({
+        where: { id: 'INSTANCE' },
+        select: { enableOnboardingWizard: true },
+      }),
+    ]);
+
+    const deletionEligibility = await resolveAccountDeletionEligibility(user.id);
 
     res.json({
       id: user.id,
@@ -237,17 +265,81 @@ router.get('/me', authenticateToken, async (req: any, res) => {
       timezone: user.timezone,
       emailVerified: user.emailVerified,
       globalRole: user.globalRole,
-      isAccountEnabled: user.isAccountEnabled,
+      isAccountEnabled: user.lifecycleStatus === 'ACTIVE',
+      lifecycleStatus: user.lifecycleStatus,
+      origin: user.origin,
       directoryType,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       avatarFileId: avatar.avatarFileId,
       avatarUrl: avatar.avatarUrl,
       onboardingFirstRunCompleted: !!onboardingProfile?.completedFirstRunAt,
+      onboardingFirstRunRedirected: !!onboardingProfile?.onboardingFirstRunRedirectedAt,
+      instance: {
+        enableOnboardingWizard: instanceSettings?.enableOnboardingWizard ?? true,
+      },
+      canDeleteAccount: deletionEligibility.canDeleteAccount,
+      accountDeletionBlockedReason: deletionEligibility.accountDeletionBlockedReason,
     });
   } catch (error) {
     console.error('Get current user error:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+router.post('/me/delete-account', authenticateToken, async (req: any, res) => {
+  try {
+    const { currentPassword } = req.body as { currentPassword?: string };
+
+    if (!currentPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is required',
+        code: 'PASSWORD_REQUIRED',
+      });
+    }
+
+    try {
+      await assertAccountDeletionAllowed(req.user.userId);
+    } catch (err) {
+      const e = err as Error & { statusCode?: number; code?: string };
+      return res.status(e.statusCode ?? 403).json({
+        success: false,
+        message: e.message,
+        code: e.code ?? 'ACCOUNT_DELETION_NOT_ALLOWED',
+      });
+    }
+
+    const { default: bcrypt } = await import('bcrypt');
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      select: { id: true, password: true },
+    });
+
+    if (!user?.password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Account deletion is not available for this account type',
+        code: 'NO_PASSWORD',
+      });
+    }
+
+    const currentOk = await bcrypt.compare(currentPassword, user.password);
+    if (!currentOk) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is incorrect',
+        code: 'INVALID_PASSWORD',
+      });
+    }
+
+    await anonymizeUser({ userId: user.id, actorUserId: user.id });
+
+    return res.status(204).send();
+  } catch (error) {
+    console.error('Delete account error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
@@ -277,6 +369,8 @@ router.patch('/me', authenticateToken, async (req: any, res) => {
         globalRole: true,
         emailVerified: true,
         isAccountEnabled: true,
+        lifecycleStatus: true,
+        origin: true,
         createdAt: true,
         updatedAt: true,
         directoryAccounts: {
@@ -308,7 +402,9 @@ router.patch('/me', authenticateToken, async (req: any, res) => {
         timezone: user.timezone,
         globalRole: user.globalRole,
         emailVerified: user.emailVerified,
-        isAccountEnabled: user.isAccountEnabled,
+        isAccountEnabled: user.lifecycleStatus === 'ACTIVE',
+        lifecycleStatus: user.lifecycleStatus,
+        origin: user.origin,
         directoryType,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
@@ -342,9 +438,9 @@ router.get('/me/workspaces', authenticateToken, async (req: any, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
-    function ownerLabel(owner: { email: string; fullName: string | null }): string {
+    function ownerLabel(owner: { email: string | null; fullName: string | null }): string {
       const n = owner.fullName?.trim();
-      return n || owner.email;
+      return n || owner.email || 'User';
     }
 
     function roleLabel(ws: { ownerUserId: string }, membershipRole: string): string {

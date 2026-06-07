@@ -73,6 +73,8 @@ async function createEmergencyAdmin() {
         password: hashedPassword,
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
     console.log('✅ SYSTEM_ADMIN user created');

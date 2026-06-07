@@ -9,8 +9,8 @@ export type ActivityExportRow = {
   workspace?: { slug: string; name: string } | null;
   activityType: { name: string };
   currentStatus: { name: string };
-  reporter: { email: string; fullName: string | null };
-  assignee: { email: string; fullName: string | null } | null;
+  reporter: { email: string | null; fullName: string | null };
+  assignee: { email: string | null; fullName: string | null } | null;
 };
 
 export function activitiesToCsv(activities: ActivityExportRow[], includeWorkspace: boolean): string {

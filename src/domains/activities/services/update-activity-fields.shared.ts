@@ -9,6 +9,11 @@ import {
 import { createActivityEvent } from './activity-events.service.js';
 import { emitActivityAssigned } from '../../notifications/activity-notification-emitters.js';
 import { applyActivityTypeChange } from './activity-type-change.service.js';
+import {
+  getAllowlistedActivityFieldChanges,
+  hasAllowlistedActivityFieldChange,
+} from '../../../platform/events/activity-updated-allowlist.js';
+import { emitPlatformActivityUpdated } from '../../../platform/events/platform-product-event-emitters.js';
 
 type Ok = { ok: true; activity: any };
 type Err = {
@@ -175,6 +180,13 @@ export async function updateActivityFieldsShared(params: {
       ? await prisma.user.findUnique({ where: { id: assigneeId }, select: { id: true, email: true, fullName: true } })
       : null;
 
+  const platformChangedFields: string[] = [];
+  if (shouldTrackAssignee) platformChangedFields.push('assigneeId');
+  if (priorityOptionId !== undefined && (priorityOptionId || null) !== activity.priorityOptionId) {
+    platformChangedFields.push('priorityOptionId');
+  }
+  if (tags !== undefined) platformChangedFields.push('tags');
+
   await prisma.$transaction(async (tx) => {
     if (Object.keys(updateData).length > 0) {
       await tx.activity.update({ where: { id }, data: updateData });
@@ -265,6 +277,16 @@ export async function updateActivityFieldsShared(params: {
           });
         }
       }
+    }
+
+    const allowlisted = getAllowlistedActivityFieldChanges(platformChangedFields);
+    if (hasAllowlistedActivityFieldChange(allowlisted)) {
+      await emitPlatformActivityUpdated(tx, {
+        activityId: id,
+        workspaceId: activity.workspaceId,
+        actorUserId: actorId,
+        changedFields: allowlisted,
+      });
     }
   });
 

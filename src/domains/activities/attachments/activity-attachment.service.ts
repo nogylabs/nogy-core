@@ -16,7 +16,7 @@ export function getMaxUploadBytes(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15 * 1024 * 1024;
 }
 
-function userDisplayName(user: { fullName: string | null; email: string }): string {
+function userDisplayName(user: { fullName: string | null; email: string | null }): string {
   const name = user.fullName?.trim();
   if (name) return name;
   return user.email || 'Unknown';
@@ -47,7 +47,7 @@ function toListItem(params: {
     mimeType: string;
     sizeBytes: number;
     uploadedByUserId: string;
-    uploadedByUser: { id: string; fullName: string | null; email: string };
+    uploadedByUser: { id: string; fullName: string | null; email: string | null };
   };
   linkCreatedAt: Date;
   canDelete: boolean;

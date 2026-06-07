@@ -32,6 +32,10 @@ router.get('/', authenticateToken, requireAdminReadOnlyOrSystemAdmin, async (req
         selfRegistrationEnabled: true,
         allowLoggedInUserDevelopmentWorkspaceCreate: true,
         accessRequestExpirationDays: true,
+        allowAccountDeletion: true,
+        allowUserArchiving: true,
+        allowUserAnonymization: true,
+        enableOnboardingWizard: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -200,6 +204,52 @@ router.get('/registration', async (req, res) => {
     });
   } catch (error) {
     console.error('Get registration settings error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// PATCH /api/system/settings/general — lifecycle + onboarding wizard toggles (NG-712)
+router.patch('/general', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const body = req.body as {
+      allowAccountDeletion?: unknown;
+      allowUserArchiving?: unknown;
+      allowUserAnonymization?: unknown;
+      enableOnboardingWizard?: unknown;
+    };
+
+    const updateData: {
+      allowAccountDeletion?: boolean;
+      allowUserArchiving?: boolean;
+      allowUserAnonymization?: boolean;
+      enableOnboardingWizard?: boolean;
+    } = {};
+
+    if (typeof body.allowAccountDeletion === 'boolean') {
+      updateData.allowAccountDeletion = body.allowAccountDeletion;
+    }
+    if (typeof body.allowUserArchiving === 'boolean') {
+      updateData.allowUserArchiving = body.allowUserArchiving;
+    }
+    if (typeof body.allowUserAnonymization === 'boolean') {
+      updateData.allowUserAnonymization = body.allowUserAnonymization;
+    }
+    if (typeof body.enableOnboardingWizard === 'boolean') {
+      updateData.enableOnboardingWizard = body.enableOnboardingWizard;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid fields to update' });
+    }
+
+    await prisma.instanceSettings.update({
+      where: { id: 'INSTANCE' },
+      data: updateData,
+    });
+
+    res.json({ success: true, message: 'General settings updated' });
+  } catch (error) {
+    console.error('Update general settings error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });

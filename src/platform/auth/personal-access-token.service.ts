@@ -10,7 +10,12 @@ import {
   isPersonalAccessToken,
   verifyPatHash,
 } from './personal-access-token.crypto.js';
-import { loadUserForAuth, toReqUser, type AuthenticatedUser } from './authenticated-user.js';
+import {
+  assertUserMayAuthenticate,
+  loadUserForAuth,
+  toReqUser,
+  type AuthenticatedUser,
+} from './authenticated-user.js';
 
 export type PatListItem = {
   id: string;
@@ -174,7 +179,7 @@ export async function authenticateWithPersonalAccessToken(
   }
 
   const user = await loadUserForAuth(row.userId);
-  if (!user || !user.isAccountEnabled) {
+  if (!user || !assertUserMayAuthenticate(user.lifecycleStatus).ok) {
     return null;
   }
 
