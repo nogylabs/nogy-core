@@ -17,6 +17,7 @@ export type WhiteboardListItemDto = {
   updatedAt: string;
   createdBy: WhiteboardUserLiteDto | null;
   updatedBy: WhiteboardUserLiteDto | null;
+  archivedAt?: string | null;
 };
 
 export type WhiteboardDetailDto = WhiteboardListItemDto & {

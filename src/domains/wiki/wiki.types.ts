@@ -22,6 +22,7 @@ export type WikiPageDto = {
   updatedAt: string;
   createdBy: WikiUserLiteDto;
   updatedBy: WikiUserLiteDto;
+  archivedAt?: string | null;
 };
 
 export type WikiUserLiteDto = {

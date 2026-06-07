@@ -302,7 +302,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
     }
 
     const parent = await prisma.activity.findFirst({
-      where: { id: activityId, workspaceId: id },
+      where: { id: activityId, workspaceId: id, archivedAt: null },
       select: { id: true },
     });
     if (!parent) {
@@ -312,7 +312,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
     const typeIdToLevel = await loadTypeIdToLevel(id);
 
     const rows = await prisma.activity.findMany({
-      where: { workspaceId: id, parentId: activityId },
+      where: { workspaceId: id, parentId: activityId, archivedAt: null },
       select: {
         ...ACTIVITY_LIST_SELECT,
         _count: { select: { children: true } },
@@ -862,6 +862,7 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
     const baseWhere: any = {
       workspaceId,
       activityTypeId: { in: allowedParentTypeIds },
+      archivedAt: null,
       ...textFilter,
     };
 

@@ -55,7 +55,7 @@ async function loadPageWorkspace(wikiPageId: string) {
   const workspaceId = await getWorkspaceIdForPage(wikiPageId);
   if (!workspaceId) return null;
   const page = await prisma.wikiPage.findFirst({
-    where: { id: wikiPageId, deletedAt: null },
+    where: { id: wikiPageId, archivedAt: null },
     select: { id: true },
   });
   if (!page) return null;
@@ -465,5 +465,16 @@ export async function softDeleteWikiPreviewBlobsForFileIds(fileIds: string[], wh
       originalFileName: { in: fileIds.map((id) => wikiPreviewStoredFileName(id)) },
     },
     data: { deletedAt: when },
+  });
+}
+
+/** Clears soft-delete on wiki image preview blobs (NGB-052 restore). */
+export async function restoreWikiPreviewBlobsForFileIds(fileIds: string[]): Promise<void> {
+  if (fileIds.length === 0) return;
+  await prisma.storedFile.updateMany({
+    where: {
+      originalFileName: { in: fileIds.map((id) => wikiPreviewStoredFileName(id)) },
+    },
+    data: { deletedAt: null },
   });
 }

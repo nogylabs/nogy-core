@@ -127,7 +127,7 @@ async function hydrateBoardCards(boardIds: string[], discoverableWorkspaceIds: S
 async function hydrateWhiteboardCards(whiteboardIds: string[], discoverableWorkspaceIds: Set<string>) {
   if (!whiteboardIds.length) return new Map<string, any>();
   const rows = await prisma.whiteboard.findMany({
-    where: { id: { in: whiteboardIds }, deletedAt: null },
+    where: { id: { in: whiteboardIds }, archivedAt: null },
     select: {
       id: true,
       title: true,
@@ -308,7 +308,7 @@ router.post('/', authenticateToken, async (req, res) => {
       if (!membership) return res.status(403).json({ success: false, error: 'Not allowed to favorite this board' });
     } else if (targetType === 'WHITEBOARD') {
       const wb = await prisma.whiteboard.findFirst({
-        where: { id: targetId, deletedAt: null },
+        where: { id: targetId, archivedAt: null },
         select: { id: true, workspaceId: true },
       });
       if (!wb) return res.status(404).json({ success: false, error: 'Whiteboard not found' });

@@ -25,7 +25,7 @@ export async function allocateUniquePageSlug(
       where: {
         wikiSpaceId,
         slug: candidate,
-        deletedAt: null,
+        archivedAt: null,
         ...(excludePageId ? { id: { not: excludePageId } } : {}),
       },
       select: { id: true },

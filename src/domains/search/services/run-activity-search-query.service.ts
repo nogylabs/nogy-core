@@ -55,26 +55,24 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
     });
     let ordered = orderRowsByIds(rows as any[], ids);
 
-    if (args.openOnly || args.duePreset || args.statusCategories.length > 0) {
-      const extraWhere = buildActivitySearchWhere({
-        effectiveWorkspaceIds: args.effectiveWorkspaceIds,
-        q: '',
-        assigneeIds: args.assigneeIds,
-        reporterIds: args.reporterIds,
-        typeKeys: args.typeKeys,
-        statusKeys: args.statusKeys,
-        statusCategories: args.statusCategories,
-        duePreset: args.duePreset,
-        openOnly: args.openOnly,
-        instanceTimezone: args.instanceTimezone,
-      });
-      const allowed = await prisma.activity.findMany({
-        where: { AND: [extraWhere, { id: { in: ids } }] },
-        select: { id: true },
-      });
-      const allowedSet = new Set(allowed.map((r) => r.id));
-      ordered = ordered.filter((r) => allowedSet.has(r.id));
-    }
+    const extraWhere = buildActivitySearchWhere({
+      effectiveWorkspaceIds: args.effectiveWorkspaceIds,
+      q: '',
+      assigneeIds: args.assigneeIds,
+      reporterIds: args.reporterIds,
+      typeKeys: args.typeKeys,
+      statusKeys: args.statusKeys,
+      statusCategories: args.statusCategories,
+      duePreset: args.duePreset,
+      openOnly: args.openOnly,
+      instanceTimezone: args.instanceTimezone,
+    });
+    const allowed = await prisma.activity.findMany({
+      where: { AND: [extraWhere, { id: { in: ids } }] },
+      select: { id: true },
+    });
+    const allowedSet = new Set(allowed.map((r) => r.id));
+    ordered = ordered.filter((r) => allowedSet.has(r.id));
 
     const hasMore = ordered.length > args.pageSize;
     const items = hasMore ? ordered.slice(0, args.pageSize) : ordered;

@@ -27,7 +27,7 @@ function assertImageMime(mimeType: string): void {
 
 async function loadWhiteboard(workspaceId: string, whiteboardId: string) {
   const row = await prisma.whiteboard.findFirst({
-    where: { id: whiteboardId, workspaceId, deletedAt: null },
+    where: { id: whiteboardId, workspaceId, archivedAt: null },
     select: { id: true },
   });
   if (!row) throw new WhiteboardNotFoundError();

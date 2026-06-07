@@ -53,6 +53,7 @@ export function buildActivitySearchWhere(args: {
   if (statusCategories.length > 0) statusClauses.push({ currentStatus: { category: { in: statusCategories } } });
 
   const base: any = {
+    archivedAt: null,
     ...(effectiveWorkspaceIds && effectiveWorkspaceIds.length > 0 ? { workspaceId: { in: effectiveWorkspaceIds } } : {}),
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),

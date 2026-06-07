@@ -672,6 +672,21 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       }
     }
 
+    if ((activity as { archivedAt?: Date | null }).archivedAt) {
+      const canViewArchive =
+        isSystemAdmin(globalRole) ||
+        isAdmin(globalRole) ||
+        (await can(actorId, globalRole, workspaceId, 'VIEW_ARCHIVE'));
+      if (!canViewArchive) {
+        return res.json({
+          restricted: true,
+          archived: true,
+          key: activity.key,
+          workspaceId: activity.workspace.id,
+        });
+      }
+    }
+
     // Get flow information if workspace has a flow schema
     let flow = null;
     if (activity.workspace.activityFlowSchemaId) {
@@ -917,6 +932,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       priorityOption: (activity as any).priorityOption ?? null,
       createdAt: activity.createdAt,
       updatedAt: activity.updatedAt,
+      archivedAt: (activity as any).archivedAt ?? null,
+      archivedByUserId: (activity as any).archivedByUserId ?? null,
     };
 
     res.json(result);

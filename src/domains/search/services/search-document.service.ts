@@ -36,7 +36,7 @@ export async function refreshWikiExcerpt(
   let markdown = contentMarkdown;
   if (markdown === undefined) {
     const row = await prisma.wikiPage.findFirst({
-      where: { id: pageId, deletedAt: null },
+      where: { id: pageId, archivedAt: null },
       select: { contentMarkdown: true },
     });
     markdown = row?.contentMarkdown ?? '';
@@ -65,7 +65,7 @@ export async function reindexWorkspace(workspaceId: string): Promise<{
 
   const space = await getOrCreateDefaultWikiSpace(workspaceId);
   const pages = await prisma.wikiPage.findMany({
-    where: { wikiSpaceId: space.id, deletedAt: null },
+    where: { wikiSpaceId: space.id, archivedAt: null },
     select: { id: true, contentMarkdown: true },
   });
 
@@ -92,4 +92,12 @@ export async function reindexWorkspaces(workspaceIds: string[]): Promise<
     results.push({ workspaceId, ...stats });
   }
   return results;
+}
+
+/** Clear FTS excerpt when activity is archived (NG-715). */
+export async function clearActivitySearchExcerpt(activityId: string): Promise<void> {
+  await prisma.activity.update({
+    where: { id: activityId },
+    data: { descriptionSearchExcerpt: null },
+  });
 }
