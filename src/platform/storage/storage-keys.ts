@@ -1,12 +1,17 @@
 /** NG-518 — domain-typed storage keys (object-store ready). */
 
-export type StorageDomain = 'ACTIVITY_ATTACHMENT' | 'WIKI_ATTACHMENT' | 'USER_AVATAR';
+export type StorageDomain =
+  | 'ACTIVITY_ATTACHMENT'
+  | 'WIKI_ATTACHMENT'
+  | 'WHITEBOARD_ATTACHMENT'
+  | 'USER_AVATAR';
 
 export const STORAGE_DOMAIN_PREFIXES = {
   ACTIVITY_ATTACHMENT: 'activities/attachments',
   WIKI_ATTACHMENT: 'wiki/attachments',
+  WHITEBOARD_ATTACHMENT: 'whiteboards/attachments',
 } as const satisfies Record<
-  Extract<StorageDomain, 'ACTIVITY_ATTACHMENT' | 'WIKI_ATTACHMENT'>,
+  Extract<StorageDomain, 'ACTIVITY_ATTACHMENT' | 'WIKI_ATTACHMENT' | 'WHITEBOARD_ATTACHMENT'>,
   string
 >;
 
@@ -61,4 +66,8 @@ export function createActivityAttachmentStorageKey(fileId: string): string {
 
 export function createWikiAttachmentStorageKey(fileId: string): string {
   return createStorageKeyForDomain('WIKI_ATTACHMENT', fileId);
+}
+
+export function createWhiteboardAttachmentStorageKey(fileId: string): string {
+  return createStorageKeyForDomain('WHITEBOARD_ATTACHMENT', fileId);
 }

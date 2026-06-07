@@ -1,14 +1,19 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
-import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
+import { can, listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 
 const router = Router();
 
-type FavoriteTargetTypeMvp0 = 'WORKSPACE' | 'SAVED_FILTER' | 'BOARD';
+type FavoriteTargetTypeMvp0 = 'WORKSPACE' | 'SAVED_FILTER' | 'BOARD' | 'WHITEBOARD';
 
 function isMvp0TargetType(value: unknown): value is FavoriteTargetTypeMvp0 {
-  return value === 'WORKSPACE' || value === 'SAVED_FILTER' || value === 'BOARD';
+  return (
+    value === 'WORKSPACE' ||
+    value === 'SAVED_FILTER' ||
+    value === 'BOARD' ||
+    value === 'WHITEBOARD'
+  );
 }
 
 function isAllUsersVisibility(v: unknown): boolean {
@@ -119,6 +124,37 @@ async function hydrateBoardCards(boardIds: string[], discoverableWorkspaceIds: S
   return map;
 }
 
+async function hydrateWhiteboardCards(whiteboardIds: string[], discoverableWorkspaceIds: Set<string>) {
+  if (!whiteboardIds.length) return new Map<string, any>();
+  const rows = await prisma.whiteboard.findMany({
+    where: { id: { in: whiteboardIds }, deletedAt: null },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      workspaceId: true,
+      updatedAt: true,
+      documentJson: true,
+      workspace: { select: { name: true, slug: true } },
+    },
+  });
+  const map = new Map<string, any>();
+  for (const wb of rows) {
+    if (!discoverableWorkspaceIds.has(wb.workspaceId)) continue;
+    const nodes = Array.isArray((wb.documentJson as any)?.nodes) ? (wb.documentJson as any).nodes : [];
+    map.set(wb.id, {
+      id: wb.id,
+      title: wb.title,
+      description: wb.description,
+      workspaceId: wb.workspaceId,
+      updatedAt: wb.updatedAt,
+      elementCount: nodes.length,
+      workspace: wb.workspace,
+    });
+  }
+  return map;
+}
+
 // GET /api/favorites
 // MVP0: WORKSPACE, SAVED_FILTER, BOARD — orphan favorites excluded.
 router.get('/', authenticateToken, async (req, res) => {
@@ -146,11 +182,13 @@ router.get('/', authenticateToken, async (req, res) => {
       .filter((id) => discoverSet.has(id));
     const savedFilterIds = favorites.filter((f) => f.targetType === 'SAVED_FILTER').map((f) => f.targetId);
     const boardIds = favorites.filter((f) => f.targetType === 'BOARD').map((f) => f.targetId);
+    const whiteboardIds = favorites.filter((f) => f.targetType === 'WHITEBOARD').map((f) => f.targetId);
 
-    const [workspaceById, savedFilterById, boardById] = await Promise.all([
+    const [workspaceById, savedFilterById, boardById, whiteboardById] = await Promise.all([
       hydrateWorkspaceCards(workspaceIds),
       hydrateSavedFilterCards(savedFilterIds, userId),
       hydrateBoardCards(boardIds, discoverSet),
+      hydrateWhiteboardCards(whiteboardIds, discoverSet),
     ]);
 
     const items = favorites
@@ -191,6 +229,18 @@ router.get('/', authenticateToken, async (req, res) => {
             card: b,
           };
         }
+        if (f.targetType === 'WHITEBOARD') {
+          const wb = whiteboardById.get(f.targetId);
+          if (!wb) return null;
+          return {
+            id: f.id,
+            targetType: 'WHITEBOARD' as const,
+            targetId: f.targetId,
+            createdAt: f.createdAt,
+            cardType: 'WHITEBOARD' as const,
+            card: wb,
+          };
+        }
         return null;
       })
       .filter(Boolean);
@@ -214,13 +264,15 @@ router.post('/', authenticateToken, async (req, res) => {
     if (!isMvp0TargetType(targetType)) {
       return res.status(400).json({
         success: false,
-        error: 'Unsupported targetType (MVP0 supports WORKSPACE, SAVED_FILTER, and BOARD)',
+        error: 'Unsupported targetType (supports WORKSPACE, SAVED_FILTER, BOARD, WHITEBOARD)',
       });
     }
 
     if (typeof targetId !== 'string' || !targetId.trim()) {
       return res.status(400).json({ success: false, error: 'targetId is required' });
     }
+
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
     if (targetType === 'WORKSPACE') {
       const exists = await prisma.workspace.findUnique({ where: { id: targetId }, select: { id: true } });
@@ -254,6 +306,14 @@ router.post('/', authenticateToken, async (req, res) => {
         select: { id: true },
       });
       if (!membership) return res.status(403).json({ success: false, error: 'Not allowed to favorite this board' });
+    } else if (targetType === 'WHITEBOARD') {
+      const wb = await prisma.whiteboard.findFirst({
+        where: { id: targetId, deletedAt: null },
+        select: { id: true, workspaceId: true },
+      });
+      if (!wb) return res.status(404).json({ success: false, error: 'Whiteboard not found' });
+      const allowed = await can(userId, globalRole, wb.workspaceId, 'VIEW_WHITEBOARD');
+      if (!allowed) return res.status(403).json({ success: false, error: 'Not allowed to favorite this whiteboard' });
     }
 
     const favorite = await prisma.favorite.upsert({
@@ -290,7 +350,7 @@ router.delete('/:targetType/:targetId', authenticateToken, async (req, res) => {
     if (!isMvp0TargetType(targetType)) {
       return res.status(400).json({
         success: false,
-        error: 'Unsupported targetType (MVP0 supports WORKSPACE, SAVED_FILTER, and BOARD)',
+        error: 'Unsupported targetType (supports WORKSPACE, SAVED_FILTER, BOARD, WHITEBOARD)',
       });
     }
 

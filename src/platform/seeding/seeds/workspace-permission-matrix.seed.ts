@@ -22,6 +22,9 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
   VIEW_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
   EDIT_WIKI: { MEMBER: true, MANAGER: true },
   MANAGE_WIKI: { MANAGER: true },
+  VIEW_WHITEBOARD: { GUEST: true, MEMBER: true, MANAGER: true },
+  EDIT_WHITEBOARD: { MEMBER: true, MANAGER: true },
+  MANAGE_WHITEBOARD: { MANAGER: true },
 };
 
 const ROLES: WorkspaceRole[] = ['GUEST', 'MEMBER', 'MANAGER'];

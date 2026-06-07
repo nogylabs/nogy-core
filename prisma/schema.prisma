@@ -55,6 +55,8 @@ model User {
   sprintsCreated          Sprint[]                 @relation("SprintCreatedBy")
   wikiPagesCreated        WikiPage[]               @relation("WikiPageCreatedBy")
   wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
+  whiteboardsCreated      Whiteboard[]             @relation("WhiteboardCreatedBy")
+  whiteboardsUpdated      Whiteboard[]             @relation("WhiteboardUpdatedBy")
   personalAccessTokens    PersonalAccessToken[]
   platformEventsAsActor   PlatformEvent[]            @relation("PlatformEventActor")
   eventChallengesCreated  EventChallenge[]           @relation("EventChallengeCreatedBy")
@@ -290,6 +292,7 @@ model Workspace {
   planMilestones       WorkspaceMilestone[]
   planReleases         WorkspaceRelease[]
   wikiSpaces           WikiSpace[]
+  whiteboards          Whiteboard[]
   platformEvents       PlatformEvent[]
   eventChallenges      EventChallenge[]
   eventChallengeParticipants EventChallengeParticipant[]
@@ -1301,6 +1304,7 @@ enum StoredFileOwnerType {
   USER
   WORKSPACE
   WIKI_PAGE
+  WHITEBOARD
 }
 
 enum StoredFileKind {
@@ -1308,6 +1312,7 @@ enum StoredFileKind {
   AVATAR
   LOGO
   WIKI_ATTACHMENT
+  WHITEBOARD_ATTACHMENT
 }
 
 enum ScreenType {
@@ -1326,6 +1331,7 @@ enum FavoriteTargetType {
   SAVED_FILTER
   BOARD
   DASHBOARD
+  WHITEBOARD
 }
 
 enum DomainEventDispatchStatus {
@@ -1456,6 +1462,29 @@ model WikiPage {
   @@unique([wikiSpaceId, slug])
   @@index([wikiSpaceId, parentPageId, sortOrder])
   @@index([parentPageId])
+  @@index([deletedAt])
+}
+
+/// NG-714 — workspace whiteboard canvas (JSON document snapshot).
+model Whiteboard {
+  id            String    @id @default(uuid())
+  workspaceId   String
+  title         String
+  description   String?
+  documentJson  Json
+  versionNumber Int       @default(1)
+  createdById   String?
+  updatedById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("WhiteboardCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?     @relation("WhiteboardUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId])
+  @@index([workspaceId, deletedAt])
   @@index([deletedAt])
 }
 

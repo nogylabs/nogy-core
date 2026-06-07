@@ -11,6 +11,7 @@ import activitiesSearchRouter from './workspaces-activities-search.routes.js';
 import configRouter from './workspaces-config.routes.js';
 import notificationSchemeRouter from './workspaces-notification-scheme.routes.js';
 import prioritySchemeRouter from './workspaces-priority-scheme.routes.js';
+import whiteboardsRouter from '../../whiteboards/http/whiteboard.routes.js';
 
 const router = Router();
 
@@ -27,5 +28,6 @@ router.use(crudRouter);
 router.use(activitiesSearchRouter);
 router.use(activitiesRouter);
 router.use(configRouter);
+router.use(whiteboardsRouter);
 
 export default router;
