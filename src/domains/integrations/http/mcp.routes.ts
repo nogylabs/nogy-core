@@ -3,7 +3,14 @@ import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { runGlobalSearch } from '../../search/services/global-search.service.js';
 import { stripPlainTextForSearch } from '../../search/shared/strip-plain-text-for-search.js';
-import { getWikiPageById, getWorkspaceIdForPage, updateWikiPage } from '../../wiki/services/wiki-page.service.js';
+import {
+  createWikiPage,
+  getWikiPageById,
+  getWorkspaceIdForPage,
+  updateWikiPage,
+  WikiValidationError,
+} from '../../wiki/services/wiki-page.service.js';
+import { emitPlatformWikipageCreated } from '../../../platform/events/platform-product-event-emitters.js';
 import { assertWikiEdit, assertWikiView } from '../../wiki/wiki-authz.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
@@ -89,6 +96,54 @@ router.get('/wiki/pages/:pageId', authenticateToken, async (req, res) => {
     return res.json(mcpOk({ page }));
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWikiPage failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: createWikiPage
+router.post('/wiki/pages', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const workspaceId = typeof req.body?.workspaceId === 'string' ? req.body.workspaceId.trim() : '';
+    if (!workspaceId) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'workspaceId is required'));
+
+    const title = typeof req.body?.title === 'string' ? req.body.title : '';
+    if (!title.trim()) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'title is required'));
+
+    const body = typeof req.body?.body === 'string' ? req.body.body : '';
+    const parentId =
+      typeof req.body?.parentId === 'string' && req.body.parentId.trim()
+        ? req.body.parentId.trim()
+        : undefined;
+
+    const a = actor(req);
+    await assertWikiEdit(a, workspaceId);
+
+    const page = await createWikiPage({
+      workspaceId,
+      userId: a.userId,
+      parentPageId: parentId ?? null,
+      title,
+      contentMarkdown: body,
+    });
+
+    await prisma.$transaction((tx) =>
+      emitPlatformWikipageCreated(tx, {
+        pageId: page.id,
+        workspaceId,
+        actorUserId: a.userId,
+      }),
+    );
+
+    return res.status(201).json(mcpOk({ page }));
+  } catch (e: any) {
+    if (e instanceof WikiValidationError) {
+      const code =
+        e.statusCode === 404 ? 'NOT_FOUND' : e.statusCode === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR';
+      return res.status(e.statusCode).json(mcpErr(code, e.message));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'createWikiPage failed', { message: e?.message }));
   }
 });
 
