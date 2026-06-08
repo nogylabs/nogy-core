@@ -1,0 +1,69 @@
+import type { RelationshipEndpointType, RelationshipType } from '@prisma/client';
+
+export type RelationshipTargetDto = {
+  id: string;
+  type: RelationshipEndpointType;
+  key?: string;
+  title: string;
+  workspaceId: string;
+  workspaceName: string;
+  relationType: RelationshipType;
+  relationshipId: string;
+  linkedAt: string;
+  isUpdatedSinceLink?: boolean;
+  targetUpdatedAt?: string;
+  isAutomatic?: boolean;
+  activityTypeIcon?: string;
+  activityTypeColor?: string;
+  activityTypeName?: string;
+};
+
+export type CategorizedActivityRelationshipsDto = {
+  dependencies: {
+    blocks: RelationshipTargetDto[];
+    blockedBy: RelationshipTargetDto[];
+    relatesTo: RelationshipTargetDto[];
+    duplicates: RelationshipTargetDto[];
+  };
+  knowledge: {
+    specifications: RelationshipTargetDto[];
+    designs: RelationshipTargetDto[];
+    references: RelationshipTargetDto[];
+  };
+  whiteboards: {
+    referencedOn: RelationshipTargetDto[];
+  };
+  impact: {
+    directCount: number;
+    indirectCount: number;
+  };
+};
+
+export type BacklinkItemDto = {
+  id: string;
+  type: RelationshipEndpointType;
+  key?: string;
+  title: string;
+  workspaceId: string;
+  workspaceName: string;
+  relationType: RelationshipType;
+  inverseLabel: string;
+  relationshipId: string;
+  linkedAt: string;
+  activityTypeIcon?: string;
+  activityTypeColor?: string;
+  activityTypeName?: string;
+};
+
+export type CreateRelationshipResult = {
+  relationship: {
+    id: string;
+    sourceType: RelationshipEndpointType;
+    sourceId: string;
+    targetType: RelationshipEndpointType;
+    targetId: string;
+    relationshipType: RelationshipType;
+    linkedAt: string;
+  };
+  parentChildWarning: boolean;
+};

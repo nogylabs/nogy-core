@@ -14,6 +14,7 @@ export type GlobalSearchActivityHit = {
   snippet: string | null;
   workspace: { id: string; slug: string; name: string };
   activityType: { key: string; name: string; icon: string | null; color: string | null };
+  currentStatus: { key: string; name: string; category: string; color: string | null };
 };
 
 export type GlobalSearchWikiHit = {
@@ -78,6 +79,7 @@ export async function runGlobalSearch(params: {
     summary: string;
     workspace: { id: string; slug: string; name: string };
     activityType: { key: string; name: string; icon: string | null; color: string | null };
+    currentStatus: { key: string; name: string; category: string; color: string | null };
   }>;
 
   const ids = items.map((a) => a.id);
@@ -102,6 +104,7 @@ export async function runGlobalSearch(params: {
     snippet: excerptById.get(a.id) ?? null,
     workspace: a.workspace,
     activityType: a.activityType,
+    currentStatus: a.currentStatus,
   }));
 
   return { activities, wikiPages };

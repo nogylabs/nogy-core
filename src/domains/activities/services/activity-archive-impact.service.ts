@@ -1,10 +1,12 @@
 import prisma from '../../../platform/persistence/prisma.js';
 import { collectActiveActivitySubtreeIds } from './activity-archive-subtree.js';
+import { countInboundActivityReferences } from '../../relationships/entity-relationship.service.js';
 
 export type ActivityArchiveImpact = {
   selectedCount: number;
   childActivities: number;
   totalActivities: number;
+  inboundRelationships: number;
 };
 
 async function workspaceIdForActivity(activityId: string): Promise<string | null> {
@@ -35,9 +37,15 @@ export async function getActivityArchiveImpact(args: {
 
   const childActivities = [...unionIds].filter((id) => !selectedSet.has(id)).length;
 
+  let inboundRelationships = 0;
+  for (const id of ids) {
+    inboundRelationships += await countInboundActivityReferences(id);
+  }
+
   return {
     selectedCount: ids.length,
     childActivities,
     totalActivities: unionIds.size,
+    inboundRelationships,
   };
 }

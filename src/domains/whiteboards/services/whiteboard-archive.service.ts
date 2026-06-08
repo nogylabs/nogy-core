@@ -89,6 +89,14 @@ export async function purgeArchivedWhiteboard(args: {
     await tx.storedFileLink.deleteMany({
       where: { ownerType: 'WHITEBOARD', ownerId: row.id },
     });
+    await tx.entityRelationship.deleteMany({
+      where: {
+        OR: [
+          { sourceType: 'WHITEBOARD', sourceId: row.id },
+          { targetType: 'WHITEBOARD', targetId: row.id },
+        ],
+      },
+    });
     await tx.whiteboard.delete({ where: { id: row.id } });
   });
 }

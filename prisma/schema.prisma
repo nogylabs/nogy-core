@@ -64,6 +64,7 @@ model User {
   platformEventsAsActor   PlatformEvent[]            @relation("PlatformEventActor")
   eventChallengesCreated  EventChallenge[]           @relation("EventChallengeCreatedBy")
   eventChallengeParticipants EventChallengeParticipant[]
+  entityRelationshipsCreated EntityRelationship[] @relation("EntityRelationshipCreatedBy")
 }
 
 /// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
@@ -1609,4 +1610,39 @@ model EventChallengeScoreEvent {
 
   @@unique([challengeId, participantId, actionKey])
   @@index([challengeId, occurredAt])
+}
+
+/// NGF-062 / NG-719 — polymorphic activity-centric relationship rows.
+enum RelationshipEndpointType {
+  ACTIVITY
+  WIKI_PAGE
+  WHITEBOARD
+}
+
+enum RelationshipType {
+  BLOCKS
+  RELATES_TO
+  DUPLICATES
+  SPECIFICATION
+  DESIGN
+  REFERENCE
+}
+
+model EntityRelationship {
+  id               String                   @id @default(uuid())
+  sourceType       RelationshipEndpointType
+  sourceId         String
+  targetType       RelationshipEndpointType
+  targetId         String
+  relationshipType RelationshipType
+  createdByUserId  String
+  linkedAt         DateTime                 @default(now())
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  createdBy        User                     @relation("EntityRelationshipCreatedBy", fields: [createdByUserId], references: [id])
+
+  @@unique([sourceType, sourceId, targetType, targetId])
+  @@index([sourceType, sourceId])
+  @@index([targetType, targetId])
+  @@index([relationshipType])
 }

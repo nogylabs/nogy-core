@@ -65,6 +65,7 @@ export type WorkspacePlanV1Dto = {
   activities: PlanActivityDto[];
   milestones: PlanMarkerMilestoneDto[];
   releases: PlanMarkerReleaseDto[];
+  blockEdges: Array<{ sourceActivityId: string; targetActivityId: string }>;
 };
 
 function isActivityCompleted(category: ActivityStatusCategory, completedAt: Date | null): boolean {
@@ -298,6 +299,8 @@ export async function getPortfolioWorkspacePlanV1(
   const datedForTimeline: PlanActivityDto[] = [];
   collectDatedActivities(activities, datedForTimeline);
   const { start, end } = timelineBoundsFromPlanData(datedForTimeline, milestones, releases);
+  const { listBlockEdgesForWorkspace } = await import('../../relationships/entity-relationship.service.js');
+  const blockEdges = await listBlockEdgesForWorkspace(portfolioId);
 
   return {
     version: 1,
@@ -305,6 +308,7 @@ export async function getPortfolioWorkspacePlanV1(
     timelineEnd: toYmdUtc(end),
     kpis,
     activities,
+    blockEdges,
     milestones: milestones.map((m) => ({
       id: m.id,
       name: m.name,
@@ -401,6 +405,8 @@ export async function getWorkspacePlanV1(
   const datedForTimeline: PlanActivityDto[] = [];
   collectDatedActivities(activities, datedForTimeline);
   const { start, end } = timelineBoundsFromPlanData(datedForTimeline, milestones, releases);
+  const { listBlockEdgesForWorkspace } = await import('../../relationships/entity-relationship.service.js');
+  const blockEdges = await listBlockEdgesForWorkspace(workspaceId);
 
   return {
     version: 1,
@@ -408,6 +414,7 @@ export async function getWorkspacePlanV1(
     timelineEnd: toYmdUtc(end),
     kpis,
     activities,
+    blockEdges,
     milestones: milestones.map((m) => ({
       id: m.id,
       name: m.name,
