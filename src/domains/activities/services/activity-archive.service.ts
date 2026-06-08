@@ -119,6 +119,14 @@ export async function purgeArchivedActivity(args: {
     await tx.storedFileLink.deleteMany({
       where: { ownerType: 'ACTIVITY', ownerId: row.id, kind: 'ATTACHMENT' },
     });
+    await tx.entityRelationship.deleteMany({
+      where: {
+        OR: [
+          { sourceType: 'ACTIVITY', sourceId: row.id },
+          { targetType: 'ACTIVITY', targetId: row.id },
+        ],
+      },
+    });
     await tx.activity.delete({ where: { id: row.id } });
   });
   await clearActivitySearchExcerpt(row.id).catch(() => undefined);

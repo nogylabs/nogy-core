@@ -63,6 +63,11 @@ erDiagram
   USER ||--o{ WHITEBOARD : "whiteboard created"
   USER ||--o{ WHITEBOARD : "whiteboard updated"
   WHITEBOARD o|..o{ STORED_FILE_LINK : "attachments (kind=WHITEBOARD_ATTACHMENT)"
+  %% NG-719 / NGF-062: polymorphic traceability rows (activity-centric source)
+  USER ||--o{ ENTITY_RELATIONSHIP : "relationship creator"
+  ACTIVITY o|..o{ ENTITY_RELATIONSHIP : "source or target"
+  WIKI_PAGE o|..o{ ENTITY_RELATIONSHIP : "wiki target"
+  WHITEBOARD o|..o{ ENTITY_RELATIONSHIP : "whiteboard target"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"

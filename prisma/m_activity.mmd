@@ -9,6 +9,7 @@ erDiagram
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
   ACTIVITY ||--o{ SPRINT_ACTIVITY : "sprint membership (NG-501)"
+  ACTIVITY o|..o{ ENTITY_RELATIONSHIP : "traceability source/target (NG-719 / NGF-062)"
   ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
@@ -145,3 +146,6 @@ erDiagram
   ACTIVITY_FIELD_USER_VALUE {}
   PRIORITY_OPTION {}
   PRIORITY_SCHEME {}
+  ENTITY_RELATIONSHIP {}
+  WIKI_PAGE {}
+  WHITEBOARD {}

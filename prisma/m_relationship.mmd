@@ -1,0 +1,29 @@
+erDiagram
+  %% =========================
+  %% Entity relationships (NG-719 / NGF-062)
+  %% Polymorphic source ACTIVITY → ACTIVITY | WIKI_PAGE | WHITEBOARD
+  %% =========================
+
+  USER ||--o{ ENTITY_RELATIONSHIP : "created by"
+
+  ACTIVITY o|..o{ ENTITY_RELATIONSHIP : "source or target (ACTIVITY)"
+  WIKI_PAGE o|..o{ ENTITY_RELATIONSHIP : "target (WIKI_PAGE)"
+  WHITEBOARD o|..o{ ENTITY_RELATIONSHIP : "target (WHITEBOARD)"
+
+  ENTITY_RELATIONSHIP {
+    string id
+    string sourceType
+    string sourceId
+    string targetType
+    string targetId
+    string relationshipType
+    string createdByUserId
+    datetime linkedAt
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  ACTIVITY {}
+  WIKI_PAGE {}
+  WHITEBOARD {}
+  USER {}

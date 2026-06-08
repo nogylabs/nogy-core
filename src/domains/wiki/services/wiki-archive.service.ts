@@ -164,6 +164,14 @@ export async function purgeArchivedWikiPage(args: {
       actorId: args.actorId,
       title: page.title,
     });
+    await tx.entityRelationship.deleteMany({
+      where: {
+        OR: [
+          { sourceType: 'WIKI_PAGE', sourceId: { in: allIds } },
+          { targetType: 'WIKI_PAGE', targetId: { in: allIds } },
+        ],
+      },
+    });
     await tx.wikiPage.deleteMany({ where: { id: { in: allIds } } });
   });
 }
