@@ -1,7 +1,6 @@
 erDiagram
   %% =========================
-  %% Wiki Relationships (NG-511 / NGF-043)
-  %% WIKI_COMMENT: ERD placeholder — MVP1 out of scope (no NG-511 migration)
+  %% Wiki Relationships (NG-511 / NGF-043; NG-721 / NGF-067)
   %% =========================
 
   WORKSPACE ||--o{ WIKI_SPACE : "has wiki spaces"
@@ -10,14 +9,19 @@ erDiagram
 
   WIKI_PAGE ||--o{ WIKI_PAGE : "children"
 
-  WIKI_PAGE ||--o{ WIKI_COMMENT : "has comments"
+  WIKI_PAGE ||--o{ WIKI_PAGE_COMMENT : "has comments"
+
+  WIKI_PAGE ||--o{ WIKI_PAGE_EVENT : "has history events"
 
   WIKI_PAGE o|..o{ STORED_FILE_LINK : "attachments (kind=WIKI_ATTACHMENT)"
 
   USER ||--o{ WIKI_PAGE : "created by"
   USER ||--o{ WIKI_PAGE : "updated by"
+  USER ||--o{ WIKI_PAGE : "archived by"
 
-  USER ||--o{ WIKI_COMMENT : "authored comments"
+  USER ||--o{ WIKI_PAGE_COMMENT : "authored comments"
+
+  USER ||--o{ WIKI_PAGE_EVENT : "acted on events"
 
   USER ||--o{ STORED_FILE : "uploaded files"
 
@@ -67,6 +71,9 @@ erDiagram
     %% canonical storage format
     string contentMarkdown
 
+    %% NG-605-P1 FTS excerpt
+    string searchExcerptPlain
+
     %% optimistic concurrency
     int versionNumber
 
@@ -82,11 +89,12 @@ erDiagram
     datetime createdAt
     datetime updatedAt
 
-    %% soft delete support
-    datetime deletedAt
+    %% NG-715 archive
+    datetime archivedAt
+    string archivedByUserId
   }
 
-  WIKI_COMMENT {
+  WIKI_PAGE_COMMENT {
     string id
 
     %% FK -> WIKI_PAGE.id
@@ -103,6 +111,26 @@ erDiagram
 
     %% soft delete
     datetime deletedAt
+  }
+
+  WIKI_PAGE_EVENT {
+    string id
+
+    %% FK -> WIKI_PAGE.id
+    string wikiPageId
+
+    %% PAGE_CREATED PAGE_UPDATED PAGE_RENAMED PARENT_CHANGED LINK_ADDED LINK_REMOVED
+    string type
+
+    %% FK -> USER.id (nullable)
+    string actorId
+
+    string fieldKey
+    json fromValue
+    json toValue
+    json meta
+
+    datetime createdAt
   }
 
   %% =========================

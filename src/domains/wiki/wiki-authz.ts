@@ -31,3 +31,7 @@ export async function canWikiEdit(actor: WikiActor, workspaceId: string): Promis
 export async function canWikiManage(actor: WikiActor, workspaceId: string): Promise<boolean> {
   return can(actor.userId, actor.globalRole, workspaceId, 'MANAGE_WIKI');
 }
+
+export async function canWikiComment(actor: WikiActor, workspaceId: string): Promise<boolean> {
+  return can(actor.userId, actor.globalRole, workspaceId, 'COMMENT_WIKI');
+}

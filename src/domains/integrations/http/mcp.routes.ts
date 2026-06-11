@@ -11,7 +11,7 @@ import {
   WikiValidationError,
 } from '../../wiki/services/wiki-page.service.js';
 import { emitPlatformWikipageCreated } from '../../../platform/events/platform-product-event-emitters.js';
-import { assertWikiEdit, assertWikiView } from '../../wiki/wiki-authz.js';
+import { assertWikiEdit, assertWikiManage, assertWikiView } from '../../wiki/wiki-authz.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
 
@@ -190,6 +190,59 @@ router.put('/wiki/pages/:pageId', authenticateToken, async (req, res) => {
       return res.status(409).json(mcpErr('CONFLICT', e.message || 'Conflict'));
     }
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'updateWikiPage failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: changeWikiPageParent (reparent; preserves children, attachments, history)
+router.patch('/wiki/pages/:pageId/parent', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const pageId = req.params.pageId;
+    const workspaceId = await getWorkspaceIdForPage(pageId);
+    if (!workspaceId) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+
+    const a = actor(req);
+    await assertWikiManage(a, workspaceId);
+
+    const newParentId =
+      typeof req.body?.newParentId === 'string' && req.body.newParentId.trim()
+        ? req.body.newParentId.trim()
+        : null;
+
+    const existing = await getWikiPageById(pageId);
+    if (!existing) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+
+    let page = await updateWikiPage({
+      pageId,
+      userId: a.userId,
+      lastKnownVersionNumber: existing.versionNumber,
+      parentPageId: newParentId,
+      allowReparent: true,
+    });
+
+    const position = req.body?.position;
+    if (typeof position === 'number' && Number.isFinite(position)) {
+      await prisma.wikiPage.update({
+        where: { id: pageId },
+        data: { sortOrder: Math.floor(position) },
+      });
+      const refreshed = await getWikiPageById(pageId);
+      if (refreshed) page = refreshed;
+    }
+
+    return res.json(mcpOk({ page }));
+  } catch (e: any) {
+    if (e instanceof WikiValidationError) {
+      const code =
+        e.statusCode === 404 ? 'NOT_FOUND' : e.statusCode === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR';
+      return res.status(e.statusCode).json(mcpErr(code, e.message));
+    }
+    if (e?.statusCode === 409) {
+      return res.status(409).json(mcpErr('CONFLICT', e.message || 'Conflict'));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'changeWikiPageParent failed', { message: e?.message }));
   }
 });
 

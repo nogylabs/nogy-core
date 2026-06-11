@@ -1,4 +1,5 @@
 import type { RelationshipEndpointType, RelationshipType } from '@prisma/client';
+import { WikiPageEventType } from '@prisma/client';
 import prisma from '../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../platform/authz/workspace-authz.service.js';
 import {
@@ -6,6 +7,7 @@ import {
   isAllowedRelationshipTuple,
 } from './relationship-type-registry.js';
 import { calculateImpactCounts } from './impact-analysis.service.js';
+import { createWikiPageEvent } from '../wiki/services/wiki-page-history.service.js';
 import type {
   BacklinkItemDto,
   CategorizedActivityRelationshipsDto,
@@ -367,6 +369,18 @@ export async function createOrReplace(args: {
     }
   }
 
+  const existingLink = await prisma.entityRelationship.findUnique({
+    where: {
+      sourceType_sourceId_targetType_targetId: {
+        sourceType: args.sourceType,
+        sourceId: args.sourceId,
+        targetType: args.targetType,
+        targetId: args.targetId,
+      },
+    },
+    select: { id: true },
+  });
+
   const row = await prisma.entityRelationship.upsert({
     where: {
       sourceType_sourceId_targetType_targetId: {
@@ -392,6 +406,28 @@ export async function createOrReplace(args: {
     },
   });
 
+  if (!existingLink && args.targetType === 'WIKI_PAGE') {
+    let activityKey: string | undefined;
+    if (args.sourceType === 'ACTIVITY') {
+      const activity = await prisma.activity.findUnique({
+        where: { id: args.sourceId },
+        select: { key: true },
+      });
+      activityKey = activity?.key;
+    }
+    await createWikiPageEvent(prisma, {
+      wikiPageId: args.targetId,
+      type: WikiPageEventType.LINK_ADDED,
+      actorId: args.createdByUserId,
+      meta: {
+        sourceType: args.sourceType,
+        sourceId: args.sourceId,
+        activityKey,
+        relationshipType: args.relationshipType,
+      },
+    });
+  }
+
   return {
     relationship: {
       id: row.id,
@@ -415,6 +451,29 @@ export async function deleteRelationship(args: {
   if (!row) throw new RelationshipValidationError('Relationship not found', 404);
   const wsId = await workspaceIdForSource(row.sourceType, row.sourceId);
   if (!wsId) throw new RelationshipValidationError('Source not found', 404);
+
+  if (row.targetType === 'WIKI_PAGE') {
+    let activityKey: string | undefined;
+    if (row.sourceType === 'ACTIVITY') {
+      const activity = await prisma.activity.findUnique({
+        where: { id: row.sourceId },
+        select: { key: true },
+      });
+      activityKey = activity?.key;
+    }
+    await createWikiPageEvent(prisma, {
+      wikiPageId: row.targetId,
+      type: WikiPageEventType.LINK_REMOVED,
+      actorId: args.userId,
+      meta: {
+        sourceType: row.sourceType,
+        sourceId: row.sourceId,
+        activityKey,
+        relationshipType: row.relationshipType,
+      },
+    });
+  }
+
   await prisma.entityRelationship.delete({ where: { id: args.id } });
 }
 

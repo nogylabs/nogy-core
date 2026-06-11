@@ -32,6 +32,8 @@ model User {
   createdActivities       Activity[]               @relation("ActivityCreator")
   reportedActivities      Activity[]               @relation("ActivityReporter")
   activityComments        ActivityComment[]
+  wikiPageComments        WikiPageComment[]
+  wikiPageEvents          WikiPageEvent[]          @relation("WikiPageEventActor")
   activityEvents          ActivityEvent[]          @relation("ActivityEventActor")
   activityFieldUserValues ActivityFieldUserValue[]
   activityFieldValues     ActivityFieldValue[]
@@ -1060,6 +1062,49 @@ model ActivityComment {
   @@index([activityId, createdAt])
 }
 
+/// NG-721 P5 — page-level wiki comments (mirrors ActivityComment).
+model WikiPageComment {
+  id         String    @id @default(uuid())
+  wikiPageId String
+  authorId   String
+  body       String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+  wikiPage   WikiPage  @relation(fields: [wikiPageId], references: [id], onDelete: Cascade)
+  author     User      @relation(fields: [authorId], references: [id])
+
+  @@index([wikiPageId, createdAt])
+}
+
+/// NG-721 P7-HIST — append-only wiki page history (mirrors ActivityEvent).
+enum WikiPageEventType {
+  PAGE_CREATED
+  PAGE_UPDATED
+  PAGE_RENAMED
+  PARENT_CHANGED
+  LINK_ADDED
+  LINK_REMOVED
+}
+
+model WikiPageEvent {
+  id         String            @id @default(uuid())
+  wikiPageId String
+  type       WikiPageEventType
+  actorId    String?
+  fieldKey   String?
+  fromValue  Json?
+  toValue    Json?
+  meta       Json?
+  createdAt  DateTime          @default(now())
+  wikiPage   WikiPage          @relation(fields: [wikiPageId], references: [id], onDelete: Cascade)
+  actor      User?             @relation("WikiPageEventActor", fields: [actorId], references: [id])
+
+  @@index([wikiPageId, createdAt])
+  @@index([type, createdAt])
+  @@index([actorId])
+}
+
 model StoredFile {
   id               String           @id @default(uuid())
   originalFileName String
@@ -1472,6 +1517,8 @@ model WikiPage {
   createdBy  User       @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
   updatedBy  User       @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
   archivedBy User?      @relation("WikiPageArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  comments   WikiPageComment[]
+  events     WikiPageEvent[]
 
   @@unique([wikiSpaceId, slug])
   @@index([wikiSpaceId, parentPageId, sortOrder])

@@ -1,4 +1,4 @@
-import { StoredFileOwnerType, StoredFileKind } from '@prisma/client';
+import { StoredFileOwnerType, StoredFileKind, WikiPageEventType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
 import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
@@ -10,11 +10,17 @@ import {
   collectWikiPageDescendantIds,
   WikiTreeCycleError,
 } from './wiki-tree.service.js';
+import {
+  assertPageIsNotWikiHome,
+  resolveWikiParentId,
+  WIKI_HOME_TITLE,
+} from './wiki-home.service.js';
 import { getOrCreateDefaultWikiSpace, resolveWorkspaceIdForWikiSpace } from './wiki-space.service.js';
 import {
   restoreWikiPreviewBlobsForFileIds,
   softDeleteWikiPreviewBlobsForFileIds,
 } from './wiki-attachment.service.js';
+import { createWikiPageEvent, getWikiPageTitlePath } from './wiki-page-history.service.js';
 
 const WIKI_ATTACHMENT_ID_IN_MARKDOWN =
   /\/api\/wiki\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//gi;
@@ -119,8 +125,6 @@ function toPageDto(row: {
   };
 }
 
-const WIKI_HOME_TITLE = 'Wiki Home';
-
 const WIKI_HOME_MARKDOWN = `# Welcome to the Project Wiki
 
 This wiki contains documentation for your workspace.
@@ -216,19 +220,27 @@ export async function createWikiPage(params: {
   });
   const sortOrder = (maxSort._max.sortOrder ?? -1) + 1;
 
-  const created = await prisma.wikiPage.create({
-    data: {
-      wikiSpaceId: space.id,
-      parentPageId,
-      title,
-      slug,
-      contentMarkdown,
-      searchExcerptPlain: buildWikiExcerpt(contentMarkdown),
-      sortOrder,
-      createdByUserId: params.userId,
-      updatedByUserId: params.userId,
-    },
-    select: pageSelect,
+  const created = await prisma.$transaction(async (tx) => {
+    const row = await tx.wikiPage.create({
+      data: {
+        wikiSpaceId: space.id,
+        parentPageId,
+        title,
+        slug,
+        contentMarkdown,
+        searchExcerptPlain: buildWikiExcerpt(contentMarkdown),
+        sortOrder,
+        createdByUserId: params.userId,
+        updatedByUserId: params.userId,
+      },
+      select: pageSelect,
+    });
+    await createWikiPageEvent(tx, {
+      wikiPageId: row.id,
+      type: WikiPageEventType.PAGE_CREATED,
+      actorId: params.userId,
+    });
+    return row;
   });
   return toPageDto(created);
 }
@@ -249,7 +261,9 @@ export async function updateWikiPage(params: {
       wikiSpaceId: true,
       versionNumber: true,
       title: true,
+      contentMarkdown: true,
       parentPageId: true,
+      wikiSpace: { select: { workspaceId: true } },
     },
   });
   if (!existing) throw new WikiValidationError('Page not found', 404);
@@ -281,26 +295,74 @@ export async function updateWikiPage(params: {
     data.searchExcerptPlain = buildWikiExcerpt(data.contentMarkdown);
   }
 
+  let resolvedParent: string | null | undefined;
   if (params.parentPageId !== undefined) {
     if (!params.allowReparent && params.parentPageId !== existing.parentPageId) {
       throw new WikiValidationError('Reparent requires manage wiki permission', 403);
     }
-    const newParent = params.parentPageId;
-    if (newParent) {
+    await assertPageIsNotWikiHome(existing.id);
+    const workspaceId = existing.wikiSpace.workspaceId;
+    resolvedParent = await resolveWikiParentId(workspaceId, params.parentPageId);
+    if (resolvedParent) {
       const parent = await prisma.wikiPage.findFirst({
-        where: { id: newParent, wikiSpaceId: existing.wikiSpaceId, archivedAt: null },
+        where: { id: resolvedParent, wikiSpaceId: existing.wikiSpaceId, archivedAt: null },
         select: { id: true },
       });
       if (!parent) throw new WikiValidationError('Parent page not found');
     }
-    await assertNoWikiPageCycle(existing.id, newParent);
-    data.parentPageId = newParent;
+    await assertNoWikiPageCycle(existing.id, resolvedParent);
+    data.parentPageId = resolvedParent;
   }
 
-  const updated = await prisma.wikiPage.update({
-    where: { id: existing.id },
-    data,
-    select: pageSelect,
+  const titleChanged = params.title !== undefined && data.title !== undefined && data.title !== existing.title;
+  const contentChanged =
+    params.contentMarkdown !== undefined &&
+    data.contentMarkdown !== undefined &&
+    data.contentMarkdown !== existing.contentMarkdown;
+  const parentChanged =
+    params.parentPageId !== undefined && resolvedParent !== undefined && resolvedParent !== existing.parentPageId;
+
+  let oldParentPath: string | undefined;
+  let newParentPath: string | undefined;
+  if (parentChanged) {
+    oldParentPath = await getWikiPageTitlePath(existing.parentPageId, existing.wikiSpaceId);
+    newParentPath = await getWikiPageTitlePath(resolvedParent ?? null, existing.wikiSpaceId);
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.wikiPage.update({
+      where: { id: existing.id },
+      data,
+      select: pageSelect,
+    });
+
+    if (titleChanged) {
+      await createWikiPageEvent(tx, {
+        wikiPageId: existing.id,
+        type: WikiPageEventType.PAGE_RENAMED,
+        actorId: params.userId,
+        fromValue: existing.title,
+        toValue: data.title,
+      });
+    }
+    if (contentChanged) {
+      await createWikiPageEvent(tx, {
+        wikiPageId: existing.id,
+        type: WikiPageEventType.PAGE_UPDATED,
+        actorId: params.userId,
+      });
+    }
+    if (parentChanged) {
+      await createWikiPageEvent(tx, {
+        wikiPageId: existing.id,
+        type: WikiPageEventType.PARENT_CHANGED,
+        actorId: params.userId,
+        fromValue: oldParentPath,
+        toValue: newParentPath,
+      });
+    }
+
+    return row;
   });
   return toPageDto(updated);
 }
@@ -320,8 +382,11 @@ export async function reorderWikiPages(params: {
     throw new WikiValidationError('One or more pages not found in this workspace wiki');
   }
 
+  const resolvedParents = new Map<string, string | null>();
   for (const item of params.items) {
-    const parentPageId = item.parentPageId ?? null;
+    await assertPageIsNotWikiHome(item.id);
+    const parentPageId = await resolveWikiParentId(params.workspaceId, item.parentPageId ?? null);
+    resolvedParents.set(item.id, parentPageId);
     await assertNoWikiPageCycle(item.id, parentPageId);
   }
 
@@ -331,7 +396,7 @@ export async function reorderWikiPages(params: {
         where: { id: item.id },
         data: {
           sortOrder: item.sortOrder,
-          parentPageId: item.parentPageId ?? null,
+          parentPageId: resolvedParents.get(item.id) ?? null,
         },
       })
     )
