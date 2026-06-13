@@ -12,6 +12,18 @@ import {
 } from '../../wiki/services/wiki-page.service.js';
 import { emitPlatformWikipageCreated } from '../../../platform/events/platform-product-event-emitters.js';
 import { assertWikiEdit, assertWikiManage, assertWikiView } from '../../wiki/wiki-authz.js';
+import {
+  deleteWikiAttachmentMcp,
+  listWikiPageAttachments,
+  replaceWikiAttachmentContent,
+  uploadWikiPageAttachment,
+} from '../../wiki/services/wiki-attachment.service.js';
+import { buildSuggestedMarkupForAttachment } from '../../wiki/utils/wiki-image-figure-markup.js';
+import {
+  decodeMcpBase64Upload,
+  parseMcpReplaceBody,
+  parseMcpUploadBody,
+} from './mcp-wiki-attachment.schemas.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
 
@@ -243,6 +255,148 @@ router.patch('/wiki/pages/:pageId/parent', authenticateToken, async (req, res) =
       return res.status(409).json(mcpErr('CONFLICT', e.message || 'Conflict'));
     }
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'changeWikiPageParent failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: listWikiPageAttachments
+router.get('/wiki/pages/:pageId/attachments', authenticateToken, async (req, res) => {
+  try {
+    const items = await listWikiPageAttachments({
+      wikiPageId: req.params.pageId,
+      actor: actor(req),
+    });
+    if (items === null) {
+      return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    }
+    return res.json(mcpOk({ items }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'listWikiPageAttachments failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: uploadWikiAttachment (base64 JSON)
+router.post('/wiki/pages/:pageId/attachments', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const parsed = parseMcpUploadBody({ ...req.body, pageId: req.params.pageId });
+    if (parsed.error) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', parsed.error));
+    }
+
+    const decoded = decodeMcpBase64Upload(parsed.contentBase64!);
+    if (!decoded.ok) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', decoded.message));
+    }
+
+    const created = await uploadWikiPageAttachment({
+      wikiPageId: parsed.pageId!,
+      actor: actor(req),
+      buffer: decoded.buffer,
+      originalFileName: parsed.fileName!,
+      mimeType: parsed.mimeType!,
+    });
+
+    if (!created) {
+      return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    }
+
+    const markup = buildSuggestedMarkupForAttachment({
+      attachmentId: created.attachmentId,
+      fileName: created.fileName,
+      mimeType: created.mimeType,
+      alt: parsed.alt,
+      width: parsed.width,
+      align: parsed.align,
+    });
+
+    return res.status(201).json(
+      mcpOk({
+        attachment: created,
+        ...markup,
+      }),
+    );
+  } catch (e: any) {
+    const message = e?.message || 'uploadWikiAttachment failed';
+    if (message.includes('not allowed') || message.includes('too large')) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', message));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'uploadWikiAttachment failed', { message }));
+  }
+});
+
+// Gate 2: replaceWikiAttachmentContent (base64 JSON)
+router.put('/wiki/attachments/:attachmentId/content', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const parsed = parseMcpReplaceBody({ ...req.body, attachmentId: req.params.attachmentId });
+    if (parsed.error) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', parsed.error));
+    }
+
+    const decoded = decodeMcpBase64Upload(parsed.contentBase64!);
+    if (!decoded.ok) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', decoded.message));
+    }
+
+    const result = await replaceWikiAttachmentContent({
+      attachmentId: parsed.attachmentId!,
+      actor: actor(req),
+      buffer: decoded.buffer,
+      mimeType: parsed.mimeType!,
+    });
+
+    if (result === 'not_found') {
+      return res.status(404).json(mcpErr('NOT_FOUND', 'Attachment not found'));
+    }
+    if (result === 'forbidden') {
+      return res.status(403).json(mcpErr('FORBIDDEN', 'Not allowed to replace this attachment'));
+    }
+    if (result === 'invalid') {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', 'Invalid replacement file'));
+    }
+
+    return res.json(mcpOk({ success: true }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'replaceWikiAttachmentContent failed', { message: e?.message }));
+  }
+});
+
+// Gate 2: deleteWikiAttachment (referenced guard)
+router.delete('/wiki/attachments/:attachmentId', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const deleteIfReferenced =
+      req.body?.deleteIfReferenced === true || req.query.deleteIfReferenced === 'true';
+
+    const result = await deleteWikiAttachmentMcp({
+      attachmentId: req.params.attachmentId,
+      actor: actor(req),
+      deleteIfReferenced,
+    });
+
+    if (result.status === 'not_found') {
+      return res.status(404).json(mcpErr('NOT_FOUND', 'Attachment not found'));
+    }
+    if (result.status === 'forbidden') {
+      return res.status(403).json(mcpErr('FORBIDDEN', 'Not allowed to delete this attachment'));
+    }
+    if (result.status === 'referenced') {
+      return res.status(409).json(
+        mcpErr('ATTACHMENT_REFERENCED', 'Attachment is referenced by wiki page content', {
+          referencedBy: result.referencedBy,
+        }),
+      );
+    }
+
+    return res.json(mcpOk({ success: true }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'deleteWikiAttachment failed', { message: e?.message }));
   }
 });
 
