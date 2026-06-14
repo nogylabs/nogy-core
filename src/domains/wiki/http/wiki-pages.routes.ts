@@ -127,7 +127,7 @@ router.post('/pages', authenticateToken, async (req, res) => {
     }
     const a = actor(req);
     await assertWikiEdit(a, workspaceId);
-    const page = await createWikiPage({
+    const { page } = await createWikiPage({
       workspaceId,
       userId: a.userId,
       parentPageId: req.body?.parentPageId ?? null,

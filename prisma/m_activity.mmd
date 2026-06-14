@@ -71,10 +71,16 @@ erDiagram
     json tags
     %% FK -> PRIORITY_OPTION.id (nullable) — NG-402-P2 effective scheme default when omitted on create
     string priorityOptionId
+    %% NG-722: create-only external idempotency metadata
+    string externalSource
+    string externalRequestId
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
     string onboardingSource
+    %% NG-715 archive lifecycle
+    datetime archivedAt
+    string archivedByUserId
     datetime createdAt
     datetime updatedAt
   }

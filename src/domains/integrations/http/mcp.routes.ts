@@ -26,6 +26,7 @@ import {
 } from './mcp-wiki-attachment.schemas.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
+import mcpActivityRouter from './mcp-activity.routes.js';
 
 const router = Router();
 
@@ -62,6 +63,8 @@ router.use((req, res, next) => {
   if (!enabled.ok) return res.status(enabled.status).json(mcpErr('NOT_FOUND', enabled.message));
   next();
 });
+
+router.use(mcpActivityRouter);
 
 // Gate 1: searchEverything
 router.get('/search', authenticateToken, async (req, res) => {
@@ -129,26 +132,39 @@ router.post('/wiki/pages', authenticateToken, async (req, res) => {
         ? req.body.parentId.trim()
         : undefined;
 
+    const externalSource =
+      typeof req.body?.externalSource === 'string' && req.body.externalSource.trim()
+        ? req.body.externalSource.trim()
+        : undefined;
+    const externalRequestId =
+      typeof req.body?.externalRequestId === 'string' && req.body.externalRequestId.trim()
+        ? req.body.externalRequestId.trim()
+        : undefined;
+
     const a = actor(req);
     await assertWikiEdit(a, workspaceId);
 
-    const page = await createWikiPage({
+    const { page, idempotent } = await createWikiPage({
       workspaceId,
       userId: a.userId,
       parentPageId: parentId ?? null,
       title,
       contentMarkdown: body,
+      externalSource,
+      externalRequestId,
     });
 
-    await prisma.$transaction((tx) =>
-      emitPlatformWikipageCreated(tx, {
-        pageId: page.id,
-        workspaceId,
-        actorUserId: a.userId,
-      }),
-    );
+    if (!idempotent) {
+      await prisma.$transaction((tx) =>
+        emitPlatformWikipageCreated(tx, {
+          pageId: page.id,
+          workspaceId,
+          actorUserId: a.userId,
+        }),
+      );
+    }
 
-    return res.status(201).json(mcpOk({ page }));
+    return res.status(idempotent ? 200 : 201).json(mcpOk({ page, idempotent }));
   } catch (e: any) {
     if (e instanceof WikiValidationError) {
       const code =

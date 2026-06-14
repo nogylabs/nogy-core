@@ -797,8 +797,12 @@ model Activity {
   onboardingCatalogKey      String?
   onboardingCatalogVersion  Int?
   onboardingSource          String?
+  /// NGF-079 — create-only external metadata for MCP/integration idempotency.
+  externalSource            String?
+  externalRequestId         String?
 
   @@index([workspaceId, activityTypeId])
+  @@index([workspaceId, externalSource, externalRequestId])
   @@index([currentStatusId])
   @@index([assigneeId])
   @@index([reporterId])
@@ -1510,6 +1514,9 @@ model WikiPage {
   updatedAt        DateTime  @updatedAt
   archivedAt       DateTime?
   archivedByUserId String?
+  /// NGF-079 — create-only external metadata for MCP/integration idempotency.
+  externalSource     String?
+  externalRequestId  String?
 
   wikiSpace  WikiSpace  @relation(fields: [wikiSpaceId], references: [id], onDelete: Cascade)
   parent     WikiPage?  @relation("WikiPageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
@@ -1522,6 +1529,7 @@ model WikiPage {
 
   @@unique([wikiSpaceId, slug])
   @@index([wikiSpaceId, parentPageId, sortOrder])
+  @@index([wikiSpaceId, externalSource, externalRequestId])
   @@index([parentPageId])
   @@index([archivedAt])
 }

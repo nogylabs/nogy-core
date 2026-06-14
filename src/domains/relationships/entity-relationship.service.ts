@@ -334,6 +334,7 @@ export async function createOrReplace(args: {
   targetId: string;
   relationshipType: RelationshipType;
   createdByUserId: string;
+  rejectDuplicateRelationshipType?: boolean;
 }): Promise<CreateRelationshipResult> {
   if (args.sourceType !== 'ACTIVITY') {
     throw new RelationshipValidationError('Only ACTIVITY sources are supported in MVP1');
@@ -378,8 +379,16 @@ export async function createOrReplace(args: {
         targetId: args.targetId,
       },
     },
-    select: { id: true },
+    select: { id: true, relationshipType: true },
   });
+
+  if (
+    existingLink &&
+    args.rejectDuplicateRelationshipType &&
+    existingLink.relationshipType === args.relationshipType
+  ) {
+    throw new RelationshipValidationError('Link already exists', 409);
+  }
 
   const row = await prisma.entityRelationship.upsert({
     where: {
