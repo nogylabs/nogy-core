@@ -2,8 +2,6 @@
 FROM node:18-alpine AS build
 WORKDIR /app
 
-ENV NODE_ENV=production
-
 # Install OpenSSL for Prisma
 RUN apk add --no-cache openssl
 
