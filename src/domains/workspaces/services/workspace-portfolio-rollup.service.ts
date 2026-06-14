@@ -71,7 +71,7 @@ export async function loadPortfolioRollupFlatRows(
   }
 
   const rawActivities = await prisma.activity.findMany({
-    where: { workspaceId: { in: workspaceIds } },
+    where: { workspaceId: { in: workspaceIds }, archivedAt: null },
     select: {
       id: true,
       key: true,
