@@ -9,6 +9,7 @@ const PERMISSIONS: { code: string; label: string; category: string }[] = [
   { code: 'ARCHIVE_ACTIVITIES', label: 'Archive activities', category: 'activity' },
   { code: 'TRANSITION_ACTIVITIES', label: 'Transition activities', category: 'activity' },
   { code: 'ASSIGN_ACTIVITIES', label: 'Assign activities', category: 'activity' },
+  { code: 'ASSIGNABLE_USER', label: 'Assignable user', category: 'activity' },
   { code: 'COMMENT', label: 'Comment', category: 'activity' },
   { code: 'ADD_ATTACHMENTS', label: 'Add attachments', category: 'activity' },
   // Workspace (§7.2)
