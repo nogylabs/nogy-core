@@ -42,6 +42,7 @@ import {
   emitPlatformWikipageUpdated,
   emitPlatformWikipageViewed,
 } from '../../../platform/events/platform-product-event-emitters.js';
+import { exportWikiPageToPdf, WikiExportError } from '../services/wiki-export.service.js';
 
 const router = Router();
 
@@ -68,6 +69,20 @@ function handleError(res: any, error: unknown) {
   console.error('wiki route error:', error);
   return res.status(500).json({ error: 'Wiki request failed' });
 }
+
+router.get('/pages/:id/export/pdf', authenticateToken, async (req, res) => {
+  try {
+    const result = await exportWikiPageToPdf({ pageId: req.params.id, actor: actor(req) });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+    return res.send(result.buffer);
+  } catch (error) {
+    if (error instanceof WikiExportError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    return handleError(res, error);
+  }
+});
 
 router.get('/tree/:workspaceId', authenticateToken, async (req, res) => {
   try {

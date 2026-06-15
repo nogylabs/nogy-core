@@ -18,8 +18,19 @@ ENV PORT=4000
 ENV JWT_SECRET=""
 ENV CORS_ORIGIN=http://localhost:3003
 
-# Install runtime deps including OpenSSL for Prisma
-RUN apk add --no-cache dumb-init curl openssl
+# Install runtime deps including OpenSSL for Prisma and Chromium for wiki PDF export (NG-722-P14)
+RUN apk add --no-cache \
+    dumb-init \
+    curl \
+    openssl \
+    chromium \
+    nss \
+    freetype \
+    harfbuzz \
+    ca-certificates \
+    ttf-freefont
+
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 COPY package*.json ./
 COPY prisma ./prisma
