@@ -498,7 +498,7 @@ export async function workspaceIdForRelationshipSource(
 }
 
 export async function listBlockEdgesForWorkspace(workspaceId: string): Promise<
-  Array<{ sourceActivityId: string; targetActivityId: string }>
+  Array<{ relationshipId: string; sourceActivityId: string; targetActivityId: string }>
 > {
   const activities = await prisma.activity.findMany({
     where: { workspaceId, archivedAt: null },
@@ -514,5 +514,5 @@ export async function listBlockEdgesForWorkspace(workspaceId: string): Promise<
   });
   return rows
     .filter((r) => ids.has(r.sourceId) && ids.has(r.targetId))
-    .map((r) => ({ sourceActivityId: r.sourceId, targetActivityId: r.targetId }));
+    .map((r) => ({ relationshipId: r.id, sourceActivityId: r.sourceId, targetActivityId: r.targetId }));
 }
