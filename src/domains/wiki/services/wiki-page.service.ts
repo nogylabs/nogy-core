@@ -150,13 +150,13 @@ export async function ensureWikiHomePage(
   });
   if (count > 0) return null;
 
-  return createWikiPage({
+  return (await createWikiPage({
     workspaceId,
     userId,
     parentPageId: null,
     title: WIKI_HOME_TITLE,
     contentMarkdown: WIKI_HOME_MARKDOWN,
-  });
+  })).page;
 }
 
 export async function getWikiTreeForWorkspace(workspaceId: string): Promise<WikiTreeNodeDto[]> {
@@ -199,10 +199,28 @@ export async function createWikiPage(params: {
   parentPageId?: string | null;
   title: string;
   contentMarkdown?: string;
-}): Promise<WikiPageDto> {
+  externalSource?: string | null;
+  externalRequestId?: string | null;
+}): Promise<{ page: WikiPageDto; idempotent: boolean }> {
   const space = await getOrCreateDefaultWikiSpace(params.workspaceId);
   const title = validateTitle(params.title);
   const contentMarkdown = validateMarkdown(params.contentMarkdown);
+  const externalSource = params.externalSource?.trim() || null;
+  const externalRequestId = params.externalRequestId?.trim() || null;
+
+  if ((externalSource && !externalRequestId) || (!externalSource && externalRequestId)) {
+    throw new WikiValidationError('externalSource and externalRequestId must both be provided or both omitted');
+  }
+
+  if (externalSource && externalRequestId) {
+    const existing = await prisma.wikiPage.findFirst({
+      where: { wikiSpaceId: space.id, externalSource, externalRequestId, archivedAt: null },
+      select: pageSelect,
+    });
+    if (existing) {
+      return { page: toPageDto(existing), idempotent: true };
+    }
+  }
 
   let parentPageId: string | null = params.parentPageId ?? null;
   if (parentPageId) {
@@ -232,6 +250,8 @@ export async function createWikiPage(params: {
         sortOrder,
         createdByUserId: params.userId,
         updatedByUserId: params.userId,
+        externalSource,
+        externalRequestId,
       },
       select: pageSelect,
     });
@@ -242,7 +262,7 @@ export async function createWikiPage(params: {
     });
     return row;
   });
-  return toPageDto(created);
+  return { page: toPageDto(created), idempotent: false };
 }
 
 export async function updateWikiPage(params: {
@@ -557,13 +577,13 @@ export async function duplicateWikiPage(params: {
     copyTitle = `${source.title} (copy ${Date.now().toString(36).slice(-4)})`;
   }
 
-  return createWikiPage({
+  return (await createWikiPage({
     workspaceId: source.workspaceId,
     userId: params.userId,
     parentPageId: source.parentPageId,
     title: copyTitle,
     contentMarkdown: source.contentMarkdown,
-  });
+  })).page;
 }
 
 export async function getWorkspaceIdForPage(pageId: string): Promise<string | null> {

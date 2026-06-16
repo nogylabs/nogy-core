@@ -86,6 +86,10 @@ erDiagram
     %% FK -> USER.id
     string updatedByUserId
 
+    %% NG-722: create-only external idempotency metadata
+    string externalSource
+    string externalRequestId
+
     datetime createdAt
     datetime updatedAt
 

@@ -14,6 +14,7 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
   ARCHIVE_ACTIVITIES: { MEMBER: true, MANAGER: true },
   TRANSITION_ACTIVITIES: { MEMBER: true, MANAGER: true },
   ASSIGN_ACTIVITIES: { MEMBER: true, MANAGER: true },
+  ASSIGNABLE_USER: { MEMBER: true, MANAGER: true },
   COMMENT: { GUEST: true, MEMBER: true, MANAGER: true },
   ADD_ATTACHMENTS: { MEMBER: true, MANAGER: true },
   MANAGE_MEMBERS: { MANAGER: true },

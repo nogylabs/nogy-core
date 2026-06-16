@@ -231,6 +231,7 @@ export async function listBacklogActivitiesPage(
 
   const andClauses: Prisma.ActivityWhereInput[] = [
     { workspaceId: board.workspaceId },
+    { archivedAt: null },
     ...(reservedIds.length > 0 ? [{ id: { notIn: reservedIds } }] : []),
   ];
 

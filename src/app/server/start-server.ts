@@ -9,8 +9,17 @@ import { bootstrapWarmInstance, bootstrapColdInstance } from '../../platform/set
 import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
 import { createAdminFromEnv } from '../../admin-recovery.js';
 import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachment.service.js';
+import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.service.js';
 
 dotenv.config();
+
+function registerPdfGeneratorShutdown(): void {
+  const shutdown = () => {
+    void pdfGeneratorService.shutdown();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+}
 
 /** JSON body cap for MCP base64 uploads (~33% overhead + JSON wrapper). */
 function expressJsonBodyLimitBytes(): number {
@@ -75,6 +84,7 @@ export async function startServer(): Promise<void> {
   const app = express();
   const port = Number(process.env.PORT || 4000);
 
+  registerPdfGeneratorShutdown();
   initializeStorage();
 
   app.use(express.json({ limit: expressJsonBodyLimitBytes() }));

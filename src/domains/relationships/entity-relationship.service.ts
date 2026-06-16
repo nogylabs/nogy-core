@@ -334,6 +334,7 @@ export async function createOrReplace(args: {
   targetId: string;
   relationshipType: RelationshipType;
   createdByUserId: string;
+  rejectDuplicateRelationshipType?: boolean;
 }): Promise<CreateRelationshipResult> {
   if (args.sourceType !== 'ACTIVITY') {
     throw new RelationshipValidationError('Only ACTIVITY sources are supported in MVP1');
@@ -378,8 +379,16 @@ export async function createOrReplace(args: {
         targetId: args.targetId,
       },
     },
-    select: { id: true },
+    select: { id: true, relationshipType: true },
   });
+
+  if (
+    existingLink &&
+    args.rejectDuplicateRelationshipType &&
+    existingLink.relationshipType === args.relationshipType
+  ) {
+    throw new RelationshipValidationError('Link already exists', 409);
+  }
 
   const row = await prisma.entityRelationship.upsert({
     where: {
@@ -489,7 +498,7 @@ export async function workspaceIdForRelationshipSource(
 }
 
 export async function listBlockEdgesForWorkspace(workspaceId: string): Promise<
-  Array<{ sourceActivityId: string; targetActivityId: string }>
+  Array<{ relationshipId: string; sourceActivityId: string; targetActivityId: string }>
 > {
   const activities = await prisma.activity.findMany({
     where: { workspaceId, archivedAt: null },
@@ -505,5 +514,5 @@ export async function listBlockEdgesForWorkspace(workspaceId: string): Promise<
   });
   return rows
     .filter((r) => ids.has(r.sourceId) && ids.has(r.targetId))
-    .map((r) => ({ sourceActivityId: r.sourceId, targetActivityId: r.targetId }));
+    .map((r) => ({ relationshipId: r.id, sourceActivityId: r.sourceId, targetActivityId: r.targetId }));
 }

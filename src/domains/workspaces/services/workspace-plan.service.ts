@@ -347,7 +347,7 @@ export async function getWorkspacePlanV1(
 
   const [rawActivities, milestones, releases] = await Promise.all([
     prisma.activity.findMany({
-      where: { workspaceId },
+      where: { workspaceId, archivedAt: null },
       select: {
         id: true,
         key: true,
