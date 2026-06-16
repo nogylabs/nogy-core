@@ -24,6 +24,7 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
   DELETE_ARCHIVED_ITEMS: { MANAGER: true },
   VIEW_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
   EDIT_WIKI: { MEMBER: true, MANAGER: true },
+  COMMENT_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
   ARCHIVE_WIKI_PAGES: { MEMBER: true, MANAGER: true },
   MANAGE_WIKI: { MANAGER: true },
   VIEW_WHITEBOARD: { GUEST: true, MEMBER: true, MANAGER: true },

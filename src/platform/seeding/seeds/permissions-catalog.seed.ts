@@ -21,6 +21,7 @@ const PERMISSIONS: { code: string; label: string; category: string }[] = [
   // Wiki (NGF-043 / NG-511)
   { code: 'VIEW_WIKI', label: 'View wiki', category: 'wiki' },
   { code: 'EDIT_WIKI', label: 'Edit wiki pages', category: 'wiki' },
+  { code: 'COMMENT_WIKI', label: 'Comment', category: 'wiki' },
   { code: 'ARCHIVE_WIKI_PAGES', label: 'Archive wiki pages', category: 'wiki' },
   { code: 'MANAGE_WIKI', label: 'Manage wiki tree', category: 'wiki' },
   // Whiteboards (NGF-052 / NG-714)

@@ -4,6 +4,7 @@ export type McpErrorCode =
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'VALIDATION_ERROR'
+  | 'ATTACHMENT_REFERENCED'
   | 'INTERNAL_ERROR';
 
 export type McpResponse<T> =

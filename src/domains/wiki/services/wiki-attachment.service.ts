@@ -313,6 +313,78 @@ export async function streamWikiAttachmentDownload(params: {
   return getStorageAdapter().createReadStream(meta.storageKey);
 }
 
+export async function findWikiPagesReferencingAttachment(params: {
+  attachmentId: string;
+  workspaceId: string;
+}): Promise<string[]> {
+  const needle = `/api/wiki/attachments/${params.attachmentId}/download`;
+  const pages = await prisma.wikiPage.findMany({
+    where: {
+      archivedAt: null,
+      wikiSpace: { workspaceId: params.workspaceId, deletedAt: null },
+      contentMarkdown: { contains: needle },
+    },
+    select: { id: true },
+  });
+  return pages.map((p) => p.id);
+}
+
+export type DeleteWikiAttachmentMcpResult =
+  | { status: 'ok' }
+  | { status: 'not_found' }
+  | { status: 'forbidden' }
+  | { status: 'referenced'; referencedBy: string[] };
+
+export async function deleteWikiAttachmentMcp(params: {
+  attachmentId: string;
+  actor: WikiActor;
+  deleteIfReferenced?: boolean;
+}): Promise<DeleteWikiAttachmentMcpResult> {
+  const file = await prisma.storedFile.findFirst({
+    where: {
+      id: params.attachmentId,
+      deletedAt: null,
+      links: {
+        some: {
+          ownerType: StoredFileOwnerType.WIKI_PAGE,
+          kind: StoredFileKind.WIKI_ATTACHMENT,
+        },
+      },
+    },
+    select: {
+      id: true,
+      links: {
+        where: { kind: StoredFileKind.WIKI_ATTACHMENT, ownerType: StoredFileOwnerType.WIKI_PAGE },
+        select: { ownerId: true },
+        take: 1,
+      },
+    },
+  });
+
+  if (!file?.links[0]) return { status: 'not_found' };
+
+  const workspaceId = await getWorkspaceIdForPage(file.links[0].ownerId);
+  if (!workspaceId) return { status: 'not_found' };
+
+  if (params.deleteIfReferenced !== true) {
+    const referencedBy = await findWikiPagesReferencingAttachment({
+      attachmentId: params.attachmentId,
+      workspaceId,
+    });
+    if (referencedBy.length > 0) {
+      return { status: 'referenced', referencedBy };
+    }
+  }
+
+  const outcome = await deleteWikiAttachment({
+    attachmentId: params.attachmentId,
+    actor: params.actor,
+  });
+  if (outcome === 'ok') return { status: 'ok' };
+  if (outcome === 'forbidden') return { status: 'forbidden' };
+  return { status: 'not_found' };
+}
+
 export async function deleteWikiAttachment(params: {
   attachmentId: string;
   actor: WikiActor;

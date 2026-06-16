@@ -8,8 +8,15 @@ import { runPrismaMigrateDeployWithRetry } from '../../platform/setup/run-migrat
 import { bootstrapWarmInstance, bootstrapColdInstance } from '../../platform/setup/bootstrap-runner.js';
 import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
 import { createAdminFromEnv } from '../../admin-recovery.js';
+import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachment.service.js';
 
 dotenv.config();
+
+/** JSON body cap for MCP base64 uploads (~33% overhead + JSON wrapper). */
+function expressJsonBodyLimitBytes(): number {
+  const uploadMax = getWikiMaxUploadBytes();
+  return Math.ceil((uploadMax * 4) / 3) + 1_048_576;
+}
 
 function readEnvAdmin():
   | { email: string; password: string; fullName: string }
@@ -70,7 +77,7 @@ export async function startServer(): Promise<void> {
 
   initializeStorage();
 
-  app.use(express.json());
+  app.use(express.json({ limit: expressJsonBodyLimitBytes() }));
   app.use(cors({ origin: process.env.CORS_ORIGIN, credentials: true }));
 
   registerModules(app);

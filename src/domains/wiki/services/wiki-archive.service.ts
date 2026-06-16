@@ -7,6 +7,7 @@ import {
   softDeleteWikiAttachmentsForPages,
 } from './wiki-page.service.js';
 import { collectWikiPageDescendantIds } from './wiki-tree.service.js';
+import { assertPageIsNotWikiHome } from './wiki-home.service.js';
 
 export class WikiArchiveError extends Error {
   constructor(
@@ -39,6 +40,7 @@ export async function archiveWikiPageSubtree(args: {
 }): Promise<void> {
   const page = await loadPage(args.pageId);
   if (page.archivedAt) throw new WikiArchiveError('Page is already archived', 409);
+  await assertPageIsNotWikiHome(args.pageId);
   const workspaceId = page.wikiSpace.workspaceId;
   await assertWorkspaceArchiveMutationAllowed(workspaceId);
 
