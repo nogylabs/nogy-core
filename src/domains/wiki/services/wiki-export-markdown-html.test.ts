@@ -38,6 +38,18 @@ describe('markdownToBlocks parity fixtures', () => {
     assert.equal(blocks[1]?.type, 'separator');
   });
 
+  it('parses asterisk separator block', () => {
+    const blocks = markdownToBlocks('Before\n\n***\n\nAfter');
+    assert.equal(blocks.length, 3);
+    assert.equal(blocks[1]?.type, 'separator');
+  });
+
+  it('parses underscore separator block', () => {
+    const blocks = markdownToBlocks('Before\n\n___\n\nAfter');
+    assert.equal(blocks.length, 3);
+    assert.equal(blocks[1]?.type, 'separator');
+  });
+
   it('parses code fence', () => {
     const blocks = markdownToBlocks('```ts\nconst x = 1;\n```');
     assert.equal(blocks.length, 1);
