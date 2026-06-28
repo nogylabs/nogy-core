@@ -20,6 +20,37 @@ type FlowDefinition = {
   }>;
 };
 
+/**
+ * NG-724-P10: simplified per-action Agent Task flow. Shape from dogfood
+ * `TEST: Agent Simplified Workflow` published v2 (`07e19f0a-eeae-4562-9393-383a9105208c`).
+ * Every Agent Task (create-plan / implement / release) shares one lifecycle;
+ * behavior selection is by task description keyword, not by status (see NG-724-P10).
+ * Supersedes the multi-status TEST v4 layout from NG-724-P5-D.
+ */
+export const MOBA_AGENT_TASK_WORKFLOW_NAME = 'DEFAULT: MOBA Agent Task Workflow';
+
+export const MOBA_AGENT_TASK_WORKFLOW: FlowDefinition = {
+  name: MOBA_AGENT_TASK_WORKFLOW_NAME,
+  description: 'MOBA simplified per-action Agent Task flow (NGF-080 / NG-724-P10)',
+  nodes: [
+    { statusKey: null, posX: -120, posY: -75 },
+    { statusKey: 'TODO', posX: 60, posY: 60, isGlobalEntry: true },
+    { statusKey: 'IN_PROGRESS', posX: 45, posY: 225, isGlobalEntry: true },
+    { statusKey: 'BLOCKED', posX: 390, posY: 225, isGlobalEntry: true },
+    { statusKey: 'READY_FOR_REVIEW', posX: 60, posY: 390, isGlobalEntry: true },
+    { statusKey: 'DONE', posX: 60, posY: 555, isGlobalEntry: true },
+    { statusKey: 'CANCELLED', posX: 405, posY: 555, isGlobalEntry: true },
+  ],
+  transitions: [
+    { fromStatusKey: null, toStatusKey: 'TODO', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' },
+    { fromStatusKey: 'TODO', toStatusKey: 'IN_PROGRESS', label: 'start', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+    { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'BLOCKED', fromPort: 'RIGHT_CENTER', toPort: 'LEFT_CENTER' },
+    { fromStatusKey: 'IN_PROGRESS', toStatusKey: 'READY_FOR_REVIEW', label: 'to review', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+    { fromStatusKey: 'BLOCKED', toStatusKey: 'TODO', fromPort: 'TOP_CENTER', toPort: 'RIGHT_BOTTOM' },
+    { fromStatusKey: 'READY_FOR_REVIEW', toStatusKey: 'DONE', label: 'done', fromPort: 'BOTTOM_CENTER', toPort: 'TOP_CENTER' },
+  ],
+};
+
 const defaultFlows: FlowDefinition[] = [
   {
     name: 'DEFAULT: Software Delivery Workflow',
@@ -128,7 +159,229 @@ const defaultFlows: FlowDefinition[] = [
     ],
     transitions: [{ fromStatusKey: null, toStatusKey: 'TODO', fromPort: 'BOTTOM_CENTER', toPort: 'LEFT_CENTER' }],
   },
+  MOBA_AGENT_TASK_WORKFLOW,
 ];
+
+function statusKeyLabel(statusKey: string | null): string {
+  return statusKey ?? '(START)';
+}
+
+function flowDefinitionFingerprint(flowDef: FlowDefinition): string {
+  const nodes = flowDef.nodes
+    .map((n) => `${statusKeyLabel(n.statusKey)}:${n.posX},${n.posY}:${Boolean(n.isGlobalEntry)}`)
+    .sort()
+    .join('|');
+  const transitions = flowDef.transitions
+    .map(
+      (t) =>
+        `${statusKeyLabel(t.fromStatusKey)}->${t.toStatusKey}:${t.fromPort ?? ''}:${t.toPort ?? ''}:${t.label ?? ''}`,
+    )
+    .sort()
+    .join('|');
+  return `${nodes};;${transitions}`;
+}
+
+async function publishedFlowFingerprint(flowVersionId: string): Promise<string | null> {
+  const nodes = await prisma.activityFlowNodeVersion.findMany({
+    where: { flowVersionId },
+    include: { status: { select: { key: true } } },
+  });
+  const transitions = await prisma.activityFlowTransitionVersion.findMany({
+    where: { flowVersionId },
+    include: {
+      fromNode: { include: { status: { select: { key: true } } } },
+      toNode: { include: { status: { select: { key: true } } } },
+    },
+  });
+
+  if (nodes.length === 0) {
+    return null;
+  }
+
+  const nodePart = nodes
+    .map((n) => {
+      const key = n.isInitial ? '(START)' : (n.status?.key ?? '?');
+      return `${key}:${n.posX},${n.posY}:${Boolean(n.isGlobalEntry)}`;
+    })
+    .sort()
+    .join('|');
+
+  const transitionPart = transitions
+    .map((t) => {
+      const fromKey = t.fromNode.isInitial ? '(START)' : (t.fromNode.status?.key ?? '?');
+      const toKey = t.toNode.status?.key ?? '?';
+      return `${fromKey}->${toKey}:${t.fromPort}:${t.toPort}:${t.label}`;
+    })
+    .sort()
+    .join('|');
+
+  return `${nodePart};;${transitionPart}`;
+}
+
+async function populateFlowVersion(
+  flowVersionId: string,
+  flowDef: FlowDefinition,
+): Promise<Map<string | null, string>> {
+  const nodeIdMap = new Map<string | null, string>();
+
+  for (const nodeDef of flowDef.nodes) {
+    const statusId = nodeDef.statusKey
+      ? (await prisma.activityStatus.findUnique({ where: { key: nodeDef.statusKey } }))?.id
+      : null;
+
+    if (nodeDef.statusKey && !statusId) {
+      console.warn(`  ⚠️  Status ${nodeDef.statusKey} not found, skipping node`);
+      continue;
+    }
+
+    const node = await prisma.activityFlowNodeVersion.create({
+      data: {
+        flowVersionId,
+        statusId,
+        isInitial: nodeDef.statusKey === null,
+        isGlobalEntry: nodeDef.statusKey === null ? false : Boolean(nodeDef.isGlobalEntry),
+        label: nodeDef.label || '',
+        description: statusId
+          ? (await prisma.activityStatus.findUnique({ where: { id: statusId } }))?.defaultDescription || ''
+          : 'Start',
+        posX: nodeDef.posX,
+        posY: nodeDef.posY,
+      },
+    });
+
+    nodeIdMap.set(nodeDef.statusKey, node.id);
+  }
+
+  for (const transDef of flowDef.transitions) {
+    const fromNodeId = nodeIdMap.get(transDef.fromStatusKey);
+    const toNodeId = nodeIdMap.get(transDef.toStatusKey);
+
+    if (!fromNodeId || !toNodeId) {
+      console.warn(`  ⚠️  Transition ${transDef.fromStatusKey} → ${transDef.toStatusKey} missing nodes, skipping`);
+      continue;
+    }
+
+    await prisma.activityFlowTransitionVersion.create({
+      data: {
+        flowVersionId,
+        fromNodeId,
+        toNodeId,
+        fromPort: (transDef.fromPort || 'RIGHT_CENTER') as any,
+        toPort: (transDef.toPort || 'LEFT_CENTER') as any,
+        label: transDef.label || '',
+        style: 'SOLID',
+      },
+    });
+  }
+
+  return nodeIdMap;
+}
+
+async function replaceDraftFromPublished(flowId: string, publishedVersionId: string, draftVersionId: string) {
+  const publishedNodes = await prisma.activityFlowNodeVersion.findMany({
+    where: { flowVersionId: publishedVersionId },
+  });
+  const publishedTransitions = await prisma.activityFlowTransitionVersion.findMany({
+    where: { flowVersionId: publishedVersionId },
+  });
+
+  await prisma.activityFlowTransitionVersion.deleteMany({ where: { flowVersionId: draftVersionId } });
+  await prisma.activityFlowNodeVersion.deleteMany({ where: { flowVersionId: draftVersionId } });
+
+  const nodeIdMap = new Map<string, string>();
+  for (const node of publishedNodes) {
+    const newNode = await prisma.activityFlowNodeVersion.create({
+      data: {
+        flowVersionId: draftVersionId,
+        statusId: node.statusId,
+        isInitial: node.isInitial,
+        isGlobalEntry: node.isInitial ? false : Boolean(node.isGlobalEntry),
+        label: node.label,
+        description: node.description,
+        posX: node.posX,
+        posY: node.posY,
+      },
+    });
+    nodeIdMap.set(node.id, newNode.id);
+  }
+
+  for (const transition of publishedTransitions) {
+    const newFromNodeId = nodeIdMap.get(transition.fromNodeId);
+    const newToNodeId = nodeIdMap.get(transition.toNodeId);
+    if (!newFromNodeId || !newToNodeId) {
+      continue;
+    }
+    await prisma.activityFlowTransitionVersion.create({
+      data: {
+        flowVersionId: draftVersionId,
+        fromNodeId: newFromNodeId,
+        toNodeId: newToNodeId,
+        fromPort: transition.fromPort,
+        toPort: transition.toPort,
+        label: transition.label,
+        style: transition.style,
+      },
+    });
+  }
+
+  await prisma.activityFlow.update({
+    where: { id: flowId },
+    data: { currentDraftVersionId: draftVersionId },
+  });
+}
+
+/** NG-724-P5-D Ph3: bump published version when seed layout differs from DB. */
+export async function syncMobaAgentWorkflowLayoutIfNeeded(): Promise<boolean> {
+  const flow = await prisma.activityFlow.findFirst({
+    where: { name: MOBA_AGENT_TASK_WORKFLOW_NAME },
+  });
+  if (!flow?.latestPublishedVersionId) {
+    return false;
+  }
+
+  const target = flowDefinitionFingerprint(MOBA_AGENT_TASK_WORKFLOW);
+  const current = await publishedFlowFingerprint(flow.latestPublishedVersionId);
+  if (current === target) {
+    console.log(`  → MOBA workflow layout already current (${flow.name})`);
+    return false;
+  }
+
+  const newVersionNumber = flow.latestPublishedVersionNumber + 1;
+  const newVersion = await prisma.activityFlowVersion.create({
+    data: {
+      flowId: flow.id,
+      versionNumber: newVersionNumber,
+      status: 'PUBLISHED',
+      publishedAt: new Date(),
+    },
+  });
+
+  await populateFlowVersion(newVersion.id, MOBA_AGENT_TASK_WORKFLOW);
+
+  await prisma.activityFlow.update({
+    where: { id: flow.id },
+    data: {
+      latestPublishedVersionNumber: newVersionNumber,
+      latestPublishedVersionId: newVersion.id,
+      description: MOBA_AGENT_TASK_WORKFLOW.description,
+    },
+  });
+
+  let draftVersionId = flow.currentDraftVersionId;
+  if (!draftVersionId) {
+    const v0 = await prisma.activityFlowVersion.create({
+      data: { flowId: flow.id, versionNumber: 0, status: 'DRAFT' },
+    });
+    draftVersionId = v0.id;
+  }
+
+  await replaceDraftFromPublished(flow.id, newVersion.id, draftVersionId);
+
+  console.log(
+    `  ✓ Synced MOBA workflow layout: ${flow.name} v${newVersionNumber} published (${MOBA_AGENT_TASK_WORKFLOW.nodes.length} nodes, ${MOBA_AGENT_TASK_WORKFLOW.transitions.length} transitions)`,
+  );
+  return true;
+}
 
 export async function seedActivityFlows() {
   console.log('🌱 Seeding default activity flows...');
@@ -285,6 +538,8 @@ export async function seedActivityFlows() {
 
     console.log(`  ✓ Created flow: ${flowDef.name} (v1 published + v0 draft, ${flowDef.nodes.length} nodes, ${flowDef.transitions.length} transitions)`);
   }
+
+  await syncMobaAgentWorkflowLayoutIfNeeded();
 
   console.log('✅ Activity flows seeded');
 }

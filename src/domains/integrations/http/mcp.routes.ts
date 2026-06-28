@@ -6,6 +6,8 @@ import { stripPlainTextForSearch } from '../../search/shared/strip-plain-text-fo
 import {
   createWikiPage,
   getWikiPageById,
+  getWikiPageChildren,
+  getWikiPageParent,
   getWorkspaceIdForPage,
   updateWikiPage,
   WikiValidationError,
@@ -111,6 +113,30 @@ router.get('/wiki/pages/:pageId', authenticateToken, async (req, res) => {
     return res.json(mcpOk({ page }));
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWikiPage failed', { message: e?.message }));
+  }
+});
+
+router.get('/wiki/pages/:pageId/parent', authenticateToken, async (req, res) => {
+  try {
+    const page = await getWikiPageById(req.params.pageId);
+    if (!page) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    await assertWikiView(actor(req), page.workspaceId);
+    const parent = await getWikiPageParent(req.params.pageId);
+    return res.json(mcpOk({ parent }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWikiPageParent failed', { message: e?.message }));
+  }
+});
+
+router.get('/wiki/pages/:pageId/children', authenticateToken, async (req, res) => {
+  try {
+    const page = await getWikiPageById(req.params.pageId);
+    if (!page) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+    await assertWikiView(actor(req), page.workspaceId);
+    const items = await getWikiPageChildren(req.params.pageId);
+    return res.json(mcpOk({ items }));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWikiPageChildren failed', { message: e?.message }));
   }
 });
 

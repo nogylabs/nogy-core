@@ -108,6 +108,7 @@ const defaultFlowSchemes: FlowSchemeDefinition[] = [
       { activityTypeKey: 'TASK', flowName: 'DEFAULT: Software Delivery Workflow' },
       { activityTypeKey: 'BUG', flowName: 'DEFAULT: Software Delivery Workflow' },
       { activityTypeKey: 'SUB_TASK', flowName: 'DEFAULT: Task Workflow' },
+      { activityTypeKey: 'AGENT_TASK', flowName: 'DEFAULT: MOBA Agent Task Workflow' },
     ],
   },
 ];

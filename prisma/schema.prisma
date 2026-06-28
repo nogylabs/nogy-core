@@ -1695,6 +1695,8 @@ model EntityRelationship {
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
   createdBy        User                     @relation("EntityRelationshipCreatedBy", fields: [createdByUserId], references: [id])
+  /// NG-724-P4 — Blocks link metadata (e.g. required_status for MOBA DAG)
+  metadata         Json                     @default("{}")
 
   @@unique([sourceType, sourceId, targetType, targetId])
   @@index([sourceType, sourceId])

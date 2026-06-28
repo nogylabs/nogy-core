@@ -13,6 +13,7 @@ import {
   mcpChangeActivityParent,
   mcpCreateActivity,
   mcpGetActivityChildren,
+  mcpGetActivityParent,
   mcpListActivityTransitions,
   mcpRestoreActivity,
   mcpTransitionActivity,
@@ -115,6 +116,19 @@ router.get('/activities/:activityId/children', authenticateToken, async (req, re
     return res.json(mcpOk(result.data));
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivityChildren failed', { message: e?.message }));
+  }
+});
+
+router.get('/activities/:activityId/parent', authenticateToken, async (req, res) => {
+  try {
+    const result = await mcpGetActivityParent({
+      activityId: req.params.activityId,
+      actor: actor(req),
+    });
+    if (!result.ok) return sendServiceError(res, result);
+    return res.json(mcpOk(result.data));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivityParent failed', { message: e?.message }));
   }
 });
 
@@ -405,6 +419,11 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
       targetActivityId,
       relationType,
     });
+    const metadata =
+      req.body?.metadata ??
+      (Array.isArray(req.body?.required_status)
+        ? { required_status: req.body.required_status }
+        : undefined);
     const result = await createOrReplace({
       sourceType: 'ACTIVITY',
       sourceId: resolved.sourceActivityId,
@@ -413,6 +432,7 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
       relationshipType: resolved.relationshipType,
       createdByUserId: actor(req).userId,
       rejectDuplicateRelationshipType: true,
+      metadata,
     });
     return res.status(201).json(
       mcpOk({
@@ -493,6 +513,11 @@ router.get('/activities/:activityId/links', authenticateToken, async (req, res) 
       globalRole: a.globalRole,
     });
 
+    const targetTypeFilter =
+      typeof req.query.targetType === 'string' ? req.query.targetType.trim().toLowerCase() : '';
+    const relationTypeFilter =
+      typeof req.query.relationType === 'string' ? req.query.relationType.trim().toLowerCase() : '';
+
     const items: Array<Record<string, unknown>> = [];
     for (const item of categorized.dependencies.blocks) {
       items.push({
@@ -539,7 +564,23 @@ router.get('/activities/:activityId/links', authenticateToken, async (req, res) 
       });
     }
 
-    return res.json(mcpOk({ items }));
+    const normalizeTargetType = (raw: string): string => {
+      if (raw === 'wiki' || raw === 'wiki_page') return 'WIKI_PAGE';
+      if (raw === 'activity') return 'ACTIVITY';
+      return raw.toUpperCase();
+    };
+
+    const filtered = items.filter((item) => {
+      if (targetTypeFilter && String(item.targetType).toUpperCase() !== normalizeTargetType(targetTypeFilter)) {
+        return false;
+      }
+      if (relationTypeFilter && String(item.relationType).toLowerCase() !== relationTypeFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    return res.json(mcpOk({ items: filtered }));
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'listActivityLinks failed', { message: e?.message }));
   }

@@ -1,4 +1,4 @@
-import type { RelationshipEndpointType, RelationshipType } from '@prisma/client';
+import type { RelationshipEndpointType, RelationshipType, Prisma } from '@prisma/client';
 import { WikiPageEventType } from '@prisma/client';
 import prisma from '../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../platform/authz/workspace-authz.service.js';
@@ -6,6 +6,7 @@ import {
   inverseBacklinkLabel,
   isAllowedRelationshipTuple,
 } from './relationship-type-registry.js';
+import { parseBlocksLinkMetadata, buildBlocksLinkMetadata } from './relationship-metadata.js';
 import { calculateImpactCounts } from './impact-analysis.service.js';
 import { createWikiPageEvent } from '../wiki/services/wiki-page-history.service.js';
 import type {
@@ -135,6 +136,7 @@ async function toTargetDto(
     targetId: string;
     relationshipType: RelationshipType;
     linkedAt: Date;
+    metadata?: unknown;
   },
   asInverse: boolean,
 ): Promise<RelationshipTargetDto | null> {
@@ -145,6 +147,19 @@ async function toTargetDto(
     row.targetType === 'WIKI_PAGE' || row.targetType === 'WHITEBOARD'
       ? row.linkedAt < meta.updatedAt
       : undefined;
+
+  let requiredStatus: string[] | undefined;
+  let blockerCurrentStatusKey: string | undefined;
+  if (row.relationshipType === 'BLOCKS' && row.targetType === 'ACTIVITY') {
+    const blocksMeta = parseBlocksLinkMetadata(row.metadata);
+    requiredStatus = blocksMeta?.requiredStatus;
+    const blocker = await prisma.activity.findUnique({
+      where: { id: row.targetId },
+      select: { currentStatus: { select: { key: true } } },
+    });
+    blockerCurrentStatusKey = blocker?.currentStatus.key;
+  }
+
   return {
     id: row.targetId,
     type: row.targetType,
@@ -160,6 +175,8 @@ async function toTargetDto(
     activityTypeIcon: row.targetType === 'ACTIVITY' ? meta.activityTypeIcon : undefined,
     activityTypeColor: row.targetType === 'ACTIVITY' ? meta.activityTypeColor : undefined,
     activityTypeName: row.targetType === 'ACTIVITY' ? meta.activityTypeName : undefined,
+    requiredStatus,
+    blockerCurrentStatusKey,
   };
 }
 
@@ -236,6 +253,7 @@ export async function listForActivitySource(args: {
         targetId: row.sourceId,
         relationshipType: 'BLOCKS',
         linkedAt: row.linkedAt,
+        metadata: row.metadata,
       },
       true,
     );
@@ -335,6 +353,7 @@ export async function createOrReplace(args: {
   relationshipType: RelationshipType;
   createdByUserId: string;
   rejectDuplicateRelationshipType?: boolean;
+  metadata?: Record<string, unknown>;
 }): Promise<CreateRelationshipResult> {
   if (args.sourceType !== 'ACTIVITY') {
     throw new RelationshipValidationError('Only ACTIVITY sources are supported in MVP1');
@@ -390,6 +409,20 @@ export async function createOrReplace(args: {
     throw new RelationshipValidationError('Link already exists', 409);
   }
 
+  if (args.relationshipType === 'BLOCKS') {
+    const required = parseBlocksLinkMetadata(args.metadata ?? {});
+    if (!required?.requiredStatus.length) {
+      throw new RelationshipValidationError(
+        'BLOCKS links require metadata.required_status (non-empty string array)',
+      );
+    }
+  }
+
+  const metadataPayload: Prisma.InputJsonValue =
+    args.relationshipType === 'BLOCKS' && args.metadata
+      ? (buildBlocksLinkMetadata(parseBlocksLinkMetadata(args.metadata)!.requiredStatus) as Prisma.InputJsonValue)
+      : ((args.metadata ?? {}) as Prisma.InputJsonValue);
+
   const row = await prisma.entityRelationship.upsert({
     where: {
       sourceType_sourceId_targetType_targetId: {
@@ -407,11 +440,13 @@ export async function createOrReplace(args: {
       relationshipType: args.relationshipType,
       createdByUserId: args.createdByUserId,
       linkedAt: new Date(),
+      metadata: metadataPayload,
     },
     update: {
       relationshipType: args.relationshipType,
       linkedAt: new Date(),
       createdByUserId: args.createdByUserId,
+      metadata: metadataPayload,
     },
   });
 

@@ -12,6 +12,7 @@ import { seedActivityTypeSchemes } from '../seeding/seeds/activity-type-schemes.
 import { seedActivityFlowSchemas } from '../seeding/seeds/activity-flow-schemas.seed.js';
 import { seedScreens } from '../seeding/seeds/screens.seed.js';
 import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
+import { ensureMobaAgentTaskReferenceData } from '../seeding/seeds/moba-agent-task.seed.js';
 import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.seed.js';
 import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 import { ensureOnboardingDeskWorkspace } from '../bootstrap/provision-onboarding-desk-workspace.js';
@@ -45,6 +46,7 @@ export async function runReferenceSeeds(): Promise<void> {
   await seedActivityFlowSchemas();
   await seedScreens();
   await seedScreenSchemes();
+  await ensureMobaAgentTaskReferenceData();
 }
 
 export async function bootstrapWarmInstance(client: PrismaClient = prisma): Promise<void> {

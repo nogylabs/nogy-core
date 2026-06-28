@@ -10,6 +10,7 @@ import {
   createActivityEvent,
   isDoneStatus,
 } from '../activity-events.service.js';
+import { propagateParentStoryStatusFromAgentTask } from '../../core/parent-status-propagation.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../resolve-initial-activity-status.service.js';
 import { emitActivityCreated, emitActivityStatusChange } from '../../../notifications/activity-notification-emitters.js';
 import {
@@ -92,6 +93,33 @@ async function loadActivityForMcp(activityId: string) {
       workspace: { select: { activityTypeSchemeId: true, slug: true, screenSchemeId: true } },
     },
   });
+}
+
+export async function mcpGetActivityParent(params: {
+  activityId: string;
+  actor: McpActor;
+}): Promise<McpServiceOk<{ parent: ReturnType<typeof toActivityCompactSummary> | null }> | McpServiceError> {
+  const root = await prisma.activity.findUnique({
+    where: { id: params.activityId },
+    select: { id: true, workspaceId: true, archivedAt: true, parentId: true },
+  });
+  if (!root) return err(404, 'NOT_FOUND', 'Activity not found');
+  if (root.archivedAt) return err(404, 'NOT_FOUND', 'Activity is archived');
+
+  try {
+    await assertWorkspaceReadable(params.actor.userId, params.actor.globalRole, root.workspaceId);
+  } catch (e) {
+    if (e instanceof WorkspaceAuthzError) return err(e.statusCode, e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.message);
+    throw e;
+  }
+
+  if (!root.parentId) return { ok: true, data: { parent: null } };
+
+  const parent = await prisma.activity.findFirst({
+    where: { id: root.parentId, archivedAt: null },
+    select: activityCompactSelect,
+  });
+  return { ok: true, data: { parent: parent ? toActivityCompactSummary(parent) : null } };
 }
 
 export async function mcpGetActivityChildren(params: {
@@ -598,6 +626,11 @@ export async function mcpTransitionActivity(params: {
     for (const completionEvent of completionEvents) {
       await createActivityEvent(tx, completionEvent);
     }
+
+    await propagateParentStoryStatusFromAgentTask(tx, {
+      childActivityId: activity.id,
+      actorUserId: params.actor.userId,
+    });
 
     return row;
   });

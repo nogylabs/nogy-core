@@ -23,6 +23,14 @@ import {
   recordPatAuthFailure,
 } from './pat-auth-rate-limit.js';
 
+/**
+ * HTTP auth semantics (session JWT):
+ * - 401 Unauthorized = authentication failure (identity unknown or session invalid)
+ * - 403 Forbidden = authorization failure (identity known, action denied)
+ *
+ * See NG-724-P5-C. Broader middleware audit: follow_up.audit_auth_semantics.
+ */
+
 function extractBearerToken(req: { headers?: Record<string, string | string[] | undefined> }): string | null {
   const authHeader = req.headers?.['authorization'];
   if (!authHeader || typeof authHeader !== 'string') {
@@ -41,13 +49,13 @@ async function authenticateJwtBearer(req: any, res: any, token: string): Promise
   try {
     const decoded = jwt.verify(token, secret) as { userId?: string };
     if (!decoded.userId) {
-      res.status(403).json({ success: false, error: 'Invalid or expired token' });
+      res.status(401).json({ success: false, error: 'Invalid or expired token' });
       return false;
     }
 
     const user = await loadUserForAuth(decoded.userId);
     if (!user) {
-      res.status(403).json({ success: false, error: 'User not found' });
+      res.status(401).json({ success: false, error: 'User not found' });
       return false;
     }
 
@@ -66,7 +74,7 @@ async function authenticateJwtBearer(req: any, res: any, token: string): Promise
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'verify failed';
     console.log('❌ JWT verification failed:', message);
-    res.status(403).json({ success: false, error: 'Invalid or expired token' });
+    res.status(401).json({ success: false, error: 'Invalid or expired token' });
     return false;
   }
 }
