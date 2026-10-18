@@ -48,14 +48,12 @@ function actor(req: any) {
   return { userId: req.user.userId as string, globalRole: req.user.globalRole as string | undefined };
 }
 
+// NG-724-P14 — single write gate for all MCP mutations (activity + wiki + links + comments).
+// Activity-specific gating (NOGIRA_MCP_ACTIVITY_WRITE_ENABLED) removed; authorization is
+// NOGIRA_MCP_WRITE_ENABLED + PAT + workspace RBAC.
 function requireWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
   if (process.env.NOGIRA_MCP_WRITE_ENABLED === 'true') return { ok: true };
   return { ok: false, status: 403, message: 'MCP write disabled' };
-}
-
-function requireActivityWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
-  if (process.env.NOGIRA_MCP_ACTIVITY_WRITE_ENABLED === 'true') return { ok: true };
-  return { ok: false, status: 403, message: 'MCP activity write disabled' };
 }
 
 function sendServiceError(res: any, e: McpServiceError) {
@@ -135,8 +133,6 @@ router.get('/activities/:activityId/parent', authenticateToken, async (req, res)
 router.post('/activities', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpCreateActivity({
@@ -160,8 +156,6 @@ router.post('/activities', authenticateToken, async (req, res) => {
 router.patch('/activities/:activityId/description', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const description = typeof req.body?.description === 'string' ? req.body.description : '';
   if (!description.trim()) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'description is required'));
@@ -182,8 +176,6 @@ router.patch('/activities/:activityId/description', authenticateToken, async (re
 router.patch('/activities/:activityId/fields', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const fields = req.body?.fields;
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
@@ -206,8 +198,6 @@ router.patch('/activities/:activityId/fields', authenticateToken, async (req, re
 router.patch('/activities/:activityId/parent', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const newParentId = req.body?.newParentId === undefined ? undefined : req.body.newParentId;
@@ -236,8 +226,6 @@ router.get('/activities/:activityId/transitions', authenticateToken, async (req,
 router.post('/activities/:activityId/transitions', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const transitionKey = typeof req.body?.transitionKey === 'string' ? req.body.transitionKey.trim() : '';
   if (!transitionKey) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'transitionKey is required'));
@@ -406,8 +394,6 @@ router.post('/wiki/pages/:pageId/comments', authenticateToken, async (req, res) 
 router.post('/activities/:activityId/links/activity', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const targetActivityId = typeof req.body?.targetActivityId === 'string' ? req.body.targetActivityId : '';
   const relationType = typeof req.body?.relationType === 'string' ? req.body.relationType : 'relates_to';
@@ -458,8 +444,6 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
 router.post('/activities/:activityId/links/wiki', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const pageId = typeof req.body?.pageId === 'string' ? req.body.pageId : '';
   const relationType = typeof req.body?.relationType === 'string' ? req.body.relationType : 'documents';
@@ -608,8 +592,6 @@ router.delete('/links/:relationId', authenticateToken, async (req, res) => {
 router.post('/activities/:activityId/archive', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpArchiveActivity({ activityId: req.params.activityId, actor: actor(req) });
@@ -623,8 +605,6 @@ router.post('/activities/:activityId/archive', authenticateToken, async (req, re
 router.post('/activities/:activityId/restore', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpRestoreActivity({ activityId: req.params.activityId, actor: actor(req) });

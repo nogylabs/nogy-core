@@ -27,6 +27,8 @@ import {
   parseMcpUploadBody,
 } from './mcp-wiki-attachment.schemas.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
+import { mcpSearchActivities } from '../../activities/services/mcp/activity-search.service.js';
+import { getActivityCatalog } from '../../activities/services/mcp/activity-catalog.service.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
 import mcpActivityRouter from './mcp-activity.routes.js';
 
@@ -37,14 +39,12 @@ function requireCoreEnabled(): { ok: true } | { ok: false; status: number; messa
   return { ok: false, status: 404, message: 'MCP routes disabled' };
 }
 
+// NG-724-P14 — single write gate for all MCP mutations (activity + wiki). Activity-specific
+// gating (NOGIRA_MCP_ACTIVITY_WRITE_ENABLED) removed; authorization is NOGIRA_MCP_WRITE_ENABLED
+// + PAT + workspace RBAC.
 function requireWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
   if (process.env.NOGIRA_MCP_WRITE_ENABLED === 'true') return { ok: true };
   return { ok: false, status: 403, message: 'MCP write disabled' };
-}
-
-function requireActivityWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
-  if (process.env.NOGIRA_MCP_ACTIVITY_WRITE_ENABLED === 'true') return { ok: true };
-  return { ok: false, status: 403, message: 'MCP activity write disabled' };
 }
 
 function clampLimit(raw: unknown): number {
@@ -442,6 +442,54 @@ router.delete('/wiki/attachments/:attachmentId', authenticateToken, async (req, 
   }
 });
 
+// NG-724-P9-B: searchActivities (generic, query-driven; lean API DTOs incl description)
+router.post('/activities/search', authenticateToken, async (req, res) => {
+  try {
+    const a = actor(req);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const arr = (v: unknown): string[] | undefined => (Array.isArray(v) ? (v as string[]) : undefined);
+    const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+    const num = (v: unknown): number | undefined =>
+      typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : undefined;
+
+    const result = await mcpSearchActivities({
+      actorId: a.userId,
+      globalRole: a.globalRole,
+      workspaceIds: arr(body.workspaceIds),
+      statusKeys: arr(body.statusKeys),
+      typeKeys: arr(body.typeKeys),
+      assigneeIds: arr(body.assigneeIds),
+      reporterIds: arr(body.reporterIds),
+      parentIds: arr(body.parentIds),
+      q: str(body.q),
+      updatedAfter: str(body.updatedAfter),
+      updatedBefore: str(body.updatedBefore),
+      pageSize: num(body.pageSize),
+      cursor: str(body.cursor),
+      fields: arr(body.fields),
+    });
+
+    return res.json(mcpOk(result));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'searchActivities failed', { message: e?.message }));
+  }
+});
+
+// NG-724-P9-B: getActivityCatalog (workspaces/statuses/types/users — for config validation/discovery)
+router.get('/catalog', authenticateToken, async (req, res) => {
+  try {
+    const a = actor(req);
+    const workspaceIds =
+      typeof req.query.workspaceIds === 'string' && req.query.workspaceIds.trim()
+        ? req.query.workspaceIds.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+    const catalog = await getActivityCatalog({ actorId: a.userId, globalRole: a.globalRole, workspaceIds });
+    return res.json(mcpOk(catalog));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivityCatalog failed', { message: e?.message }));
+  }
+});
+
 // Gate 1: getActivity (reuse existing activity query service)
 router.get('/activities/:id', authenticateToken, async (req, res) => {
   try {
@@ -469,8 +517,6 @@ router.get('/activities/:id', authenticateToken, async (req, res) => {
 router.patch('/activities/:id', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const a = actor(req);
