@@ -1,4 +1,4 @@
-import type { SortBy, SortOrder } from './query-params.js';
+import type { ActivityStatusCategoryName, SortBy, SortOrder } from './query-params.js';
 
 // MVP0 visibility model:
 //
@@ -24,15 +24,26 @@ export function buildActivitySearchWhere(args: {
   reporterIds: string[];
   typeKeys: string[];
   statusKeys: string[];
+  statusCategories?: ActivityStatusCategoryName[];
 }): any {
   const { effectiveWorkspaceIds, q, assigneeIds, reporterIds, typeKeys, statusKeys } = args;
+  const statusCategories = args.statusCategories ?? [];
+  const statusPredicate =
+    statusKeys.length > 0 || statusCategories.length > 0
+      ? {
+          currentStatus: {
+            ...(statusKeys.length > 0 ? { key: { in: statusKeys } } : {}),
+            ...(statusCategories.length > 0 ? { category: { in: statusCategories } } : {}),
+          },
+        }
+      : {};
 
   return {
     ...(effectiveWorkspaceIds && effectiveWorkspaceIds.length > 0 ? { workspaceId: { in: effectiveWorkspaceIds } } : {}),
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
     ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
-    ...(statusKeys.length > 0 ? { currentStatus: { key: { in: statusKeys } } } : {}),
+    ...statusPredicate,
     ...(q
       ? {
           OR: [

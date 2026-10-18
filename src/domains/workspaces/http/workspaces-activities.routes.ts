@@ -3,7 +3,8 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
-import { parseCsv } from '../../search/shared/query-params.js';
+import { enrichActivityCardMetadata } from '../../search/shared/activity-card-metadata.js';
+import { parseCsv, parseStatusCategories } from '../../search/shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
 import {
@@ -56,10 +57,12 @@ const ACTIVITY_LIST_SELECT = {
   id: true,
   key: true,
   summary: true,
+  description: true,
   rank: true,
   createdAt: true,
   updatedAt: true,
   parentId: true,
+  parent: { select: { id: true, key: true, summary: true } },
   activityType: {
     select: {
       id: true,
@@ -178,6 +181,10 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
+    const statusCategoryQuery = parseStatusCategories(req.query.statusCategories);
+    if (statusCategoryQuery.invalid.length > 0) {
+      return res.status(400).json({ error: 'Invalid statusCategories' });
+    }
 
     const filterWhere = buildActivitySearchWhere({
       effectiveWorkspaceIds: [id],
@@ -186,6 +193,7 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
+      statusCategories: statusCategoryQuery.values,
     });
 
     const rootId = await resolveRootActivityId(id, activityId);
@@ -260,7 +268,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
     );
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
-    const enriched = enrichActivityListRows(items, avatarMap);
+    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap));
 
     return res.json({ items: enriched });
   } catch (error) {
@@ -292,6 +300,10 @@ router.get('/:id/activities', async (req: any, res) => {
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
+    const statusCategoryQuery = parseStatusCategories(req.query.statusCategories);
+    if (statusCategoryQuery.invalid.length > 0) {
+      return res.status(400).json({ error: 'Invalid statusCategories' });
+    }
 
     try {
       await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
@@ -309,6 +321,7 @@ router.get('/:id/activities', async (req: any, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
+      statusCategories: statusCategoryQuery.values,
     });
 
     if (listMode === 'roots') {
@@ -333,7 +346,7 @@ router.get('/:id/activities', async (req: any, res) => {
       );
 
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(mapped));
-      const enriched = enrichActivityListRows(mapped, avatarMap);
+      const enriched = await enrichActivityCardMetadata(enrichActivityListRows(mapped, avatarMap));
 
       return res.json({
         items: enriched,
@@ -360,7 +373,7 @@ router.get('/:id/activities', async (req: any, res) => {
     });
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
-    const enriched = enrichActivityListRows(activitiesWithLevel, avatarMap);
+    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap));
 
     res.json({
       items: enriched,

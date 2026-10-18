@@ -1,12 +1,34 @@
 export type SortBy = 'updatedAt' | 'key' | 'summary' | 'workspace' | 'type' | 'status' | 'assignee' | 'reporter';
 export type SortOrder = 'asc' | 'desc';
 
+export const ACTIVITY_STATUS_CATEGORIES = ['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE'] as const;
+export type ActivityStatusCategoryName = (typeof ACTIVITY_STATUS_CATEGORIES)[number];
+
 export function parseCsv(raw: unknown): string[] {
   if (typeof raw !== 'string') return [];
   return raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+export function parseStatusCategories(raw: unknown): { values: ActivityStatusCategoryName[]; invalid: string[] } {
+  const values: ActivityStatusCategoryName[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<ActivityStatusCategoryName>();
+  for (const token of parseCsv(raw)) {
+    const key = token.toUpperCase();
+    if (!(ACTIVITY_STATUS_CATEGORIES as readonly string[]).includes(key)) {
+      invalid.push(token);
+      continue;
+    }
+    const category = key as ActivityStatusCategoryName;
+    if (!seen.has(category)) {
+      seen.add(category);
+      values.push(category);
+    }
+  }
+  return { values, invalid };
 }
 
 export function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder } {
