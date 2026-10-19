@@ -14,7 +14,8 @@ const ATTR_RE = /(\w[\w-]*)="([^"]*)"/g;
 const BODY_MACRO_RE = /\{\{([a-z][\w-]*)([^}]*)\}\}([\s\S]*?)\{\{\/\1\}\}/g;
 const VOID_MACRO_RE = /\{\{([a-z][\w-]*)([^}]*)\}\}/g;
 const CODE_FENCE_RE = /^```([^\n]*)\n[\s\S]*?\n```[ \t]*(?=\n|$)/gm;
-const SEPARATOR_RE = /^ {0,3}---[ \t]*(?=\n|$)/gm;
+/** CommonMark thematic breaks: ---, ***, ___ (NG-722-P16). */
+const SEPARATOR_RE = /^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*(?=\n|$)/gm;
 const FIGURE_RE = /^<figure\b[\s\S]*?<\/figure>[ \t]*(?=\n|$)/gim;
 
 function parseAttributes(raw: string): Record<string, string> {
