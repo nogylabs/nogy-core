@@ -4,7 +4,7 @@ import { getWorkspaceTemplate } from '../../../platform/config/workspace-templat
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
 import { ensureDefaultMatrixForWorkspace } from '../../../platform/seeding/seeds/workspace-permission-matrix.seed.js';
-import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
+import { isAdmin, isAdminOrSystemAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import {
   assertCan,
   assertCanPurgeWorkspace,
@@ -17,6 +17,17 @@ import {
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { buildWorkspacePurgePreview } from '../services/workspace-purge-preview.service.js';
 import { executeWorkspacePurge } from '../services/workspace-purge.service.js';
+import {
+  assertWorkspaceTypeAllowed,
+  resolveWorkspaceCreationPolicy,
+} from '../core/workspace-creation-policy.js';
+import { resolvePortfolioTemplateForCreate } from '../core/portfolio-template-policy.js';
+import { listDevelopmentParentCandidates } from '../core/workspace-parent-candidates.policy.js';
+import {
+  backfillGuestsOnNewChild,
+  listDevelopmentChildWorkspaceIds,
+  recalcGuestsOnChildReparent,
+} from '../services/workspace-membership-sync.service.js';
 
 const router = Router();
 
@@ -135,13 +146,47 @@ router.get('/', async (req: any, res) => {
   }
 });
 
+// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT → PORTFOLIO parent picker
+router.get('/parent-candidates', async (req: any, res) => {
+  try {
+    const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'DEVELOPMENT';
+    if (type !== 'DEVELOPMENT') {
+      return res.status(400).json({ success: false, message: 'Only type=DEVELOPMENT is supported' });
+    }
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+    const items = await listDevelopmentParentCandidates(userId, globalRole);
+    return res.json(items);
+  } catch (error) {
+    console.error('Get parent candidates error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET /api/workspaces/creation-policy — NGB-046
+router.get('/creation-policy', async (req: any, res) => {
+  try {
+    const policy = await resolveWorkspaceCreationPolicy(req.user?.globalRole);
+    res.json(policy);
+  } catch (error) {
+    console.error('Get workspace creation policy error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // Create new workspace
 router.post('/', async (req: any, res) => {
+  let createdWorkspaceId: string | null = null;
   try {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
 
-    const { name, key, type, description, parentId, ownerId, visibility } = req.body as {
+    const policy = await resolveWorkspaceCreationPolicy(globalRole);
+    if (!policy.canCreate) {
+      return res.status(403).json({ success: false, message: 'You are not allowed to create workspaces' });
+    }
+
+    const { name, key, type, description, parentId, ownerId, visibility, portfolioTemplate } = req.body as {
       name?: string;
       key?: string;
       type?: string;
@@ -150,6 +195,8 @@ router.post('/', async (req: any, res) => {
       ownerId?: string;
       /** NG-088 — OPEN | PRIVATE; defaults OPEN */
       visibility?: 'OPEN' | 'PRIVATE';
+      /** NG-402-P3 — SAFE_FULL | SAFE_BASIC | WATERFALL when type = PORTFOLIO */
+      portfolioTemplate?: string;
     };
 
     if (!name || !key) {
@@ -192,9 +239,21 @@ router.post('/', async (req: any, res) => {
       rootId = parent.rootId || parent.id;
     }
 
+    const typeError = assertWorkspaceTypeAllowed(policy, type);
+    if (typeError) {
+      return res.status(400).json({ success: false, message: typeError });
+    }
+
     const workspaceType = (type as any) || 'DEVELOPMENT';
 
-    const ownerUserId = await resolveOwnerUserId(ownerId ?? undefined);
+    const portfolioResolved = resolvePortfolioTemplateForCreate(workspaceType, portfolioTemplate);
+    if (!portfolioResolved.ok) {
+      return res.status(400).json({ success: false, message: portfolioResolved.message });
+    }
+    const portfolioTemplateValue = portfolioResolved.value;
+
+    const effectiveOwnerId = isAdminOrSystemAdmin(globalRole) ? ownerId ?? userId : userId;
+    const ownerUserId = await resolveOwnerUserId(effectiveOwnerId);
 
     const visibilityEnum =
       visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
@@ -211,48 +270,51 @@ router.post('/', async (req: any, res) => {
         description: description?.trim() || null,
         ownerUserId,
         ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
+        ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
       },
     });
+    createdWorkspaceId = workspace.id;
 
-    if (ownerId) {
-      await prisma.workspaceMembership.upsert({
-        where: {
-          workspaceId_userId: { workspaceId: workspace.id, userId: ownerId },
-        },
-        create: {
-          workspaceId: workspace.id,
-          userId: ownerId,
-          role: 'MANAGER',
-        },
-        update: { role: 'MANAGER' },
-      });
-    }
+    await prisma.workspaceMembership.upsert({
+      where: {
+        workspaceId_userId: { workspaceId: workspace.id, userId: ownerUserId },
+      },
+      create: {
+        workspaceId: workspace.id,
+        userId: ownerUserId,
+        role: 'MANAGER',
+      },
+      update: { role: 'MANAGER' },
+    });
 
     await ensureDefaultMatrixForWorkspace(workspace.id);
 
     // Check if this workspace type has a template
-    const template = getWorkspaceTemplate(workspaceType);
+    const template = getWorkspaceTemplate(workspaceType, portfolioTemplateValue);
     let clonedSchemes = null;
 
     if (template) {
-      try {
-        console.log(`🔄 Workspace type ${workspaceType} has a template, starting cloning...`);
-        clonedSchemes = await cloneWorkspaceSchemes(workspace.id, workspaceType, key);
-        
-        // Update workspace with cloned scheme IDs
-        await prisma.workspace.update({
-          where: { id: workspace.id },
-          data: {
-            activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
-            screenSchemeId: clonedSchemes.screenSchemeId,
-            activityFlowSchemaId: clonedSchemes.flowSchemaId,
-          },
-        });
-        
-        console.log(`✅ Workspace ${key} configured with cloned schemes`);
-      } catch (error) {
-        console.error('⚠️  Failed to clone schemes for workspace:', error);
-      }
+      console.log(
+        `🔄 Workspace type ${workspaceType}${portfolioTemplateValue ? ` (${portfolioTemplateValue})` : ''} has a template, starting cloning...`,
+      );
+      clonedSchemes = await cloneWorkspaceSchemes(
+        workspace.id,
+        workspaceType,
+        key,
+        portfolioTemplateValue,
+      );
+
+      // Update workspace with cloned scheme IDs
+      await prisma.workspace.update({
+        where: { id: workspace.id },
+        data: {
+          activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
+          screenSchemeId: clonedSchemes.screenSchemeId,
+          activityFlowSchemaId: clonedSchemes.flowSchemaId,
+        },
+      });
+
+      console.log(`✅ Workspace ${key} configured with cloned schemes`);
     } else {
       console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
     }
@@ -263,6 +325,14 @@ router.post('/', async (req: any, res) => {
       console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
 
+    if (workspaceType === 'DEVELOPMENT' && parentId) {
+      try {
+        await backfillGuestsOnNewChild(workspace.id, parentId, userId);
+      } catch (syncErr) {
+        console.error('⚠️  Portfolio guest backfill failed (workspace still created):', syncErr);
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: 'Workspace created',
@@ -271,6 +341,7 @@ router.post('/', async (req: any, res) => {
         name: workspace.name,
         slug: workspace.slug,
         type: workspace.type,
+        portfolioTemplate: workspace.portfolioTemplate,
         path: workspace.path,
       },
       hasTemplate: !!template,
@@ -278,7 +349,105 @@ router.post('/', async (req: any, res) => {
     });
   } catch (error) {
     console.error('Create workspace error:', error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    // If we created the workspace but failed to attach schemes, delete the partial workspace.
+    // This prevents "201 Created" responses that contain null scheme references.
+    try {
+      if (createdWorkspaceId) {
+        await prisma.workspace.delete({ where: { id: createdWorkspaceId } });
+      }
+    } catch (cleanupErr) {
+      console.error('⚠️  Failed to cleanup partial workspace after error:', cleanupErr);
+    }
+    res.status(500).json({ success: false, message: 'Workspace create failed (template catalogue clone)' });
+  }
+});
+
+// GET /api/workspaces/:id/child-workspaces — NG-606 Ph9 PORTFOLIO → DEVELOPMENT children (discoverable)
+router.get('/:id/child-workspaces', async (req: any, res) => {
+  try {
+    const { id: portfolioId } = req.params;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    const portfolio = await prisma.workspace.findUnique({
+      where: { id: portfolioId },
+      select: { id: true, type: true },
+    });
+    if (!portfolio || portfolio.type !== 'PORTFOLIO') {
+      return res.status(400).json({
+        success: false,
+        message: 'Child workspaces listing requires a Portfolio workspace',
+      });
+    }
+
+    try {
+      await assertWorkspaceReadable(userId, globalRole, portfolioId);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
+    const childIds = await listDevelopmentChildWorkspaceIds(portfolioId);
+    if (childIds.length === 0) {
+      return res.json([]);
+    }
+
+    const discoverable = new Set(await listDiscoverableWorkspaceIds(userId, globalRole));
+    const visibleIds = childIds.filter((cid) => discoverable.has(cid));
+    if (visibleIds.length === 0) {
+      return res.json([]);
+    }
+
+    const baseSelect = {
+      id: true,
+      name: true,
+      slug: true,
+      type: true,
+      parentId: true,
+      parent: { select: { id: true, name: true } },
+      path: true,
+      description: true,
+      createdAt: true,
+      updatedAt: true,
+      _count: {
+        select: {
+          activities: true,
+          memberships: true,
+          boards: true,
+        },
+      },
+      ownerUserId: true,
+      visibility: true,
+      lifecycleStatus: true,
+      memberships: {
+        where: { role: 'MANAGER' },
+        take: 1,
+        select: {
+          user: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      },
+    } as const;
+
+    const rows = await prisma.workspace.findMany({
+      where: { id: { in: visibleIds } },
+      select: baseSelect,
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const workspaces = rows.map((row: any) => {
+      const { memberships, ...w } = row;
+      return {
+        ...w,
+        owner: memberships[0]?.user ?? null,
+      };
+    });
+
+    return res.json(workspaces);
+  } catch (error) {
+    console.error('Get child workspaces error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
@@ -502,6 +671,18 @@ router.patch('/:id', async (req: any, res) => {
             data: updateData,
           })
         : existing;
+
+    if (
+      existing.type === 'DEVELOPMENT' &&
+      parentId !== undefined &&
+      finalParentId !== existing.parentId
+    ) {
+      try {
+        await recalcGuestsOnChildReparent(id, existing.parentId, finalParentId, userId);
+      } catch (syncErr) {
+        console.error('⚠️  Portfolio guest recalc on reparent failed:', syncErr);
+      }
+    }
 
     if (updateData.lifecycleStatus && prevLifecycle !== workspace.lifecycleStatus) {
       const action =

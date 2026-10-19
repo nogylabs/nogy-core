@@ -61,7 +61,11 @@ router.get('/:id/plan', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
-    const payload = await getWorkspacePlanV1(workspaceId);
+    const payload = await getWorkspacePlanV1(
+      workspaceId,
+      req.user.userId as string,
+      req.user.globalRole as string | undefined
+    );
     res.json(payload);
   } catch (err: any) {
     console.error('Workspace plan GET', err);

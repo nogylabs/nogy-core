@@ -4,6 +4,7 @@ import {
   ONBOARDING_CATALOG_VERSION,
   ONBOARDING_JUST_EXPLORING_KEYS,
   ONBOARDING_PARENT_CATALOG_KEY,
+  ONBOARDING_PARENT_MISSION_DESCRIPTION,
   ONBOARDING_TASK_CATALOG,
   ONBOARDING_TASK_CATALOG_ADMIN,
   type OnboardingCatalogRow,
@@ -163,8 +164,7 @@ export async function provisionOnboardingTasks(params: {
       activityTypeKey: 'TASK',
       parentId: null,
       summary: parentSummary,
-      description:
-        'Your onboarding missions for this session. Complete the sub-tasks below to learn the product.',
+      description: ONBOARDING_PARENT_MISSION_DESCRIPTION,
       startDate,
       dueDate,
       onboardingCatalogKey: ONBOARDING_PARENT_CATALOG_KEY,

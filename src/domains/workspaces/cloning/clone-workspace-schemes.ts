@@ -14,9 +14,10 @@ export interface ClonedSchemes {
 export async function cloneWorkspaceSchemes(
   workspaceId: string,
   workspaceType: string,
-  workspaceKey: string
+  workspaceKey: string,
+  portfolioTemplate?: string | null,
 ): Promise<ClonedSchemes> {
-  const template = getWorkspaceTemplate(workspaceType);
+  const template = getWorkspaceTemplate(workspaceType, portfolioTemplate);
   
   if (!template) {
     throw new Error(`No template found for workspace type: ${workspaceType}`);

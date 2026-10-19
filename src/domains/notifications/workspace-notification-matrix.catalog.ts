@@ -132,6 +132,36 @@ export const WORKSPACE_NOTIFICATION_MATRIX_CATALOG: WorkspaceNotificationMatrixC
     advanced: true,
   },
   {
+    eventType: 'SPRINT_STARTED',
+    label: 'Sprint started',
+    category: 'boards',
+    recipientKeys: ['affected_user', 'reporter', 'assignee', 'managers', 'owner'],
+    defaultRecipients: { affected_user: false, reporter: false, assignee: false, managers: true, owner: true },
+  },
+  {
+    eventType: 'SPRINT_COMPLETED',
+    label: 'Sprint completed',
+    category: 'boards',
+    recipientKeys: ['affected_user', 'reporter', 'assignee', 'managers', 'owner'],
+    defaultRecipients: { affected_user: false, reporter: true, assignee: true, managers: true, owner: false },
+  },
+  {
+    eventType: 'SPRINT_ACTIVITY_ADDED_TO_SPRINT',
+    label: 'Activity added to sprint',
+    category: 'boards',
+    recipientKeys: ['affected_user', 'reporter', 'assignee', 'managers', 'owner'],
+    defaultRecipients: { affected_user: false, reporter: false, assignee: false, managers: false, owner: false },
+    advanced: true,
+  },
+  {
+    eventType: 'SPRINT_ACTIVITY_REMOVED_FROM_SPRINT',
+    label: 'Activity removed from sprint',
+    category: 'boards',
+    recipientKeys: ['affected_user', 'reporter', 'assignee', 'managers', 'owner'],
+    defaultRecipients: { affected_user: false, reporter: false, assignee: false, managers: false, owner: false },
+    advanced: true,
+  },
+  {
     /** Legacy transport event — worker may still receive pre-rendered email payload. */
     eventType: 'BOARD_SHARED_WITH_USER',
     label: 'Board shared (email to user)',
@@ -153,6 +183,6 @@ export function catalogEntryForEventType(eventType: string): WorkspaceNotificati
 
 export function inferCategoryIdFromEventType(eventType: string): NotificationMatrixCategoryId {
   if (eventType.startsWith('WORKSPACE_')) return 'workspace';
-  if (eventType.startsWith('BOARD')) return 'boards';
+  if (eventType.startsWith('BOARD') || eventType.startsWith('SPRINT_')) return 'boards';
   return 'activities';
 }

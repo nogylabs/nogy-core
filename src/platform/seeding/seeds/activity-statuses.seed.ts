@@ -101,6 +101,63 @@ const defaultStatuses = [
     color: 'green',
     defaultDescription: 'Work has been completed.',
   },
+  // NG-724-P1 — MOBA Agent Task workflow statuses
+  {
+    key: 'PLANNING',
+    name: 'Planning',
+    category: 'IN_PROGRESS' as const,
+    color: 'blue',
+    defaultDescription: 'Planning agent is producing plans and dependency graph.',
+  },
+  {
+    key: 'MANUAL_PLAN_REFINEMENT',
+    name: 'Manual Plan Refinement',
+    category: 'WAITING' as const,
+    color: 'purple',
+    defaultDescription: 'Human refinement of generated plans before implementation.',
+  },
+  {
+    key: 'READY_TO_IMPLEMENT',
+    name: 'Ready to Implement',
+    category: 'TODO' as const,
+    color: 'gray',
+    defaultDescription: 'Plans approved; waiting for implementation agent.',
+  },
+  {
+    key: 'IMPLEMENTING',
+    name: 'Implementing',
+    category: 'IN_PROGRESS' as const,
+    color: 'blue',
+    defaultDescription: 'Implementation agent is executing the plan.',
+  },
+  {
+    key: 'BUILD_FAILED',
+    name: 'Build Failed',
+    category: 'BLOCKED' as const,
+    color: 'red',
+    defaultDescription: 'Implementation failed; human decides next step.',
+  },
+  {
+    key: 'READY_FOR_REVIEW',
+    name: 'Ready for Review',
+    category: 'WAITING' as const,
+    color: 'purple',
+    defaultDescription: 'Implementation complete; awaiting human review.',
+  },
+  {
+    key: 'READY_TO_RELEASE',
+    name: 'Ready to Release',
+    category: 'DONE' as const,
+    color: 'green',
+    defaultDescription: 'Human approved; release agent may synchronize truth.',
+  },
+  {
+    key: 'RELEASE_FAILED',
+    name: 'Release Failed',
+    category: 'BLOCKED' as const,
+    color: 'red',
+    defaultDescription: 'Release pipeline failed at a specific phase.',
+  },
 ];
 
 export async function seedActivityStatuses() {

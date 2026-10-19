@@ -26,8 +26,8 @@ async function createAdminFromEnv() {
 
   try {
     // Check if user already exists
-    const existingUser = await prisma.user.findUnique({
-      where: { email: adminEmail }
+    const existingUser = await prisma.user.findFirst({
+      where: { email: adminEmail },
     });
 
     if (existingUser) {
@@ -63,6 +63,8 @@ async function createAdminFromEnv() {
         password: hashedPassword,
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
     console.log('✅ SYSTEM_ADMIN user created');

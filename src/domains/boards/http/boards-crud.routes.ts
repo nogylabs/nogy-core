@@ -8,6 +8,7 @@ import { listAggregatedBoardsPage } from '../shared/board-access.service.js';
 import {
   createColumnWithMappings,
   createDefaultKanbanColumns,
+  createDefaultBoardColumnsByStatusColor,
   ensurePlaceholderKanbanColumnsIfEmpty,
 } from '../shared/board-default-kanban-columns.js';
 import {
@@ -232,7 +233,10 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
 
     if (type === 'KANBAN') {
       await createDefaultKanbanColumns(board.id, workspaceId);
-      await ensurePlaceholderKanbanColumnsIfEmpty(board.id);
+      await ensurePlaceholderKanbanColumnsIfEmpty(board.id, 'KANBAN');
+    } else if (type === 'SCRUM') {
+      await createDefaultBoardColumnsByStatusColor(board.id, workspaceId, 'SCRUM');
+      await ensurePlaceholderKanbanColumnsIfEmpty(board.id, 'SCRUM');
     }
 
     const boardWithColumns = await prisma.board.findUnique({

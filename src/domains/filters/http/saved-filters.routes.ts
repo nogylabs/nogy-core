@@ -1,21 +1,13 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
-import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import {
+  canonicalUrlFromQueryJson,
+  type SavedFilterQueryV1,
+} from '../shared/saved-filter-query-v1.js';
+import { buildWhereFromSavedFilterQuery } from '../shared/build-saved-filter-where.js';
 
 const router = Router();
-
-type SavedFilterQueryV1 = {
-  version: 1;
-  q?: string;
-  workspaceIds?: string[];
-  typeKeys?: string[];
-  statusKeys?: string[];
-  assigneeIds?: string[];
-  reporterIds?: string[];
-  sort?: { field?: string; direction?: string };
-  pageSize?: number;
-};
 
 function ensureQueryV1(value: unknown): SavedFilterQueryV1 {
   if (!value || typeof value !== 'object') {
@@ -36,36 +28,6 @@ function ensureQueryV1(value: unknown): SavedFilterQueryV1 {
 
 function uniqSorted(values: string[] | undefined): string[] {
   return Array.from(new Set((values || []).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-}
-
-function toCsv(values: string[] | undefined): string | undefined {
-  const v = uniqSorted(values);
-  return v.length ? v.join(',') : undefined;
-}
-
-function canonicalUrlFromQueryJson(query: SavedFilterQueryV1): string {
-  const q = typeof query.q === 'string' ? query.q.trim() : '';
-  const sortField = query.sort?.field || 'updatedAt';
-  const sortDirection = query.sort?.direction === 'asc' ? 'asc' : 'desc';
-  const pageSize = typeof query.pageSize === 'number' ? query.pageSize : 50;
-
-  const params = new URLSearchParams();
-  if (q) params.set('q', q);
-  const workspaceIds = toCsv(query.workspaceIds);
-  const typeKeys = toCsv(query.typeKeys);
-  const statusKeys = toCsv(query.statusKeys);
-  const assigneeIds = toCsv(query.assigneeIds);
-  const reporterIds = toCsv(query.reporterIds);
-  if (workspaceIds) params.set('workspaceIds', workspaceIds);
-  if (typeKeys) params.set('typeKeys', typeKeys);
-  if (statusKeys) params.set('statusKeys', statusKeys);
-  if (assigneeIds) params.set('assigneeIds', assigneeIds);
-  if (reporterIds) params.set('reporterIds', reporterIds);
-  params.set('sort', `${sortField}:${sortDirection}`);
-  params.set('pageSize', String(pageSize));
-
-  const qs = params.toString();
-  return qs ? `/home/search?${qs}` : '/home/search';
 }
 
 async function validateReferences(query: SavedFilterQueryV1) {
@@ -142,6 +104,7 @@ function canEditSavedFilter({
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const userId = (req as any).user.userId as string;
+    const globalRole = (req as any).user.globalRole as string | undefined;
 
     const [owned, sharedWithMe, allUsers] = await Promise.all([
       prisma.savedFilter.findMany({
@@ -209,16 +172,7 @@ router.get('/', authenticateToken, async (req, res) => {
       const counts = await Promise.all(
         limited.map(async (sf) => {
           const query = ensureQueryV1(sf.queryJson);
-          const effectiveWorkspaceIds =
-            Array.isArray(query.workspaceIds) && query.workspaceIds.length ? query.workspaceIds : null;
-          const where = buildActivitySearchWhere({
-            effectiveWorkspaceIds,
-            q: typeof query.q === 'string' ? query.q.trim() : '',
-            assigneeIds: Array.isArray(query.assigneeIds) ? query.assigneeIds : [],
-            reporterIds: Array.isArray(query.reporterIds) ? query.reporterIds : [],
-            typeKeys: Array.isArray(query.typeKeys) ? query.typeKeys : [],
-            statusKeys: Array.isArray(query.statusKeys) ? query.statusKeys : [],
-          });
+          const where = await buildWhereFromSavedFilterQuery(query, userId, globalRole);
           const count = await prisma.activity.count({ where });
           return { ...sf, updatedAt: sf.updatedAt.toISOString(), resultCount: count };
         }),

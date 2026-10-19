@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { findUserByEmail } from '../user-email-lookup.js';
 import { isSystemNotificationEmailEnabled } from '../../notifications/notification-policy.service.js';
 import { sendUserActivatedEmail } from '../../../platform/email/email.service.js';
 
@@ -68,9 +70,7 @@ router.post('/register', async (req, res) => {
     }
 
     // Check if user already exists
-    const existing = await prisma.user.findUnique({
-      where: { email },
-    });
+    const existing = await findUserByEmail(email);
 
     if (existing) {
       return res.status(409).json({ success: false, message: 'User with this email already exists' });
@@ -90,29 +90,6 @@ router.post('/register', async (req, res) => {
 
     const defaultTimezone = settings?.defaultTimezone || 'UTC';
 
-    // Create user with emailVerified: false - requires email confirmation
-    const user = await prisma.user.create({
-      data: {
-        email,
-        fullName: fullName.trim(),
-        timezone: defaultTimezone,
-        password: hashedPassword,
-        emailVerified: false,
-        globalRole: 'USER',
-      },
-    });
-
-    // Create directory account
-    await prisma.userDirectoryAccount.create({
-      data: {
-        userId: user.id,
-        directoryId: localDir.id,
-        username: email,
-        isActive: true,
-      },
-    });
-
-    // Get token TTL and SMTP settings for activation email
     const emailSettings = await prisma.instanceSettings.findUnique({
       where: { id: 'INSTANCE' },
       select: { passwordTokenTTLHours: true, smtpEnabled: true },
@@ -123,15 +100,39 @@ router.post('/register', async (req, res) => {
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
-    // Create activation token
-    await prisma.passwordToken.create({
-      data: {
-        userId: user.id,
-        token: activationToken,
-        purpose: 'ACCOUNT_ACTIVATION',
-        expiresAt,
-        used: false,
-      },
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email,
+          fullName: fullName.trim(),
+          timezone: defaultTimezone,
+          password: hashedPassword,
+          emailVerified: false,
+          origin: 'SELF_REGISTERED',
+          globalRole: 'USER',
+        },
+      });
+
+      await tx.userDirectoryAccount.create({
+        data: {
+          userId: created.id,
+          directoryId: localDir.id,
+          username: email,
+          isActive: true,
+        },
+      });
+
+      await tx.passwordToken.create({
+        data: {
+          userId: created.id,
+          token: activationToken,
+          purpose: 'ACCOUNT_ACTIVATION',
+          expiresAt,
+          used: false,
+        },
+      });
+
+      return created;
     });
 
     // Send activation email if SMTP is enabled
@@ -150,6 +151,11 @@ router.post('/register', async (req, res) => {
 
     console.log(`[AUTH] User self-registered (pending email verification): ${email}`);
 
+    const { emitPlatformUserRegistered } = await import(
+      '../../../platform/events/platform-product-event-emitters.js'
+    );
+    await prisma.$transaction((tx) => emitPlatformUserRegistered(tx, { userId: user.id }));
+
     return res.json({
       success: true,
       message: 'Registration successful. Please check your email to confirm your account.',
@@ -157,6 +163,27 @@ router.post('/register', async (req, res) => {
     });
   } catch (error) {
     console.error('Register error:', error);
+
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === 'P2002') {
+        const target = error.meta?.target;
+        const fields = Array.isArray(target) ? target : [];
+        if (fields.includes('username') || fields.includes('directoryId')) {
+          return res.status(409).json({
+            success: false,
+            message:
+              'This email cannot be registered yet because a previous account still holds the login name. Try again shortly or contact your administrator.',
+            code: 'DIRECTORY_USERNAME_RESERVED',
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          message: 'User with this email already exists',
+          code: 'EMAIL_ALREADY_EXISTS',
+        });
+      }
+    }
+
     res.status(500).json({
       success: false,
       message: 'Internal server error',
@@ -254,7 +281,9 @@ router.post('/activate', async (req, res) => {
         postActivateSettings?.smtpEnabled &&
         isSystemNotificationEmailEnabled(postActivateSettings.notificationPolicy, 'USER_ACTIVATED')
       ) {
-        await sendUserActivatedEmail(user.email, user.fullName || user.email);
+        if (user.email) {
+          await sendUserActivatedEmail(user.email, user.fullName || user.email);
+        }
         console.log(`[AUTH] USER_ACTIVATED email sent to ${user.email}`);
       }
     } catch (activatedEmailErr) {
@@ -330,9 +359,7 @@ router.post('/forgot-password', async (req, res) => {
     }
 
     // Find user by email
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const user = await findUserByEmail(normalizedEmail);
 
     // Always return success to prevent email enumeration
     if (!user) {

@@ -28,4 +28,9 @@ if [ -n "${DATABASE_URL}" ]; then
   done
 fi
 
+if [ -n "${DATABASE_URL}" ]; then
+  echo "[entrypoint] Running reference catalogue seeds..."
+  node --input-type=module -e "import('./dist/platform/setup/bootstrap-runner.js').then(m => m.runReferenceSeeds()).then(() => console.log('[entrypoint] Reference seeds done')).catch((err) => { console.error('[entrypoint] Reference seeds failed:', err); process.exit(1); });"
+fi
+
 exec node dist/server.js

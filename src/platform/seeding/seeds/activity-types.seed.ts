@@ -14,6 +14,7 @@ const defaultActivityTypes = [
   { key: 'TASK', name: 'Task', description: 'Generic task', icon: 'CheckSquare', color: '#6366F1' },
   { key: 'BUG', name: 'Bug', description: 'Software bug', icon: 'Bug', color: '#EF4444' },
   { key: 'SUB_TASK', name: 'Sub-task', description: 'Subtask of another item', icon: 'ListTree', color: '#6B7280' },
+  { key: 'AGENT_TASK', name: 'Agent Task', description: 'Work performed by a MOBA agent worker', icon: 'CheckCircle', color: '#000000' },
   
   // Service Desk types
   { key: 'INCIDENT', name: 'Incident', description: 'Service incident', icon: 'AlertTriangle', color: '#EF4444' },
@@ -26,7 +27,7 @@ const defaultActivityTypes = [
   { key: 'DELIVERABLE', name: 'Deliverable', description: 'Project deliverable', icon: 'Package', color: '#111827' },
   { key: 'ACTION', name: 'Action', description: 'Action item', icon: 'BookmarkCheck', color: '#3B82F6' },
   { key: 'RISK', name: 'Risk', description: 'Project risk', icon: 'OctagonAlert', color: '#F97316' },
-  { key: 'MILESTONE', name: 'Milestone', description: 'Project milestone', icon: 'MapPinCheckInside', color: '#1E3A8A' },
+  { key: 'PHASE', name: 'Phase', description: 'Project phase', icon: 'MapPinCheckInside', color: '#1E3A8A' },
 ];
 
 export async function seedActivityTypes() {

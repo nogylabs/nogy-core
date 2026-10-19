@@ -3,6 +3,7 @@ import authRouter from '../../domains/identity/http/auth.routes.js';
 import workspacesRouter from '../../domains/workspaces/http/workspaces.routes.js';
 import activitiesRouter from '../../domains/activities/http/activities.routes.js';
 import boardsRouter from '../../domains/boards/http/boards.routes.js';
+import sprintsRouter from '../../domains/boards/http/sprints.routes.js';
 import workspaceSettingsRouter from '../../domains/workspaces/http/workspace-settings.routes.js';
 import systemRouter from '../../domains/identity/http/system.routes.js';
 import activityTypesRouter from '../../domains/activity-types/http/activity-types.routes.js';
@@ -22,21 +23,23 @@ import homeRouter from '../../domains/home/http/home.routes.js';
 import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
 import userPreferencesRouter from '../../domains/identity/http/user-preferences.routes.js';
 import searchRouter from '../../domains/search/http/search.routes.js';
+import globalSearchRouter from '../../domains/search/http/global-search.routes.js';
 import savedFiltersRouter from '../../domains/filters/http/saved-filters.routes.js';
 import favoritesRouter from '../../domains/bookmarks/http/favorites.routes.js';
 import onboardingRouter from '../../domains/onboarding/http/onboarding.routes.js';
 import setupRouter from '../../domains/setup/http/setup.routes.js';
-import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
+import wikiRouter from '../../domains/wiki/http/wiki.routes.js';
+import mcpRouter from '../../domains/integrations/http/mcp.routes.js';
+import platformEventsRouter from '../../domains/platform-events/http/platform-events.routes.js';
+import challengesAdminRouter from '../../domains/challenge/http/challenges-admin.routes.js';
+import challengesParticipantRouter from '../../domains/challenge/http/challenges-participant.routes.js';
+import relationshipsRouter from '../../domains/relationships/http/relationships.routes.js';
+import { getHealthPayload } from '../../platform/setup/setup-health.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', async (_req, res) => {
     try {
-      const status = await getSetupStatus();
-      res.json({
-        status: 'ok',
-        setupState: status.state,
-        loginEnabled: status.loginEnabled,
-      });
+      res.json(await getHealthPayload());
     } catch {
       res.json({ status: 'ok', setupState: 'UNCONFIGURED', loginEnabled: false });
     }
@@ -48,11 +51,18 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/home', homeRouter);
   app.use('/api/my-work', myWorkRouter);
   app.use('/api/workspaces', workspacesRouter);
+  app.use('/api/wiki', wikiRouter);
+  if (process.env.MCP_CORE_ROUTES_ENABLED === 'true') {
+    app.use('/api/mcp', mcpRouter);
+  }
   app.use('/api', activityCommentsRouter);
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
+  app.use('/api/relationships', relationshipsRouter);
   app.use('/api/boards', boardsRouter);
+  app.use('/api/sprints', sprintsRouter);
   app.use('/api/search', searchRouter);
+  app.use('/api/global-search', globalSearchRouter);
   app.use('/api/saved-filters', savedFiltersRouter);
   app.use('/api/favorites', favoritesRouter);
 
@@ -71,4 +81,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/system', systemRouter);
   app.use('/api/access-requests', accessRequestsRouter);
   app.use('/api/users', userPreferencesRouter);
+  app.use('/api/platform-events', platformEventsRouter);
+  app.use('/api/admin/challenges', challengesAdminRouter);
+  app.use('/api/challenges', challengesParticipantRouter);
 }

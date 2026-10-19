@@ -5,15 +5,18 @@ import { seedActivityTypes } from '../seeding/seeds/activity-types.seed.js';
 import { seedActivityStatuses } from '../seeding/seeds/activity-statuses.seed.js';
 import { seedSystemFields } from '../seeding/seeds/system-fields.seed.js';
 import { seedCustomFields } from '../seeding/seeds/custom-fields.seed.js';
+import { seedPriorityScheme } from '../seeding/seeds/priority-scheme.seed.js';
 import { seedFieldSchemes } from '../seeding/seeds/field-schemes.seed.js';
 import { seedActivityFlows } from '../seeding/seeds/activity-flows.seed.js';
 import { seedActivityTypeSchemes } from '../seeding/seeds/activity-type-schemes.seed.js';
 import { seedActivityFlowSchemas } from '../seeding/seeds/activity-flow-schemas.seed.js';
 import { seedScreens } from '../seeding/seeds/screens.seed.js';
 import { seedScreenSchemes } from '../seeding/seeds/screen-schemes.seed.js';
+import { ensureMobaAgentTaskReferenceData } from '../seeding/seeds/moba-agent-task.seed.js';
 import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.seed.js';
 import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 import { ensureOnboardingDeskWorkspace } from '../bootstrap/provision-onboarding-desk-workspace.js';
+import { seedDefaultSavedFilters } from '../../domains/filters/seeds/default-saved-filters.seed.js';
 import type { SetupBootstrapPhase } from './setup-lifecycle.js';
 
 export type SetupAdminInput = {
@@ -34,6 +37,7 @@ export async function runReferenceSeeds(): Promise<void> {
   await seedActivityStatuses();
   await seedSystemFields();
   await seedCustomFields();
+  await seedPriorityScheme();
   currentBootstrapPhase = 'creating_templates';
   await seedFieldSchemes();
   await seedActivityFlows();
@@ -42,12 +46,14 @@ export async function runReferenceSeeds(): Promise<void> {
   await seedActivityFlowSchemas();
   await seedScreens();
   await seedScreenSchemes();
+  await ensureMobaAgentTaskReferenceData();
 }
 
 export async function bootstrapWarmInstance(client: PrismaClient = prisma): Promise<void> {
   await seedPermissionsCatalog();
   await ensureDefaultMatricesForAllWorkspaces();
   await ensureOnboardingDeskWorkspace();
+  await seedDefaultSavedFilters();
 }
 
 export async function bootstrapColdInstance(
@@ -93,7 +99,7 @@ export async function bootstrapColdInstance(
   const email = admin.email.trim().toLowerCase();
   const hashedPassword = await bcrypt.hash(admin.password, 10);
 
-  const existingAdmin = await client.user.findUnique({ where: { email } });
+  const existingAdmin = await client.user.findFirst({ where: { email } });
   let adminUserId: string;
   if (existingAdmin) {
     adminUserId = existingAdmin.id;
@@ -105,6 +111,8 @@ export async function bootstrapColdInstance(
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
         isAccountEnabled: true,
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
   } else {
@@ -116,6 +124,8 @@ export async function bootstrapColdInstance(
         emailVerified: true,
         globalRole: 'SYSTEM_ADMIN',
         isAccountEnabled: true,
+        origin: 'SYSTEM',
+        lifecycleStatus: 'ACTIVE',
       },
     });
     adminUserId = adminUser.id;
@@ -140,6 +150,7 @@ export async function bootstrapColdInstance(
   currentBootstrapPhase = 'creating_onboarding_tasks';
   await ensureOnboardingDeskWorkspace(adminUserId);
   await ensureDefaultMatricesForAllWorkspaces();
+  await seedDefaultSavedFilters();
 
   await client.instanceSettings.update({
     where: { id: 'INSTANCE' },
@@ -148,6 +159,12 @@ export async function bootstrapColdInstance(
       setupCompletedAt: new Date(),
     },
   });
+
+  const { invalidateSetupStatusCache, setSteadyHealthSnapshot } = await import(
+    './setup-status-cache.js'
+  );
+  invalidateSetupStatusCache();
+  setSteadyHealthSnapshot('INITIALIZED', true);
 
   currentBootstrapPhase = null;
 }

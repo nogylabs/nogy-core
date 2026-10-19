@@ -8,6 +8,8 @@ erDiagram
   USER ||--o{ ACTIVITY : "reported by"
   USER ||--o{ ACTIVITY : "assigned to"
   ACTIVITY ||--o{ ACTIVITY : "children"
+  ACTIVITY ||--o{ SPRINT_ACTIVITY : "sprint membership (NG-501)"
+  ACTIVITY o|..o{ ENTITY_RELATIONSHIP : "traceability source/target (NG-719 / NGF-062)"
   ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
@@ -16,10 +18,24 @@ erDiagram
   USER ||--o{ STORED_FILE : "uploaded files"
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has field values"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "defines value type"
+  %% NG-402-P2: core priority property (not ActivityFieldValue for PRIORITY type)
+  PRIORITY_OPTION ||--o{ ACTIVITY : "priorityOptionId"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "selected options"
   FIELD_OPTION ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "options"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_USER_VALUE : "selected users"
   USER ||--o{ ACTIVITY_FIELD_USER_VALUE : "users"
+
+  SPRINT_ACTIVITY {
+    string id
+    string sprintId
+    string activityId
+    boolean committedAtStart
+    boolean addedAfterStart
+    datetime addedAt
+    datetime removedAt
+    datetime completedAt
+    float storyPointsSnapshot
+  }
 
   %% Core entity (detailed)
   ACTIVITY {
@@ -53,10 +69,18 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% FK -> PRIORITY_OPTION.id (nullable) — NG-402-P2 effective scheme default when omitted on create
+    string priorityOptionId
+    %% NG-722: create-only external idempotency metadata
+    string externalSource
+    string externalRequestId
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
     string onboardingSource
+    %% NG-715 archive lifecycle
+    datetime archivedAt
+    string archivedByUserId
     datetime createdAt
     datetime updatedAt
   }
@@ -126,3 +150,8 @@ erDiagram
   FIELD_OPTION {}
   ACTIVITY_FIELD_OPTION_VALUE {}
   ACTIVITY_FIELD_USER_VALUE {}
+  PRIORITY_OPTION {}
+  PRIORITY_SCHEME {}
+  ENTITY_RELATIONSHIP {}
+  WIKI_PAGE {}
+  WHITEBOARD {}

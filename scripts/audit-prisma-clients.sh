@@ -1,32 +1,35 @@
 #!/usr/bin/env bash
-# NG-508: fail when a PrismaClient is constructed outside the shared persistence/setup entry points.
+# NG-508 — fail if new PrismaClient() appears outside allow-list.
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
-allowed=(
-  "src/platform/persistence/prisma.ts"
-  "src/platform/setup/prisma-for-url.ts"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+ALLOW=(
+  'src/platform/persistence/prisma.ts'
+  'src/platform/setup/prisma-for-url.ts'
+  'src/platform/persistence/migrations/migrate-screen-field-scheme.js'
 )
 
-violations=()
-while IFS= read -r file; do
-  relative="${file#"$root"/}"
-  allowed_file=0
-  for candidate in "${allowed[@]}"; do
-    if [[ "$relative" == "$candidate" ]]; then
-      allowed_file=1
+FAIL=0
+while IFS= read -r f; do
+  [[ -z "$f" ]] && continue
+  ok=0
+  for a in "${ALLOW[@]}"; do
+    if [[ "$f" == "$a" ]]; then
+      ok=1
       break
     fi
   done
-  if [[ "$allowed_file" -eq 0 ]]; then
-    violations+=("$relative")
+  if [[ "$ok" -eq 0 ]]; then
+    echo "NG-508 audit: disallowed new PrismaClient() in $f"
+    FAIL=1
   fi
-done < <(grep -RIl --include='*.ts' --exclude-dir=node_modules --exclude-dir=dist 'new PrismaClient(' "$root/src" || true)
+done < <(rg -l 'new PrismaClient\(' --glob '*.ts' --glob '*.js' src 2>/dev/null || true)
 
-if [[ "${#violations[@]}" -gt 0 ]]; then
-  echo "Stray PrismaClient construction:"
-  printf '  %s\n' "${violations[@]}"
+if [[ "$FAIL" -ne 0 ]]; then
+  echo "Allow-list: ${ALLOW[*]}"
   exit 1
 fi
 
-echo "PrismaClient audit passed"
+echo "NG-508 audit: PrismaClient allow-list OK"

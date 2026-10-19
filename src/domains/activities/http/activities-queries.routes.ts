@@ -1,11 +1,15 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-scheme.service.js';
+import { getActivitySprintFieldContext } from '../services/activity-sprint-field.service.js';
+import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 
 const router = Router();
 
@@ -60,6 +64,69 @@ router.get('/:id/status-history', authenticateToken, async (req, res) => {
   } catch (error: any) {
     console.error('Get activity status history error:', error);
     res.status(500).json({ error: 'Failed to fetch activity status history' });
+  }
+});
+
+// GET /api/activities/:id/child-type-options — allowed child activity types (NG-402-P1)
+router.get('/:id/child-type-options', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const parent = await prisma.activity.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        activityTypeId: true,
+        workspace: { select: { activityTypeSchemeId: true } },
+      },
+    });
+    if (!parent) return res.status(404).json({ error: 'Activity not found' });
+    if (!parent.workspace.activityTypeSchemeId) {
+      return res.status(400).json({ error: 'Workspace has no activity type scheme configured' });
+    }
+
+    const parentAssignment = await prisma.activityTypeSchemeAssignment.findFirst({
+      where: {
+        typeId: parent.activityTypeId,
+        schemeLevel: { schemeId: parent.workspace.activityTypeSchemeId },
+      },
+      include: { schemeLevel: true },
+    });
+    if (!parentAssignment) {
+      return res.status(400).json({ error: 'Parent activity type not available in this workspace scheme' });
+    }
+
+    const childLevel = parentAssignment.schemeLevel.level - 1;
+    if (childLevel < 0) {
+      return res.json({ items: [], defaultTypeId: null });
+    }
+
+    const assignments = await prisma.activityTypeSchemeAssignment.findMany({
+      where: {
+        schemeLevel: {
+          schemeId: parent.workspace.activityTypeSchemeId,
+          level: childLevel,
+        },
+      },
+      orderBy: { orderIndex: 'asc' },
+      include: {
+        type: { select: { id: true, key: true, name: true, icon: true, color: true } },
+      },
+    });
+
+    const items = assignments.map((a) => ({
+      id: a.type.id,
+      key: a.type.key,
+      name: a.type.name,
+      icon: a.type.icon,
+      color: a.type.color,
+    }));
+    return res.json({
+      items,
+      defaultTypeId: items[0]?.id ?? null,
+    });
+  } catch (error) {
+    console.error('Get child type options error:', error);
+    res.status(500).json({ error: 'Failed to fetch child type options' });
   }
 });
 
@@ -202,6 +269,27 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
   }
 });
 
+// GET /api/activities/:id/type-change-preview — NG-401 flow/status pick before type change
+router.get('/:id/type-change-preview', authenticateToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const targetActivityTypeId =
+      typeof req.query.targetActivityTypeId === 'string' ? req.query.targetActivityTypeId : '';
+    if (!targetActivityTypeId) {
+      return res.status(400).json({ error: 'targetActivityTypeId query parameter is required' });
+    }
+
+    const preview = await buildTypeChangePreview(id, targetActivityTypeId);
+    if ('error' in preview && 'status' in preview) {
+      return res.status(preview.status).json({ error: preview.error });
+    }
+    res.json(preview);
+  } catch (error) {
+    console.error('Type change preview error:', error);
+    res.status(500).json({ error: 'Failed to build type change preview' });
+  }
+});
+
 // GET /api/activities/:id/parent-candidates - get allowed parent candidates (one level above) within workspace
 // IMPORTANT: This route MUST be defined before /:identifier route
 router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
@@ -238,7 +326,6 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
     }
     const parentLevel = childLevel + 1;
     const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
-    if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
 
     const textFilter =
       q.length > 0
@@ -250,6 +337,56 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
             ],
           }
         : {};
+
+    const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
+
+    if (allowedParentTypeIds.length === 0) {
+      const { loadSchemeLevelProfile, resolvePortfolioBridgeLevels } = await import(
+        '../services/cross-workspace-parent.validation.js'
+      );
+      const childProfile = await loadSchemeLevelProfile(activity.workspace.activityTypeSchemeId);
+      if (childProfile && childLevel === childProfile.maxLevel) {
+        const bridge = await resolvePortfolioBridgeLevels(activity.workspaceId);
+        if (bridge) {
+          const portfolioWs = await prisma.workspace.findUnique({
+            where: { id: bridge.portfolioId },
+            select: { activityTypeSchemeId: true },
+          });
+          const portfolioProfile = await loadSchemeLevelProfile(portfolioWs?.activityTypeSchemeId ?? null);
+          if (portfolioProfile) {
+            const portfolioTypeRows = await prisma.activityTypeSchemeAssignment.findMany({
+              where: {
+                schemeLevel: { schemeId: portfolioProfile.schemeId, level: portfolioProfile.minLevel },
+              },
+              select: { typeId: true },
+            });
+            const crossTypeIds = portfolioTypeRows.map((t) => t.typeId);
+            if (crossTypeIds.length) {
+              const crossItems = await prisma.activity.findMany({
+                where: {
+                  workspaceId: bridge.portfolioId,
+                  activityTypeId: { in: crossTypeIds },
+                  ...textFilter,
+                },
+                select: {
+                  id: true,
+                  key: true,
+                  summary: true,
+                  updatedAt: true,
+                  activityType: { select: { key: true, name: true, icon: true, color: true } },
+                },
+                orderBy: { updatedAt: 'desc' },
+                take,
+              });
+              return res.json({
+                items: crossItems.map((r) => ({ ...r, crossWorkspaceParent: true })),
+              });
+            }
+          }
+        }
+      }
+      return res.json({ items: [] });
+    }
 
     const baseWhere: any = {
       workspaceId: activity.workspaceId,
@@ -353,6 +490,9 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             activityTypeSchemeId: true,
           },
         },
+        priorityOption: {
+          select: { id: true, key: true, name: true, color: true, weight: true },
+        },
         fieldValues: {
           include: {
             field: {
@@ -394,7 +534,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             activityType: { select: { key: true, name: true, icon: true, color: true } },
             assignee: { select: { id: true, email: true, fullName: true } },
             reporter: { select: { id: true, email: true, fullName: true } },
-            currentStatus: { select: { key: true, name: true, color: true, category: true } },
+            currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+            priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
           },
           orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
         },
@@ -438,13 +579,13 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               fullName: true,
             },
           },
-        creator: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
+          creator: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+            },
           },
-        },
           workspace: {
             select: {
               id: true,
@@ -452,6 +593,9 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               screenSchemeId: true,
               activityTypeSchemeId: true,
             },
+          },
+          priorityOption: {
+            select: { id: true, key: true, name: true, color: true, weight: true },
           },
           fieldValues: {
             include: {
@@ -490,11 +634,13 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               key: true,
               summary: true,
+              workspaceId: true,
               updatedAt: true,
               activityType: { select: { key: true, name: true, icon: true, color: true } },
               assignee: { select: { id: true, email: true, fullName: true } },
               reporter: { select: { id: true, email: true, fullName: true } },
-              currentStatus: { select: { key: true, name: true, color: true, category: true } },
+              currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
+              priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
             },
             orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
           },
@@ -523,6 +669,21 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       const allowed = await can(actorId, globalRole, workspaceId, 'VIEW_ACTIVITIES');
       if (!allowed) {
         return res.status(403).json({ success: false, message: 'Access denied' });
+      }
+    }
+
+    if ((activity as { archivedAt?: Date | null }).archivedAt) {
+      const canViewArchive =
+        isSystemAdmin(globalRole) ||
+        isAdmin(globalRole) ||
+        (await can(actorId, globalRole, workspaceId, 'VIEW_ARCHIVE'));
+      if (!canViewArchive) {
+        return res.json({
+          restricted: true,
+          archived: true,
+          key: activity.key,
+          workspaceId: activity.workspace.id,
+        });
       }
     }
 
@@ -646,19 +807,53 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       existingFieldValues.set(fv.field.id, value);
     });
 
-    const fields = screenFields.map((field) => ({
-      fieldId: field.fieldId,
-      fieldName: field.fieldName,
-      fieldKey: field.fieldKey,
-      value: existingFieldValues.get(field.fieldId) || null,
-      isEditable: field.isEditable !== undefined ? Boolean(field.isEditable) : !field.isSystem,
-      isSystem: field.isSystem,
-      fieldType: field.fieldType,
-      required: field.required,
-      options: field.options,
-      settings: field.settings,
-      uiHint: field.uiHint,
-    }));
+    const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
+
+    const fields = screenFields.map((field) => {
+      const isPriority = field.fieldKey === 'PRIORITY' || field.fieldType === 'PRIORITY';
+      let value = existingFieldValues.get(field.fieldId) || null;
+      if (isPriority) {
+        value = (activity as any).priorityOptionId ?? value;
+      }
+      return {
+        fieldId: field.fieldId,
+        fieldName: field.fieldName,
+        fieldKey: field.fieldKey,
+        value,
+        isEditable: field.isEditable !== undefined ? Boolean(field.isEditable) : !field.isSystem,
+        isSystem: field.isSystem,
+        fieldType: isPriority ? 'PRIORITY' : field.fieldType,
+        required: field.required,
+        options: isPriority ? prioritySchemeOptions : field.options,
+        settings: field.settings,
+        uiHint: field.uiHint,
+      };
+    });
+
+    const sprintFieldIdx = fields.findIndex(
+      (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',
+    );
+    if (sprintFieldIdx >= 0) {
+      try {
+        const sprintContext = await getActivitySprintFieldContext(activity.id);
+        fields[sprintFieldIdx] = {
+          ...fields[sprintFieldIdx],
+          value: sprintContext,
+          isEditable: true,
+        };
+      } catch (err) {
+        if (!(err instanceof SprintServiceError && err.statusCode === 404)) {
+          throw err;
+        }
+      }
+    }
+
+    for (let i = 0; i < fields.length; i++) {
+      const key = fields[i].fieldKey;
+      if (key === 'FIX_VERSION' || key === 'COMPONENT') {
+        fields[i] = { ...fields[i], isEditable: false };
+      }
+    }
 
     // Inject Parent value (from Activity.parent relationship) into the PARENT system field if present on screen.
     const parentFieldIdx = fields.findIndex((f: any) => f.fieldKey === 'PARENT');
@@ -733,8 +928,12 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       dueDate: activity.dueDate,
       completedAt: activity.completedAt,
       tags: activity.tags,
+      priorityOptionId: (activity as any).priorityOptionId ?? null,
+      priorityOption: (activity as any).priorityOption ?? null,
       createdAt: activity.createdAt,
       updatedAt: activity.updatedAt,
+      archivedAt: (activity as any).archivedAt ?? null,
+      archivedByUserId: (activity as any).archivedByUserId ?? null,
     };
 
     res.json(result);

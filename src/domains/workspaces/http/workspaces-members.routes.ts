@@ -10,6 +10,11 @@ import {
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  fanOutPortfolioMembersAsGuestOnChildren,
+  revokeSyncedGuestsForPortfolioMember,
+  shouldSyncMembershipRole,
+} from '../services/workspace-membership-sync.service.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../../identity/user-avatar-enrichment.service.js';
 
 const router = Router();
@@ -157,7 +162,7 @@ router.get('/:id/members', async (req: any, res) => {
     ];
     const avatarByUserId = await loadAvatarMetaByUserIds([...new Set(memberUserIds)]);
 
-    const enrichMemberRow = (row: { userId: string; email: string; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
+    const enrichMemberRow = (row: { userId: string; email: string | null; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
       const lite = toUserLiteDto({ id: row.userId, email: row.email, fullName: row.fullName }, avatarByUserId);
       return {
         ...row,
@@ -203,6 +208,122 @@ router.get('/:id/members', async (req: any, res) => {
   }
 });
 
+async function loadAssignableRoleFlags(workspaceId: string): Promise<Map<WorkspaceRole, boolean>> {
+  const defaults: Record<WorkspaceRole, boolean> = {
+    GUEST: false,
+    MEMBER: true,
+    MANAGER: true,
+  };
+
+  const perm = await prisma.permission.findUnique({
+    where: { code: 'ASSIGNABLE_USER' },
+    select: { id: true },
+  });
+  if (!perm) {
+    return new Map(Object.entries(defaults) as [WorkspaceRole, boolean][]);
+  }
+
+  const rows = await prisma.workspaceRolePermission.findMany({
+    where: {
+      workspaceId,
+      permissionId: perm.id,
+      role: { in: ['GUEST', 'MEMBER', 'MANAGER'] },
+    },
+    select: { role: true, enabled: true },
+  });
+
+  const flags = new Map<WorkspaceRole, boolean>();
+  for (const role of ['GUEST', 'MEMBER', 'MANAGER'] as const) {
+    const row = rows.find((r) => r.role === role);
+    flags.set(role, row?.enabled ?? defaults[role]);
+  }
+  return flags;
+}
+
+// GET /api/workspaces/:id/members/assignable
+router.get('/:id/members/assignable', async (req: any, res) => {
+  try {
+    const workspaceId = req.params.id;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    await assertWorkspaceReadable(userId, globalRole, workspaceId);
+
+    const ws = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        id: true,
+        ownerUserId: true,
+        owner: { select: { id: true, email: true, fullName: true } },
+        memberships: {
+          where: { role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
+          select: {
+            userId: true,
+            role: true,
+            user: { select: { id: true, email: true, fullName: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!ws) {
+      return res.status(404).json({ success: false, message: 'Workspace not found' });
+    }
+
+    const roleFlags = await loadAssignableRoleFlags(workspaceId);
+    const users: Array<{
+      id: string;
+      email: string;
+      fullName: string | null;
+      role: WorkspaceRole | 'OWNER';
+      avatarFileId: string | null;
+      avatarVersion: string | null;
+      avatarUrl: string | null;
+    }> = [];
+    const seen = new Set<string>();
+
+    const avatarByUserId = await loadAvatarMetaByUserIds([
+      ws.owner.id,
+      ...ws.memberships.map((m) => m.user.id),
+    ]);
+
+    const pushUser = (
+      row: { id: string; email: string | null; fullName: string | null },
+      role: WorkspaceRole | 'OWNER',
+    ) => {
+      if (!row.id || seen.has(row.id)) return;
+      seen.add(row.id);
+      const lite = toUserLiteDto(
+        { id: row.id, email: row.email, fullName: row.fullName },
+        avatarByUserId,
+      );
+      users.push({
+        id: lite.id,
+        email: lite.email ?? '',
+        fullName: lite.fullName,
+        role,
+        avatarFileId: lite.avatarFileId,
+        avatarVersion: lite.avatarVersion,
+        avatarUrl: lite.avatarUrl,
+      });
+    };
+
+    pushUser(ws.owner, 'OWNER');
+
+    for (const membership of ws.memberships) {
+      if (membership.userId === ws.ownerUserId) continue;
+      if (!roleFlags.get(membership.role)) continue;
+      pushUser(membership.user, membership.role);
+    }
+
+    return res.json({ users });
+  } catch (err) {
+    if (sendAuthzError(res, err)) return;
+    console.error('List assignable members error:', err);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // GET /api/workspaces/:id/members/directory-search?q=&take=
 router.get('/:id/members/directory-search', async (req: any, res) => {
   try {
@@ -235,15 +356,17 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
         q.length < 1
           ? {
               id: { notIn: excludedIds },
+              lifecycleStatus: 'ACTIVE',
             }
           : {
               id: { notIn: excludedIds },
+              lifecycleStatus: 'ACTIVE',
               OR: [
                 { email: { contains: q, mode: 'insensitive' } },
                 { fullName: { contains: q, mode: 'insensitive' } },
               ],
             },
-      select: { id: true, email: true, fullName: true },
+      select: { id: true, email: true, fullName: true, lifecycleStatus: true },
       orderBy: { email: 'asc' },
       take,
     });
@@ -345,7 +468,7 @@ router.get('/:id/ownership/transfer-candidates', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
-    const byId = new Map<string, { id: string; email: string; fullName: string | null }>();
+    const byId = new Map<string, { id: string; email: string | null; fullName: string | null }>();
 
     for (const m of ws.memberships) {
       if (m.userId === ws.ownerUserId) continue;
@@ -369,7 +492,7 @@ router.get('/:id/ownership/transfer-candidates', async (req: any, res) => {
     if (q.length > 0) {
       users = users.filter(
         (u) =>
-          u.email.toLowerCase().includes(q) ||
+          (u.email?.toLowerCase().includes(q) ?? false) ||
           (u.fullName && u.fullName.toLowerCase().includes(q)),
       );
     }
@@ -438,6 +561,16 @@ router.post('/:id/members', async (req: any, res) => {
         return res.status(409).json({ success: false, message: 'User is already a member of this workspace' });
       }
       throw e;
+    }
+
+    if (shouldSyncMembershipRole(desiredRole)) {
+      const portfolio = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { type: true },
+      });
+      if (portfolio?.type === 'PORTFOLIO') {
+        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, [newMemberId], actorId);
+      }
     }
 
     return res.status(201).json({ success: true });
@@ -518,6 +651,16 @@ router.post('/:id/members/batch', async (req: any, res) => {
         }
       }
     });
+
+    if (shouldSyncMembershipRole(desiredRole)) {
+      const portfolio = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { type: true },
+      });
+      if (portfolio?.type === 'PORTFOLIO') {
+        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, ids, actorId);
+      }
+    }
 
     return res.status(201).json({ success: true, created, skipped });
   } catch (err) {
@@ -626,6 +769,14 @@ router.delete('/:id/members/:userId', async (req: any, res) => {
     });
     if (del === 0) {
       return res.status(404).json({ success: false, message: 'Membership not found' });
+    }
+
+    const portfolio = await prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: { type: true },
+    });
+    if (portfolio?.type === 'PORTFOLIO') {
+      await revokeSyncedGuestsForPortfolioMember(workspaceId, targetUserId);
     }
 
     return res.json({ success: true });

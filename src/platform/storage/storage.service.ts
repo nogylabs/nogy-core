@@ -1,4 +1,20 @@
 import { Readable } from 'stream';
+import {
+  createActivityAttachmentStorageKey,
+  createPartitionedStorageKey,
+  createUserAvatarStorageKey,
+  createWikiAttachmentStorageKey,
+} from './storage-keys.js';
+
+export {
+  createActivityAttachmentStorageKey,
+  createPartitionedStorageKey,
+  createUserAvatarStorageKey,
+  createWikiAttachmentStorageKey,
+  createStorageKeyForDomain,
+  STORAGE_DOMAIN_PREFIXES,
+} from './storage-keys.js';
+export type { StorageDomain } from './storage-keys.js';
 
 export interface StorageAdapter {
   putObject(key: string, data: Buffer | string, contentType?: string): Promise<string>;
@@ -35,46 +51,26 @@ export function getStorageAdapter(): StorageAdapter {
   return activeAdapter;
 }
 
-/** Legacy activity-style partitioned keys (`aa/bb/{uuid}`). */
+/** Legacy root-relative partitioned keys (`aa/bb/{uuid}`). */
 const LEGACY_PARTITIONED_KEY = /^[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
-/** User avatars: no hashed fanout — see NG-110 / `.cursor/rules/backend/storage-topology.mdc`. */
+/** Read-only: pre-NG-511 personal avatar blobs (not in canonical topology). */
 const PERSONAL_AVATAR_KEY =
   /^personal\/avatars\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9-]{8,}\.(webp|png|jpg|jpeg|gif|bin)$/i;
 
-/** Future: activity blobs under domain prefix + partition. */
 const ACTIVITIES_ATTACHMENT_KEY =
   /^activities\/attachments\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
-export function createPartitionedStorageKey(fileId: string): string {
-  const normalized = fileId.trim().toLowerCase();
-  if (normalized.length < 4) {
-    throw new Error('fileId must be at least 4 characters');
-  }
+/** Flat wiki attachments (NG-518). */
+const WIKI_ATTACHMENT_KEY =
+  /^wiki\/attachments\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
-  return `${normalized.slice(0, 2)}/${normalized.slice(2, 4)}/${normalized}`;
-}
+/** Nested wiki keys from NG-511 — read/delete only; DB may still reference these. */
+const WIKI_ATTACHMENT_KEY_LEGACY =
+  /^wiki\/attachments\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
-/** Activity attachments: domain prefix + hashed fanout — see NG-110 / `storage-topology.mdc`. */
-export function createActivityAttachmentStorageKey(fileId: string): string {
-  return `activities/attachments/${createPartitionedStorageKey(fileId)}`;
-}
-
-function extForAvatarMime(mimeType: string): string {
-  const m = (mimeType || '').toLowerCase();
-  if (m.includes('webp')) return 'webp';
-  if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
-  if (m.includes('png')) return 'png';
-  if (m.includes('gif')) return 'gif';
-  return 'bin';
-}
-
-/** `personal/avatars/{userId}/{storedFileId}.{ext}` — no `aa/bb/` fanout. */
-export function createPersonalAvatarStorageKey(userId: string, fileId: string, mimeType: string): string {
-  const uid = userId.trim().toLowerCase();
-  const fid = fileId.trim().toLowerCase();
-  return `personal/avatars/${uid}/${fid}.${extForAvatarMime(mimeType)}`;
-}
+const USERS_AVATAR_KEY =
+  /^users\/avatars\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9-]{8,}\.(webp|png|jpg|jpeg|gif|bin)$/i;
 
 export function assertValidStorageKey(key: string): void {
   if (!key || typeof key !== 'string' || key.includes('..') || key.startsWith('/')) {
@@ -82,6 +78,9 @@ export function assertValidStorageKey(key: string): void {
   }
   if (LEGACY_PARTITIONED_KEY.test(key)) return;
   if (PERSONAL_AVATAR_KEY.test(key)) return;
+  if (USERS_AVATAR_KEY.test(key)) return;
   if (ACTIVITIES_ATTACHMENT_KEY.test(key)) return;
+  if (WIKI_ATTACHMENT_KEY.test(key)) return;
+  if (WIKI_ATTACHMENT_KEY_LEGACY.test(key)) return;
   throw new Error('Invalid storage key format');
 }

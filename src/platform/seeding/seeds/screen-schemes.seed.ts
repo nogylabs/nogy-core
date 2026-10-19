@@ -42,13 +42,44 @@ export async function seedScreenSchemes() {
     },
     {
       name: "DEFAULT: Portfolio Screen Scheme",
-      description: "Screen scheme for portfolio-level management",
+      description: "Legacy portfolio screen scheme",
       fieldScheme: "DEFAULT: Complete Field Scheme",
       typeScheme: "DEFAULT: Portfolio Type Scheme",
       mappings: [
         { activityTypeKey: "THEME", screenName: "DEFAULT: Portfolio Screen" },
         { activityTypeKey: "EPIC", screenName: "DEFAULT: Portfolio Screen" },
         { activityTypeKey: "INITIATIVE", screenName: "DEFAULT: Portfolio Screen" }
+      ]
+    },
+    {
+      name: "DEFAULT: Portfolio Full SAFe Screen Scheme",
+      description: "Full SAFe portfolio screens",
+      fieldScheme: "DEFAULT: Complete Field Scheme",
+      typeScheme: "DEFAULT: Portfolio Full SAFe Type Scheme",
+      mappings: [
+        { activityTypeKey: "THEME", screenName: "DEFAULT: Portfolio Screen" },
+        { activityTypeKey: "INITIATIVE", screenName: "DEFAULT: Portfolio Screen" },
+        { activityTypeKey: "EPIC", screenName: "DEFAULT: Portfolio Screen" }
+      ]
+    },
+    {
+      name: "DEFAULT: Portfolio Basic SAFe Screen Scheme",
+      description: "Basic SAFe portfolio screens",
+      fieldScheme: "DEFAULT: Complete Field Scheme",
+      typeScheme: "DEFAULT: Portfolio Basic SAFe Type Scheme",
+      mappings: [
+        { activityTypeKey: "INITIATIVE", screenName: "DEFAULT: Portfolio Screen" },
+        { activityTypeKey: "EPIC", screenName: "DEFAULT: Portfolio Screen" }
+      ]
+    },
+    {
+      name: "DEFAULT: Waterfall Portfolio Screen Scheme",
+      description: "Waterfall portfolio screens",
+      fieldScheme: "DEFAULT: Project Field Scheme",
+      typeScheme: "DEFAULT: Waterfall Portfolio Type Scheme",
+      mappings: [
+        { activityTypeKey: "PROJECT", screenName: "DEFAULT: Project Management Screen" },
+        { activityTypeKey: "PHASE", screenName: "DEFAULT: Project Management Screen" }
       ]
     },
     {
@@ -68,7 +99,7 @@ export async function seedScreenSchemes() {
       mappings: [
         { activityTypeKey: "PROJECT", screenName: "DEFAULT: Project Management Screen" },
         { activityTypeKey: "DELIVERABLE", screenName: "DEFAULT: Project Management Screen" },
-        { activityTypeKey: "MILESTONE", screenName: "DEFAULT: Project Management Screen" }
+        { activityTypeKey: "PHASE", screenName: "DEFAULT: Project Management Screen" }
       ]
     },
     {
@@ -93,7 +124,8 @@ export async function seedScreenSchemes() {
         { activityTypeKey: "STORY", screenName: "DEFAULT: Scrum Screen" },
         { activityTypeKey: "TASK", screenName: "DEFAULT: Kanban Screen" },
         { activityTypeKey: "BUG", screenName: "DEFAULT: Scrum Screen" },
-        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Software Generic Screen" }
+        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Software Generic Screen" },
+        { activityTypeKey: "AGENT_TASK", screenName: "DEFAULT: Software Generic Screen" }
       ]
     }
   ];

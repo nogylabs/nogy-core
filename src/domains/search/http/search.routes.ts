@@ -2,14 +2,14 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable, listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
-import { activityRowSelect } from '../shared/activity-row-select.js';
-import { cursorWhere, decodeCursor, encodeCursor } from '../shared/cursor.js';
-import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
+import { decodeCursor } from '../shared/cursor.js';
 import { enrichActivityCardMetadata } from '../shared/activity-card-metadata.js';
-import { clampPageSize, parseCsv, parseSort, parseStatusCategories } from '../shared/query-params.js';
+import { clampPageSize, parseCsv, parseDuePreset, parseOpenOnly, parseSort, parseStatusCategories } from '../shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
+import { runActivitySearchQuery } from '../services/run-activity-search-query.service.js';
+import { reindexWorkspaces } from '../services/search-document.service.js';
 import {
   collectReporterAssigneeIds,
   enrichActivityListRows,
@@ -95,7 +95,6 @@ router.get('/', authenticateToken, async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const pageSize = clampPageSize(req.query.pageSize, 50);
     const { sortBy, sortOrder } = parseSort(req.query.sort);
-    const cursor = decodeCursor(req.query.cursor);
 
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
@@ -104,6 +103,8 @@ router.get('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Invalid statusCategories' });
     }
     const typeKeys = parseCsv(req.query.typeKeys);
+    const duePreset = parseDuePreset(req.query.duePreset);
+    const openOnly = parseOpenOnly(req.query.openOnly);
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, userId);
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
@@ -120,7 +121,15 @@ router.get('/', authenticateToken, async (req, res) => {
       });
     }
 
-    const whereBase = buildActivitySearchWhere({
+    const instanceSettings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: { defaultTimezone: true },
+    });
+    const instanceTimezone = instanceSettings?.defaultTimezone || 'UTC';
+
+    const cursor = decodeCursor(req.query.cursor);
+
+    const { items, totalCount, nextCursor } = await runActivitySearchQuery({
       effectiveWorkspaceIds,
       q,
       assigneeIds,
@@ -128,58 +137,25 @@ router.get('/', authenticateToken, async (req, res) => {
       typeKeys,
       statusKeys,
       statusCategories: statusCategoryQuery.values,
+      duePreset,
+      openOnly,
+      instanceTimezone,
+      pageSize,
+      sortBy,
+      sortOrder,
+      cursor,
     });
 
-    const where: any = { ...whereBase };
-    const cursorClause = cursor ? cursorWhere(sortBy, sortOrder, cursor) : null;
-    if (cursorClause) where.AND = [...(where.AND || []), cursorClause];
-
-    const orderBy = buildActivitySearchOrderBy(sortBy, sortOrder);
-
-    const [rows, totalCount] = await Promise.all([
-      prisma.activity.findMany({
-        where,
-        select: activityRowSelect as any,
-        orderBy,
-        take: pageSize + 1,
-      }) as any,
-      prisma.activity.count({ where: whereBase }),
-    ]);
-
-    const hasMore = rows.length > pageSize;
-    const items = hasMore ? rows.slice(0, pageSize) : rows;
-    const last = items[items.length - 1];
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
     const enrichedItems = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap) as any);
 
-    const nextCursor =
-      hasMore && last
-        ? encodeCursor({
-            sortBy,
-            value:
-              sortBy === 'updatedAt'
-                ? last.updatedAt.toISOString()
-                : sortBy === 'workspace'
-                  ? last.workspace?.slug || ''
-                  : sortBy === 'type'
-                    ? last.activityType?.name || ''
-                    : sortBy === 'status'
-                      ? last.currentStatus?.name || ''
-                      : sortBy === 'assignee'
-                        ? last.assignee?.email || ''
-                        : sortBy === 'reporter'
-                          ? last.reporter?.email || ''
-                          : sortBy === 'key'
-                            ? last.key
-                            : sortBy === 'summary'
-                              ? last.summary
-                              : last.updatedAt.toISOString(),
-            id: last.id,
-          })
-        : null;
-
     return res.json({
-      items: enrichedItems,
+      items: enrichedItems.map((activity: any) => ({
+        ...activity,
+        startDate: activity.startDate instanceof Date ? activity.startDate.toISOString() : activity.startDate ?? null,
+        dueDate: activity.dueDate instanceof Date ? activity.dueDate.toISOString() : activity.dueDate ?? null,
+        completedAt: activity.completedAt instanceof Date ? activity.completedAt.toISOString() : activity.completedAt ?? null,
+      })),
       nextCursor,
       pageSize,
       totalCount,
@@ -187,6 +163,32 @@ router.get('/', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Search query error:', error);
     return res.status(500).json({ error: 'Failed to search activities' });
+  }
+});
+
+// NG-605-P1: rebuild search excerpts for selected workspaces (SYSTEM_ADMIN only).
+router.post('/reindex', authenticateToken, async (req, res) => {
+  try {
+    const globalRole = (req as any).user.globalRole as string | undefined;
+    if (globalRole !== 'SYSTEM_ADMIN') {
+      return res.status(403).json({ error: 'System admin required' });
+    }
+
+    const raw = req.body?.workspaceIds;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return res.status(400).json({ error: 'workspaceIds must be a non-empty array' });
+    }
+
+    const workspaceIds = raw.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (workspaceIds.length === 0) {
+      return res.status(400).json({ error: 'workspaceIds must contain valid workspace ids' });
+    }
+
+    const results = await reindexWorkspaces(workspaceIds);
+    return res.json({ results });
+  } catch (error) {
+    console.error('Search reindex error:', error);
+    return res.status(500).json({ error: 'Search reindex failed' });
   }
 });
 

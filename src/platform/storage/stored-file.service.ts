@@ -1,12 +1,7 @@
 import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import { createHash, randomUUID } from 'crypto';
 import prisma from '../persistence/prisma.js';
-import {
-  createActivityAttachmentStorageKey,
-  createPartitionedStorageKey,
-  createPersonalAvatarStorageKey,
-  getStorageAdapter,
-} from './storage.service.js';
+import { createStorageKeyForDomain, getStorageAdapter, type StorageDomain } from './storage.service.js';
 
 type FilePayload = Buffer | string;
 
@@ -23,20 +18,15 @@ export async function createStoredFile(params: {
   originalFileName: string;
   mimeType: string;
   uploadedByUserId: string;
-  /** When set (e.g. user avatar), writes under `personal/avatars/…` without hashed fanout. */
-  personalAvatarUserId?: string;
-  /** Activity attachment blobs under `activities/attachments/aa/bb/…`. */
-  activityAttachment?: boolean;
+  storageDomain: StorageDomain;
+  /** Required when `storageDomain` is `USER_AVATAR`. */
+  userId?: string;
 }): Promise<{ id: string; storageKey: string }> {
-  if (params.personalAvatarUserId && params.activityAttachment) {
-    throw new Error('createStoredFile: personalAvatarUserId and activityAttachment are mutually exclusive');
-  }
   const id = randomUUID();
-  const storageKey = params.personalAvatarUserId
-    ? createPersonalAvatarStorageKey(params.personalAvatarUserId, id, params.mimeType)
-    : params.activityAttachment
-      ? createActivityAttachmentStorageKey(id)
-      : createPartitionedStorageKey(id);
+  const storageKey = createStorageKeyForDomain(params.storageDomain, id, {
+    userId: params.userId,
+    mimeType: params.mimeType,
+  });
   const adapter = getStorageAdapter();
 
   await adapter.putObject(storageKey, params.payload, params.mimeType);

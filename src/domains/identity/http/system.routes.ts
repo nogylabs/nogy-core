@@ -2,7 +2,13 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../user-avatar-enrichment.service.js';
-import { sendActivationEmail } from '../../../platform/email/email.service.js';
+import { sendActivationEmail, sendPasswordResetEmail } from '../../../platform/email/email.service.js';
+import { deleteSystemUser } from '../core/system-user-delete.service.js';
+import { archiveUser } from '../services/archive-user.service.js';
+import { restoreUser } from '../services/restore-user.service.js';
+import { anonymizeUser } from '../services/anonymize-user.service.js';
+import { UserLifecycleError } from '../services/user-lifecycle.errors.js';
+import { findUserByEmail } from '../user-email-lookup.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import settingsRoutes from './system-settings.routes.js';
 import smtpRoutes from './system-smtp.routes.js';
@@ -10,8 +16,16 @@ import systemNotificationRoutes from '../../notifications/http/system-notificati
 import systemNotificationJobsRoutes from '../../notifications/http/system-notification-jobs.routes.js';
 import systemNotificationPolicyRoutes from '../../notifications/http/system-notification-policy.routes.js';
 import systemWorkspaceNotificationDefaultsRoutes from '../../notifications/http/system-workspace-notification-defaults.routes.js';
+import systemPrioritySchemeRoutes from '../../priorities/http/system-priority-scheme.routes.js';
 
 const router = Router();
+
+function sendLifecycleError(res: import('express').Response, err: unknown) {
+  if (err instanceof UserLifecycleError) {
+    return res.status(err.statusCode).json({ success: false, message: err.message, code: err.code });
+  }
+  throw err;
+}
 
 // Mount settings sub-routers (smtp first to avoid prefix collision)
 router.use('/settings/smtp', smtpRoutes);
@@ -20,6 +34,7 @@ router.use('/notifications', systemNotificationRoutes);
 router.use('/notifications', systemNotificationJobsRoutes);
 router.use('/notification-policy', systemNotificationPolicyRoutes);
 router.use('/workspace-notification-defaults', systemWorkspaceNotificationDefaultsRoutes);
+router.use('/priority-scheme', systemPrioritySchemeRoutes);
 
 // Users - List users (SYSADMIN full, ADMIN self + same-domain)
 // GET /api/system/users - List users
@@ -36,16 +51,33 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
       updatedAt: true,
       fullName: true,
       isAccountEnabled: true,
+      lifecycleStatus: true,
+      origin: true,
+      archivedAt: true,
+      anonymizedAt: true,
     } as const;
+
+    const lifecycleParam = String(req.query.lifecycle ?? 'all').toLowerCase();
+    const lifecycleWhere =
+      lifecycleParam === 'active'
+        ? { lifecycleStatus: 'ACTIVE' as const }
+        : lifecycleParam === 'archived'
+          ? { lifecycleStatus: 'ARCHIVED' as const }
+          : {};
 
     let users;
     if (current.globalRole === 'SYSTEM_ADMIN') {
-      users = await prisma.user.findMany({ select, orderBy: { createdAt: 'desc' } });
+      users = await prisma.user.findMany({
+        where: lifecycleWhere,
+        select,
+        orderBy: { createdAt: 'desc' },
+      });
     } else {
       // ADMIN: self + same-domain (read-only)
       const domain = current.email.split('@')[1]?.toLowerCase();
       users = await prisma.user.findMany({
         where: {
+          ...lifecycleWhere,
           OR: [
             { email: current.email },
             ...(domain ? [{ email: { endsWith: `@${domain}` } }] : []),
@@ -58,9 +90,13 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
 
     const avatarByUserId = await loadAvatarMetaByUserIds(users.map((u) => u.id));
     const enriched = users.map((u) => {
-      const lite = toUserLiteDto({ id: u.id, email: u.email, fullName: u.fullName }, avatarByUserId);
+      const lite = toUserLiteDto(
+        { id: u.id, email: u.email, fullName: u.fullName, lifecycleStatus: u.lifecycleStatus },
+        avatarByUserId,
+      );
       return {
         ...u,
+        isAccountEnabled: u.lifecycleStatus === 'ACTIVE',
         avatarFileId: lite.avatarFileId,
         avatarVersion: lite.avatarVersion,
         avatarUrl: lite.avatarUrl,
@@ -112,9 +148,7 @@ router.post('/users', authenticateToken, requireSystemAdmin, async (req, res) =>
     }
 
     // Check if user already exists
-    const existing = await prisma.user.findUnique({
-      where: { email },
-    });
+    const existing = await findUserByEmail(email);
 
     if (existing) {
       return res.status(409).json({ success: false, message: 'User with this email already exists' });
@@ -151,6 +185,8 @@ router.post('/users', authenticateToken, requireSystemAdmin, async (req, res) =>
         password: hashedPassword,
         emailVerified: password ? true : false,
         globalRole: (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any,
+        origin: 'ADMIN_CREATED',
+        lifecycleStatus: 'ACTIVE',
       },
     });
 
@@ -248,12 +284,42 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
   try {
     const { id } = req.params;
     const currentUser = (req as any).user as { userId: string; globalRole: string; email: string };
-    const { email, globalRole, emailVerified, isAccountEnabled } = req.body as {
+    const { email, fullName, globalRole, emailVerified, isAccountEnabled, password, sendEmail, origin } =
+      req.body as {
       email?: string;
+      fullName?: string;
       globalRole?: string;
       emailVerified?: boolean;
       isAccountEnabled?: boolean;
+      password?: string;
+      sendEmail?: boolean;
+      origin?: string;
     };
+
+    const VALID_ORIGINS = new Set([
+      'SELF_REGISTERED',
+      'INVITED',
+      'ADMIN_CREATED',
+      'IMPORTED',
+      'SYSTEM',
+    ]);
+
+    if (origin !== undefined) {
+      if (currentUser.globalRole !== 'SYSTEM_ADMIN') {
+        return res.status(403).json({
+          success: false,
+          message: 'Only system administrators can change account source',
+          code: 'ORIGIN_UPDATE_FORBIDDEN',
+        });
+      }
+      if (!VALID_ORIGINS.has(origin)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid account source',
+          code: 'INVALID_ORIGIN',
+        });
+      }
+    }
 
     if (
       isAccountEnabled === false &&
@@ -285,7 +351,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
       }
       
       const currentDomain = currentUser.email.split('@')[1];
-      const targetDomain = targetUser.email.split('@')[1];
+      const targetDomain = targetUser.email?.split('@')[1];
       
       if (currentDomain !== targetDomain && id !== currentUser.userId) {
         return res.status(403).json({ 
@@ -295,37 +361,243 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
       }
     }
 
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
 
     if (email) updateData.email = email;
-    if (globalRole) updateData.globalRole = (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any;
+    if (fullName !== undefined) {
+      const trimmed = typeof fullName === 'string' ? fullName.trim() : '';
+      updateData.fullName = trimmed.length > 0 ? trimmed : null;
+    }
+    if (globalRole) {
+      updateData.globalRole =
+        globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
+    }
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
-    if (isAccountEnabled !== undefined) updateData.isAccountEnabled = Boolean(isAccountEnabled);
+    if (origin !== undefined) updateData.origin = origin;
+    const hasLifecycleToggle = isAccountEnabled !== undefined;
+    if (hasLifecycleToggle) {
+      const enabled = Boolean(isAccountEnabled);
+      if (enabled) {
+        await restoreUser({ userId: id });
+      } else {
+        await archiveUser({ userId: id, actorUserId: currentUser.userId });
+      }
+    }
 
-    if (Object.keys(updateData).length === 0) {
+    if (password) {
+      updateData.password = await bcrypt.hash(password, 10);
+      updateData.emailVerified = true;
+    }
+
+    const hasProfileUpdate = Object.keys(updateData).length > 0;
+
+    if (!hasProfileUpdate && !sendEmail && !hasLifecycleToggle) {
       return res.status(400).json({ success: false, message: 'No valid fields to update' });
     }
 
-    const user = await prisma.user.update({
-      where: { id },
-      data: updateData,
-      select: {
-        id: true,
-        email: true,
-        globalRole: true,
-        emailVerified: true,
-        isAccountEnabled: true,
-      },
-    });
+    const user = hasProfileUpdate
+      ? await prisma.user.update({
+          where: { id },
+          data: updateData,
+          select: {
+            id: true,
+            email: true,
+            globalRole: true,
+            emailVerified: true,
+            lifecycleStatus: true,
+            origin: true,
+            archivedAt: true,
+            anonymizedAt: true,
+          },
+        })
+      : await prisma.user.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            email: true,
+            globalRole: true,
+            emailVerified: true,
+            lifecycleStatus: true,
+            origin: true,
+            archivedAt: true,
+            anonymizedAt: true,
+          },
+        });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    let responseMessage = 'User updated successfully';
+
+    if (sendEmail) {
+      const settings = await prisma.instanceSettings.findUnique({
+        where: { id: 'INSTANCE' },
+        select: { passwordTokenTTLHours: true, smtpEnabled: true },
+      });
+
+      if (!settings?.smtpEnabled) {
+        return res.status(400).json({
+          success: false,
+          message: 'SMTP is not configured. Use "Set password now" instead.',
+        });
+      }
+
+      const tokenTTLHours = settings.passwordTokenTTLHours || 48;
+      const resetToken =
+        Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      const expiresAt = new Date();
+      expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
+
+      await prisma.passwordToken.updateMany({
+        where: {
+          userId: id,
+          purpose: 'PASSWORD_RESET',
+          used: false,
+        },
+        data: {
+          used: true,
+          usedAt: new Date(),
+        },
+      });
+
+      await prisma.passwordToken.create({
+        data: {
+          userId: id,
+          token: resetToken,
+          purpose: 'PASSWORD_RESET',
+          expiresAt,
+          used: false,
+        },
+      });
+
+      if (!user.email) {
+        return res.status(400).json({ success: false, message: 'User has no email address on file' });
+      }
+      const emailSent = await sendPasswordResetEmail(user.email, resetToken, tokenTTLHours);
+      responseMessage = emailSent
+        ? 'User updated successfully. Password reset email sent.'
+        : 'User updated successfully, but password reset email failed to send.';
+    }
 
     res.json({
       success: true,
-      message: 'User updated successfully',
-      user,
+      message: responseMessage,
+      user: { ...user, isAccountEnabled: user.lifecycleStatus === 'ACTIVE' },
     });
   } catch (error) {
-    console.error('Update user error:', error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
+    try {
+      return sendLifecycleError(res, error);
+    } catch {
+      console.error('Update user error:', error);
+      res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+  }
+});
+
+async function loadInstanceLifecyclePolicy() {
+  return prisma.instanceSettings.findUnique({
+    where: { id: 'INSTANCE' },
+    select: { allowUserArchiving: true, allowUserAnonymization: true },
+  });
+}
+
+// POST /api/system/users/:id/archive — NG-708
+router.post('/users/:id/archive', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+  try {
+    const policy = await loadInstanceLifecyclePolicy();
+    if (!policy?.allowUserArchiving) {
+      return res.status(403).json({
+        success: false,
+        message: 'User archiving is disabled for this instance',
+        code: 'USER_ARCHIVING_DISABLED',
+      });
+    }
+
+    const { id } = req.params;
+    const actorUserId = (req as { user?: { userId: string } }).user?.userId;
+    if (!actorUserId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (id === actorUserId) {
+      return res.status(400).json({ success: false, message: 'You cannot archive your own account', code: 'SELF_LIFECYCLE_FORBIDDEN' });
+    }
+    await archiveUser({ userId: id, actorUserId });
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, globalRole: true, emailVerified: true, lifecycleStatus: true, origin: true },
+    });
+    return res.json({ success: true, message: 'User archived', user: { ...user, isAccountEnabled: false } });
+  } catch (error) {
+    try {
+      return sendLifecycleError(res, error);
+    } catch {
+      console.error('Archive user error:', error);
+      return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+  }
+});
+
+// POST /api/system/users/:id/restore — NG-708
+router.post('/users/:id/restore', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const actorUserId = (req as { user?: { userId: string } }).user?.userId;
+    if (!actorUserId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (id === actorUserId) {
+      return res.status(400).json({ success: false, message: 'You cannot restore your own account via this action', code: 'SELF_LIFECYCLE_FORBIDDEN' });
+    }
+    await restoreUser({ userId: id });
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, globalRole: true, emailVerified: true, lifecycleStatus: true, origin: true },
+    });
+    return res.json({ success: true, message: 'User restored', user: { ...user, isAccountEnabled: true } });
+  } catch (error) {
+    try {
+      return sendLifecycleError(res, error);
+    } catch {
+      console.error('Restore user error:', error);
+      return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+  }
+});
+
+// POST /api/system/users/:id/anonymize — NG-708
+router.post('/users/:id/anonymize', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+  try {
+    const policy = await loadInstanceLifecyclePolicy();
+    if (!policy?.allowUserAnonymization) {
+      return res.status(403).json({
+        success: false,
+        message: 'User anonymization is disabled for this instance',
+        code: 'USER_ANONYMIZATION_DISABLED',
+      });
+    }
+
+    const { id } = req.params;
+    const actorUserId = (req as { user?: { userId: string } }).user?.userId;
+    if (!actorUserId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+    if (id === actorUserId) {
+      return res.status(400).json({ success: false, message: 'You cannot anonymize your own account', code: 'SELF_LIFECYCLE_FORBIDDEN' });
+    }
+    await anonymizeUser({ userId: id, actorUserId });
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, fullName: true, globalRole: true, lifecycleStatus: true, origin: true },
+    });
+    return res.json({ success: true, message: 'User anonymized', user: { ...user, isAccountEnabled: false } });
+  } catch (error) {
+    try {
+      return sendLifecycleError(res, error);
+    } catch {
+      console.error('Anonymize user error:', error);
+      return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
   }
 });
 
@@ -333,10 +605,15 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
 router.delete('/users/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+    const actorUserId = (req as { user?: { userId: string } }).user?.userId;
+    if (!actorUserId) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
 
-    await prisma.user.delete({
-      where: { id },
-    });
+    const result = await deleteSystemUser(id, actorUserId);
+    if (!result.ok) {
+      return res.status(result.status).json({ success: false, message: result.message });
+    }
 
     res.json({
       success: true,

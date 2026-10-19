@@ -49,14 +49,24 @@ export async function loadActivityPriorityByIds(activityIds: string[]): Promise<
   return priorities;
 }
 
-export async function enrichActivityCardMetadata<T extends { id: string; createdAt?: Date | string | null; updatedAt?: Date | string | null }>(
+export async function enrichActivityCardMetadata<
+  T extends {
+    id: string;
+    createdAt?: Date | string | null;
+    updatedAt?: Date | string | null;
+    lastActivityAt?: Date | string | null;
+  },
+>(
   rows: T[],
-): Promise<Array<T & { priority: ActivityCardPriority | null; createdAt?: string | null; updatedAt?: string | null }>> {
+): Promise<
+  Array<T & { priority: ActivityCardPriority | null; createdAt?: string | null; updatedAt?: string | null; lastActivityAt?: string | null }>
+> {
   const priorities = await loadActivityPriorityByIds(rows.map((row) => row.id));
   return rows.map((row) => ({
     ...row,
     createdAt: toIso(row.createdAt),
     updatedAt: toIso(row.updatedAt),
+    lastActivityAt: toIso(row.lastActivityAt),
     priority: priorities.get(row.id) ?? null,
   }));
 }

@@ -31,15 +31,29 @@ router.post('/:fieldId/options', authenticateToken, requireSystemAdmin, async (r
       return res.status(400).json({ error: 'Label is required' });
     }
 
-    // Auto-generate key from label
-    const key = label.toUpperCase().replace(/[^A-Z0-9]/g, '_');
-
-    // Get next orderIndex
     const maxOrder = await prisma.fieldOption.aggregate({
       where: { fieldId },
       _max: { orderIndex: true },
     });
-    const nextOrder = (maxOrder._max.orderIndex || -1) + 1;
+    const nextOrder = (maxOrder._max.orderIndex ?? -1) + 1;
+
+    const baseKey =
+      label
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '_')
+        .replace(/^_+|_+$/g, '') || `OPTION_${nextOrder}`;
+
+    let key = baseKey;
+    let suffix = 0;
+    while (
+      await prisma.fieldOption.findUnique({
+        where: { fieldId_key: { fieldId, key } },
+        select: { id: true },
+      })
+    ) {
+      suffix += 1;
+      key = `${baseKey}_${suffix}`;
+    }
 
     const option = await prisma.fieldOption.create({
       data: {

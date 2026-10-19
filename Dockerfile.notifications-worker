@@ -1,27 +1,19 @@
-# Notification worker image. Same build as core, without the HTTP server entrypoint.
-FROM node:18-alpine AS build
-WORKDIR /app
-
-ENV NODE_ENV=production
-
-RUN apk add --no-cache openssl
-
-COPY package*.json ./
-RUN npm ci
-COPY . ./
-RUN npm run build
-
+# Notification worker image (NG-507) — no HTTP API, no migrate entrypoint.
+# Build context must include dist/ (run npm run build before docker build; see handbook cicd-pipeline-local.sh).
 FROM node:18-alpine AS production
 WORKDIR /app
 
 ENV NODE_ENV=production
 
-RUN apk add --no-cache dumb-init openssl
+RUN apk add --no-cache dumb-init openssl procps
 
 COPY package*.json ./
 COPY prisma ./prisma
 RUN npm ci --omit=dev
-COPY --from=build /app/dist ./dist
+COPY dist ./dist
+
+HEALTHCHECK --interval=60s --timeout=10s --start-period=120s --retries=3 \
+  CMD pgrep -f "dist/notification-worker.js" || exit 1
 
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "dist/notification-worker.js"]

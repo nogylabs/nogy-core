@@ -4,6 +4,7 @@ erDiagram
   DIRECTORY ||--o{ USER_DIRECTORY_ACCOUNT : "maps accounts"
   USER ||--|| USER_PREFERENCE : "has preferences"
   USER ||--o| USER_ONBOARDING_PROFILE : "onboarding profile (optional 1:1, NG-099)"
+  USER ||--o{ USER_ONBOARDING_WIZARD : "wizard progress (NG-608)"
   USER ||--o{ SAVED_FILTER : "owns saved filters"
   USER ||--o{ SAVED_FILTER_SHARE : "shared with user"
   SAVED_FILTER ||--o{ SAVED_FILTER_SHARE : "shares"
@@ -13,12 +14,18 @@ erDiagram
   USER {
     string id
     string email
-    %% bcrypt hash for INTERNAL dir (nullable for LDAP-only)
+    %% bcrypt hash for INTERNAL dir (nullable when ANONYMIZED — NG-708)
     string password
     string fullName
     string timezone
     boolean emailVerified
     boolean isAccountEnabled
+    %% SELF_REGISTERED | INVITED | ADMIN_CREATED | IMPORTED | SYSTEM (NG-708)
+    string origin
+    %% ACTIVE | ARCHIVED | ANONYMIZED (NG-708)
+    string lifecycleStatus
+    datetime archivedAt
+    datetime anonymizedAt
     %% USER | ADMIN | SYSTEM_ADMIN
     string globalRole
     datetime createdAt
@@ -86,7 +93,24 @@ erDiagram
     string id
     string userId
     int catalogVersion
+    string priorPmTool
     datetime completedFirstRunAt
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% Detailed: USER_ONBOARDING_WIZARD (NG-608)
+  USER_ONBOARDING_WIZARD {
+    string id
+    string userId
+    string wizardKey
+    int wizardVersion
+    string status
+    string currentStepKey
+    json contextJson
+    datetime startedAt
+    datetime completedAt
+    datetime lastSeenAt
     datetime createdAt
     datetime updatedAt
   }
@@ -120,7 +144,7 @@ erDiagram
     string id
     %% FK -> USER.id
     string userId
-    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD
+    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD | WHITEBOARD
     string targetType
     string targetId
     datetime createdAt

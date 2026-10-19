@@ -1,6 +1,12 @@
 import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
 import { emitPendingDomainEvent } from './domain-event.service.js';
+import {
+  emitPlatformActivityAttachmentAdded,
+  emitPlatformActivityCommented,
+  emitPlatformActivityCompleted,
+  emitPlatformActivityCreated,
+} from '../../platform/events/platform-product-event-emitters.js';
 
 type ActivitySnapshot = {
   activityId: string;
@@ -15,6 +21,11 @@ export async function emitActivityCreated(
   tx: Prisma.TransactionClient,
   input: ActivitySnapshot & { actorUserId: string },
 ) {
+  await emitPlatformActivityCreated(tx, {
+    activityId: input.activityId,
+    workspaceId: input.workspaceId,
+    actorUserId: input.actorUserId,
+  });
   return emitPendingDomainEvent(tx, {
     type: 'ACTIVITY_CREATED',
     integrationEventId: randomUUID(),
@@ -84,6 +95,11 @@ export async function emitActivityCommented(
     commentPreview: string;
   },
 ) {
+  await emitPlatformActivityCommented(tx, {
+    activityId: input.activityId,
+    workspaceId: input.workspaceId,
+    actorUserId: input.actorUserId,
+  });
   return emitPendingDomainEvent(tx, {
     type: 'ACTIVITY_COMMENTED',
     integrationEventId: randomUUID(),
@@ -133,6 +149,11 @@ export async function emitActivityCompleted(
   tx: Prisma.TransactionClient,
   input: ActivitySnapshot & { actorUserId: string },
 ) {
+  await emitPlatformActivityCompleted(tx, {
+    activityId: input.activityId,
+    workspaceId: input.workspaceId,
+    actorUserId: input.actorUserId,
+  });
   return emitPendingDomainEvent(tx, {
     type: 'ACTIVITY_COMPLETED',
     integrationEventId: randomUUID(),
@@ -154,6 +175,11 @@ export async function emitActivityAttachmentAdded(
   tx: Prisma.TransactionClient,
   input: ActivitySnapshot & { actorUserId: string; fileName: string },
 ) {
+  await emitPlatformActivityAttachmentAdded(tx, {
+    activityId: input.activityId,
+    workspaceId: input.workspaceId,
+    actorUserId: input.actorUserId,
+  });
   return emitPendingDomainEvent(tx, {
     type: 'ACTIVITY_ATTACHMENT_ADDED',
     integrationEventId: randomUUID(),

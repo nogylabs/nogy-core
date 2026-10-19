@@ -12,6 +12,7 @@ erDiagram
     string defaultTimezone
     boolean smtpEnabled
     boolean selfRegistrationEnabled
+    boolean allowLoggedInUserDevelopmentWorkspaceCreate
     int accessRequestExpirationDays
     json notificationPolicy
     json workspaceNotificationDefaults
@@ -50,9 +51,32 @@ erDiagram
   WORKSPACE ||--o{ WORKSPACE_MILESTONE : "plan milestones"
   WORKSPACE ||--o{ WORKSPACE_RELEASE : "plan releases"
   USER ||--o{ WORKSPACE_RELEASE : "release driver (optional)"
+  %% NG-511: workspace wiki (NGF-043)
+  WORKSPACE ||--o{ WIKI_SPACE : "wiki spaces"
+  WIKI_SPACE ||--o{ WIKI_PAGE : "pages"
+  WIKI_PAGE ||--o{ WIKI_PAGE : "children"
+  USER ||--o{ WIKI_PAGE : "wiki created"
+  USER ||--o{ WIKI_PAGE : "wiki updated"
+  WIKI_PAGE o|..o{ STORED_FILE_LINK : "attachments (kind=WIKI_ATTACHMENT, NG-513)"
+  %% NG-714: workspace whiteboards (NGF-052)
+  WORKSPACE ||--o{ WHITEBOARD : "whiteboards"
+  USER ||--o{ WHITEBOARD : "whiteboard created"
+  USER ||--o{ WHITEBOARD : "whiteboard updated"
+  WHITEBOARD o|..o{ STORED_FILE_LINK : "attachments (kind=WHITEBOARD_ATTACHMENT)"
+  %% NG-719 / NGF-062: polymorphic traceability rows (activity-centric source)
+  USER ||--o{ ENTITY_RELATIONSHIP : "relationship creator"
+  ACTIVITY o|..o{ ENTITY_RELATIONSHIP : "source or target"
+  WIKI_PAGE o|..o{ ENTITY_RELATIONSHIP : "wiki target"
+  WHITEBOARD o|..o{ ENTITY_RELATIONSHIP : "whiteboard target"
   BOARD ||--o{ BOARD_COLUMN : "has columns"
   BOARD ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (board scope)"
   BOARD_COLUMN ||--o{ BOARD_COLUMN_STATUS_MAPPING : "status map (column)"
+  %% NG-501: Scrum sprint lifecycle (SCRUM boards)
+  BOARD ||--o{ SPRINT : "has sprints"
+  USER ||--o{ SPRINT : "created sprint (optional)"
+  SPRINT ||--o{ SPRINT_ACTIVITY : "membership"
+  SPRINT ||--o{ SPRINT_RETRO_CARD : "retro cards"
+  ACTIVITY ||--o{ SPRINT_ACTIVITY : "sprint membership"
 
   %% --- Activity core & ownership ---
   WORKSPACE ||--o{ ACTIVITY : "owns activities"
@@ -70,6 +94,10 @@ erDiagram
   USER ||--o{ ACTIVITY_EVENT : "acted on"
   USER ||--o{ STORED_FILE : "uploaded files"
   STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
+  %% NG-402-P2: Activity.priorityOptionId — options on PriorityScheme, not FieldOption
+  PRIORITY_OPTION ||--o{ ACTIVITY : "priority"
+  WORKSPACE ||--o{ PRIORITY_SCHEME : "custom priority schemes"
+  PRIORITY_SCHEME ||--o{ PRIORITY_OPTION : "options"
 
   %% --- Activity custom fields ---
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has values"
@@ -250,7 +278,7 @@ erDiagram
     string id
     %% FK -> USER.id
     string userId
-    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD
+    %% WORKSPACE | SAVED_FILTER | BOARD | DASHBOARD | WHITEBOARD
     string targetType
     string targetId
     datetime createdAt
@@ -309,6 +337,10 @@ erDiagram
     string visibility
     %% ACTIVE | ARCHIVED
     string lifecycleStatus
+    %% NG-402-P3 — SAFE_FULL | SAFE_BASIC | WATERFALL (PORTFOLIO creates only)
+    string portfolioTemplate
+    %% Json optional — NG-401 activityTypeUsage
+    json metadata
     datetime createdAt
     datetime updatedAt
   }
@@ -415,6 +447,51 @@ erDiagram
     int orderIndex
   }
 
+  SPRINT {
+    string id
+    %% FK -> BOARD.id
+    string boardId
+    string name
+    string goal
+    %% PLANNED | ACTIVE | COMPLETED
+    string status
+    datetime startDate
+    datetime endDate
+    datetime startedAt
+    datetime completedAt
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  SPRINT_ACTIVITY {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    %% FK -> ACTIVITY.id
+    string activityId
+    boolean committedAtStart
+    boolean addedAfterStart
+    datetime addedAt
+    datetime removedAt
+    datetime completedAt
+    float storyPointsSnapshot
+  }
+
+  SPRINT_RETRO_CARD {
+    string id
+    %% FK -> SPRINT.id
+    string sprintId
+    string columnKey
+    string content
+    boolean isAnonymous
+    %% FK -> USER.id (nullable)
+    string createdById
+    datetime createdAt
+    datetime updatedAt
+  }
+
   ACTIVITY_TYPE {
     string id
     %% e.g. STORY BUG
@@ -500,10 +577,18 @@ erDiagram
     datetime completedAt
     %% JSON string array for MVP0 tags
     json tags
+    %% FK -> PRIORITY_OPTION.id (nullable) — NG-402-P2
+    string priorityOptionId
+    %% NG-722: create-only external idempotency metadata
+    string externalSource
+    string externalRequestId
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
     string onboardingSource
+    %% NG-715 archive lifecycle
+    datetime archivedAt
+    string archivedByUserId
     datetime createdAt
     datetime updatedAt
   }
@@ -555,10 +640,10 @@ erDiagram
     string id
     %% FK -> STORED_FILE.id
     string fileId
-    %% ACTIVITY | USER | WORKSPACE
+    %% ACTIVITY | USER | WORKSPACE | WIKI_PAGE
     string ownerType
     string ownerId
-    %% ATTACHMENT | AVATAR | LOGO
+    %% ATTACHMENT | AVATAR | LOGO | WIKI_ATTACHMENT
     string kind
     int position
     boolean isPrimary
@@ -570,6 +655,7 @@ erDiagram
     string id
     string key
     string name
+    %% FieldType incl. PRIORITY (NG-402-P2) — PRIORITY options on PRIORITY_SCHEME not FIELD_OPTION
     string type
     string uiHint
     boolean isSystem
@@ -857,4 +943,77 @@ erDiagram
     boolean enabled
     datetime createdAt
     datetime updatedAt
+  }
+
+  %% NG-402-P2 — PriorityScheme / PriorityOption (see m_priority.mmd)
+  PRIORITY_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (null = system default scheme)
+    string workspaceId
+    string name
+    boolean isSystemDefault
+    boolean isActive
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PRIORITY_OPTION {
+    string id
+    %% FK -> PRIORITY_SCHEME.id
+    string schemeId
+    string key
+    string name
+    string color
+    int weight
+    boolean isDefault
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NG-511 / NGF-043 — WikiSpace + WikiPage (see m_wiki.mmd)
+  WIKI_SPACE {
+    string id
+    string workspaceId
+    string name
+    string slug
+    boolean isDefault
+    boolean isShared
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
+  WIKI_PAGE {
+    string id
+    string wikiSpaceId
+    string parentPageId
+    string slug
+    string title
+    string contentMarkdown
+    int versionNumber
+    int sortOrder
+    string createdByUserId
+    string updatedByUserId
+    %% NG-722: create-only external idempotency metadata
+    string externalSource
+    string externalRequestId
+    datetime createdAt
+    datetime updatedAt
+    datetime archivedAt
+    string archivedByUserId
+  }
+
+  %% NG-714 / NGF-052 — Whiteboard (see m_whiteboard.mmd)
+  WHITEBOARD {
+    string id
+    string workspaceId
+    string title
+    string description
+    json documentJson
+    int versionNumber
+    string createdByUserId
+    string updatedByUserId
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
   }

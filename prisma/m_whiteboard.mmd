@@ -1,0 +1,33 @@
+erDiagram
+  %% =========================
+  %% Whiteboard (NG-714 / NGF-052)
+  %% =========================
+
+  WORKSPACE ||--o{ WHITEBOARD : "has whiteboards"
+
+  WHITEBOARD o|..o{ STORED_FILE_LINK : "attachments (kind=WHITEBOARD_ATTACHMENT)"
+
+  USER ||--o{ WHITEBOARD : "created by"
+  USER ||--o{ WHITEBOARD : "updated by"
+
+  WHITEBOARD {
+    string id
+    %% FK -> WORKSPACE.id
+    string workspaceId
+    string title
+    string description
+    %% schemaVersion 1 — nodes[], edges[], optional viewport
+    json documentJson
+    int versionNumber
+    %% FK -> USER.id
+    string createdByUserId
+    %% FK -> USER.id
+    string updatedByUserId
+    datetime createdAt
+    datetime updatedAt
+    datetime deletedAt
+  }
+
+  WORKSPACE {}
+  USER {}
+  STORED_FILE_LINK {}

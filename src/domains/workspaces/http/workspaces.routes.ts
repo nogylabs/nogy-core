@@ -6,9 +6,13 @@ import capabilitiesRouter from './workspaces-capabilities.routes.js';
 import insightsRouter from './workspaces-insights.routes.js';
 import planRouter from './workspaces-plan.routes.js';
 import crudRouter from './workspaces-crud.routes.js';
+import archiveRouter from './archive.routes.js';
 import activitiesRouter from './workspaces-activities.routes.js';
+import activitiesSearchRouter from './workspaces-activities-search.routes.js';
 import configRouter from './workspaces-config.routes.js';
 import notificationSchemeRouter from './workspaces-notification-scheme.routes.js';
+import prioritySchemeRouter from './workspaces-priority-scheme.routes.js';
+import whiteboardsRouter from '../../whiteboards/http/whiteboard.routes.js';
 
 const router = Router();
 
@@ -16,12 +20,16 @@ router.use(authenticateToken);
 // NG-045: register before `/:id` CRUD so paths like `/:id/members` resolve on the members router.
 router.use(membersRouter);
 router.use(notificationSchemeRouter);
+router.use(prioritySchemeRouter);
 router.use(permissionMatrixRouter);
 router.use(capabilitiesRouter);
 router.use(insightsRouter);
 router.use(planRouter);
+router.use(archiveRouter);
 router.use(crudRouter);
+router.use(activitiesSearchRouter);
 router.use(activitiesRouter);
 router.use(configRouter);
+router.use(whiteboardsRouter);
 
 export default router;

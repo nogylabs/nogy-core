@@ -7,6 +7,7 @@ import {
   getEffectiveWorkspaceRole,
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { getArchiveCounts } from '../services/archive-list.service.js';
 
 const router = Router();
 
@@ -32,6 +33,7 @@ router.get('/:id/capabilities', async (req: any, res) => {
       select: { lifecycleStatus: true },
     });
     const archived = gate?.lifecycleStatus === 'ARCHIVED';
+    const archiveCounts = await getArchiveCounts(workspaceId);
 
     if (isSystemAdmin(globalRole) || isAdmin(globalRole)) {
       return res.json({
@@ -39,17 +41,57 @@ router.get('/:id/capabilities', async (req: any, res) => {
         canAccessWorkspaceSettings: true,
         canConfigureWorkspace: !archived,
         canManageBoards: !archived,
+        canViewWiki: true,
+        canEditWiki: !archived,
+        canManageWiki: !archived,
+        canViewWhiteboard: true,
+        canEditWhiteboard: !archived,
+        canManageWhiteboard: !archived,
+        canViewArchive: true,
+        canArchiveActivities: !archived,
+        canArchiveWikiPages: !archived,
+        canArchiveWhiteboards: !archived,
+        canRestoreArchivedItems: !archived,
+        canDeleteArchivedItems: !archived,
+        archiveCounts,
       });
     }
 
     const effective = await getEffectiveWorkspaceRole(userId, globalRole, workspaceId);
     const canAccessWorkspaceSettings = effective !== 'NONE' && effective !== 'WORKSPACE_GUEST_IMPLICIT';
 
-    const [canConfigureWorkspace, canManageBoards] = archived
-      ? [false, false]
+    const [
+      canConfigureWorkspace,
+      canManageBoards,
+      canViewWiki,
+      canEditWiki,
+      canManageWiki,
+      canViewWhiteboard,
+      canEditWhiteboard,
+      canManageWhiteboard,
+      canViewArchive,
+      canArchiveActivities,
+      canArchiveWikiPages,
+      canArchiveWhiteboards,
+      canRestoreArchivedItems,
+      canDeleteArchivedItems,
+    ] = archived
+      ? [false, false, true, false, false, true, false, false, true, false, false, false, false, false]
       : await Promise.all([
           can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
           can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
+          can(userId, globalRole, workspaceId, 'VIEW_WIKI'),
+          can(userId, globalRole, workspaceId, 'EDIT_WIKI'),
+          can(userId, globalRole, workspaceId, 'MANAGE_WIKI'),
+          can(userId, globalRole, workspaceId, 'VIEW_WHITEBOARD'),
+          can(userId, globalRole, workspaceId, 'EDIT_WHITEBOARD'),
+          can(userId, globalRole, workspaceId, 'MANAGE_WHITEBOARD'),
+          can(userId, globalRole, workspaceId, 'VIEW_ARCHIVE'),
+          can(userId, globalRole, workspaceId, 'ARCHIVE_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'ARCHIVE_WIKI_PAGES'),
+          can(userId, globalRole, workspaceId, 'ARCHIVE_WHITEBOARDS'),
+          can(userId, globalRole, workspaceId, 'RESTORE_ARCHIVED_ITEMS'),
+          can(userId, globalRole, workspaceId, 'DELETE_ARCHIVED_ITEMS'),
         ]);
 
     return res.json({
@@ -57,6 +99,19 @@ router.get('/:id/capabilities', async (req: any, res) => {
       canAccessWorkspaceSettings,
       canConfigureWorkspace,
       canManageBoards,
+      canViewWiki,
+      canEditWiki,
+      canManageWiki,
+      canViewWhiteboard,
+      canEditWhiteboard,
+      canManageWhiteboard,
+      canViewArchive,
+      canArchiveActivities,
+      canArchiveWikiPages,
+      canArchiveWhiteboards,
+      canRestoreArchivedItems,
+      canDeleteArchivedItems,
+      archiveCounts,
     });
   } catch (err) {
     if (sendAuthzError(res, err)) return;

@@ -11,14 +11,27 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
   VIEW_ACTIVITIES: { GUEST: true, MEMBER: true, MANAGER: true },
   CREATE_ACTIVITIES: { MEMBER: true, MANAGER: true },
   EDIT_ACTIVITIES: { MEMBER: true, MANAGER: true },
-  DELETE_ACTIVITIES: { MANAGER: true },
+  ARCHIVE_ACTIVITIES: { MEMBER: true, MANAGER: true },
   TRANSITION_ACTIVITIES: { MEMBER: true, MANAGER: true },
   ASSIGN_ACTIVITIES: { MEMBER: true, MANAGER: true },
+  ASSIGNABLE_USER: { MEMBER: true, MANAGER: true },
   COMMENT: { GUEST: true, MEMBER: true, MANAGER: true },
   ADD_ATTACHMENTS: { MEMBER: true, MANAGER: true },
   MANAGE_MEMBERS: { MANAGER: true },
   MANAGE_BOARDS: { MANAGER: true },
   CONFIGURE_WORKSPACE: { MANAGER: true },
+  VIEW_ARCHIVE: { MEMBER: true, MANAGER: true },
+  RESTORE_ARCHIVED_ITEMS: { MANAGER: true },
+  DELETE_ARCHIVED_ITEMS: { MANAGER: true },
+  VIEW_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
+  EDIT_WIKI: { MEMBER: true, MANAGER: true },
+  COMMENT_WIKI: { GUEST: true, MEMBER: true, MANAGER: true },
+  ARCHIVE_WIKI_PAGES: { MEMBER: true, MANAGER: true },
+  MANAGE_WIKI: { MANAGER: true },
+  VIEW_WHITEBOARD: { GUEST: true, MEMBER: true, MANAGER: true },
+  EDIT_WHITEBOARD: { MEMBER: true, MANAGER: true },
+  ARCHIVE_WHITEBOARDS: { MEMBER: true, MANAGER: true },
+  MANAGE_WHITEBOARD: { MANAGER: true },
 };
 
 const ROLES: WorkspaceRole[] = ['GUEST', 'MEMBER', 'MANAGER'];
@@ -66,7 +79,7 @@ export async function ensureDefaultMatricesForAllWorkspaces(): Promise<void> {
   }
 }
 
-/** NG-099 Onboarding Desk: Guest + Member get all activity permissions except DELETE_ACTIVITIES. */
+/** NG-099 Onboarding Desk: Guest + Member get all activity permissions enabled. */
 export async function applyOnboardingDeskGuestMemberActivityOverrides(workspaceId: string): Promise<void> {
   const activityPerms = await prisma.permission.findMany({
     where: { category: 'activity' },
@@ -75,7 +88,6 @@ export async function applyOnboardingDeskGuestMemberActivityOverrides(workspaceI
   const roles = ['GUEST', 'MEMBER'] as const;
 
   for (const perm of activityPerms) {
-    const enabled = perm.code !== 'DELETE_ACTIVITIES';
     for (const role of roles) {
       await prisma.workspaceRolePermission.upsert({
         where: {
@@ -89,9 +101,9 @@ export async function applyOnboardingDeskGuestMemberActivityOverrides(workspaceI
           workspaceId,
           role,
           permissionId: perm.id,
-          enabled,
+          enabled: true,
         },
-        update: { enabled },
+        update: { enabled: true },
       });
     }
   }

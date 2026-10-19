@@ -4,6 +4,7 @@ import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { emitActivityCommented } from '../../notifications/activity-notification-emitters.js';
+import { touchActivityRecency } from '../services/activity-recency.service.js';
 import {
   createActivityComment,
   listActivityComments,
@@ -95,9 +96,10 @@ router.post('/activities/:activityId/comments', authenticateToken, async (req, r
         assigneeId: true,
       },
     });
-    if (snap) {
-      const preview = body.length > 280 ? `${body.slice(0, 277)}…` : body;
-      await prisma.$transaction(async (tx) => {
+    const preview = body.length > 280 ? `${body.slice(0, 277)}…` : body;
+    await prisma.$transaction(async (tx) => {
+      await touchActivityRecency(tx, activityId, 'COMMENTED');
+      if (snap) {
         await emitActivityCommented(tx, {
           activityId: snap.id,
           workspaceId: snap.workspaceId,
@@ -108,8 +110,8 @@ router.post('/activities/:activityId/comments', authenticateToken, async (req, r
           actorUserId: userId,
           commentPreview: preview,
         });
-      });
-    }
+      }
+    });
 
     return res.status(201).json(created);
   } catch (error: any) {

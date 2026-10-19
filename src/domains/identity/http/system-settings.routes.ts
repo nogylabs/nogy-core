@@ -30,12 +30,17 @@ router.get('/', authenticateToken, requireAdminReadOnlyOrSystemAdmin, async (req
         logoMimeType: true,
         logoFileName: true,
         selfRegistrationEnabled: true,
+        allowLoggedInUserDevelopmentWorkspaceCreate: true,
         accessRequestExpirationDays: true,
+        allowAccountDeletion: true,
+        allowUserArchiving: true,
+        allowUserAnonymization: true,
+        enableOnboardingWizard: true,
         createdAt: true,
         updatedAt: true,
       },
     });
-    
+
     res.json(settings || {});
   } catch (error) {
     console.error('Get settings error:', error);
@@ -203,6 +208,52 @@ router.get('/registration', async (req, res) => {
   }
 });
 
+// PATCH /api/system/settings/general — lifecycle + onboarding wizard toggles (NG-712)
+router.patch('/general', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const body = req.body as {
+      allowAccountDeletion?: unknown;
+      allowUserArchiving?: unknown;
+      allowUserAnonymization?: unknown;
+      enableOnboardingWizard?: unknown;
+    };
+
+    const updateData: {
+      allowAccountDeletion?: boolean;
+      allowUserArchiving?: boolean;
+      allowUserAnonymization?: boolean;
+      enableOnboardingWizard?: boolean;
+    } = {};
+
+    if (typeof body.allowAccountDeletion === 'boolean') {
+      updateData.allowAccountDeletion = body.allowAccountDeletion;
+    }
+    if (typeof body.allowUserArchiving === 'boolean') {
+      updateData.allowUserArchiving = body.allowUserArchiving;
+    }
+    if (typeof body.allowUserAnonymization === 'boolean') {
+      updateData.allowUserAnonymization = body.allowUserAnonymization;
+    }
+    if (typeof body.enableOnboardingWizard === 'boolean') {
+      updateData.enableOnboardingWizard = body.enableOnboardingWizard;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid fields to update' });
+    }
+
+    await prisma.instanceSettings.update({
+      where: { id: 'INSTANCE' },
+      data: updateData,
+    });
+
+    res.json({ success: true, message: 'General settings updated' });
+  } catch (error) {
+    console.error('Update general settings error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // Update registration settings (System Admin only)
 router.patch('/registration', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
@@ -239,6 +290,51 @@ router.patch('/registration', authenticateToken, requireSystemAdmin, async (req,
     res.json({ success: true, message: 'Registration settings updated' });
   } catch (error) {
     console.error('Update registration settings error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// GET workspace-creation settings (authenticated — used by System Settings)
+router.get('/workspace-creation', authenticateToken, requireAdminReadOnlyOrSystemAdmin, async (_req, res) => {
+  try {
+    const settings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: { allowLoggedInUserDevelopmentWorkspaceCreate: true },
+    });
+
+    res.json({
+      success: true,
+      allowLoggedInUserDevelopmentWorkspaceCreate:
+        settings?.allowLoggedInUserDevelopmentWorkspaceCreate ?? true,
+    });
+  } catch (error) {
+    console.error('Get workspace creation settings error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// PATCH workspace-creation settings (System Admin only — NGB-046)
+router.patch('/workspace-creation', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { allowLoggedInUserDevelopmentWorkspaceCreate } = req.body as {
+      allowLoggedInUserDevelopmentWorkspaceCreate?: unknown;
+    };
+
+    if (typeof allowLoggedInUserDevelopmentWorkspaceCreate !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        message: 'allowLoggedInUserDevelopmentWorkspaceCreate boolean required',
+      });
+    }
+
+    await prisma.instanceSettings.update({
+      where: { id: 'INSTANCE' },
+      data: { allowLoggedInUserDevelopmentWorkspaceCreate },
+    });
+
+    res.json({ success: true, message: 'Workspace creation settings updated' });
+  } catch (error) {
+    console.error('Update workspace creation settings error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
