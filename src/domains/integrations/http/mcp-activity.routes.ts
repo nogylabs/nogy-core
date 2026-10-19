@@ -13,6 +13,7 @@ import {
   mcpChangeActivityParent,
   mcpCreateActivity,
   mcpGetActivityChildren,
+  mcpGetActivityParent,
   mcpListActivityTransitions,
   mcpRestoreActivity,
   mcpTransitionActivity,
@@ -47,14 +48,12 @@ function actor(req: any) {
   return { userId: req.user.userId as string, globalRole: req.user.globalRole as string | undefined };
 }
 
+// NG-724-P14 — single write gate for all MCP mutations (activity + wiki + links + comments).
+// Activity-specific gating (NOGIRA_MCP_ACTIVITY_WRITE_ENABLED) removed; authorization is
+// NOGIRA_MCP_WRITE_ENABLED + PAT + workspace RBAC.
 function requireWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
   if (process.env.NOGIRA_MCP_WRITE_ENABLED === 'true') return { ok: true };
   return { ok: false, status: 403, message: 'MCP write disabled' };
-}
-
-function requireActivityWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
-  if (process.env.NOGIRA_MCP_ACTIVITY_WRITE_ENABLED === 'true') return { ok: true };
-  return { ok: false, status: 403, message: 'MCP activity write disabled' };
 }
 
 function sendServiceError(res: any, e: McpServiceError) {
@@ -118,11 +117,22 @@ router.get('/activities/:activityId/children', authenticateToken, async (req, re
   }
 });
 
+router.get('/activities/:activityId/parent', authenticateToken, async (req, res) => {
+  try {
+    const result = await mcpGetActivityParent({
+      activityId: req.params.activityId,
+      actor: actor(req),
+    });
+    if (!result.ok) return sendServiceError(res, result);
+    return res.json(mcpOk(result.data));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivityParent failed', { message: e?.message }));
+  }
+});
+
 router.post('/activities', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpCreateActivity({
@@ -146,8 +156,6 @@ router.post('/activities', authenticateToken, async (req, res) => {
 router.patch('/activities/:activityId/description', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const description = typeof req.body?.description === 'string' ? req.body.description : '';
   if (!description.trim()) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'description is required'));
@@ -168,8 +176,6 @@ router.patch('/activities/:activityId/description', authenticateToken, async (re
 router.patch('/activities/:activityId/fields', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const fields = req.body?.fields;
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
@@ -192,8 +198,6 @@ router.patch('/activities/:activityId/fields', authenticateToken, async (req, re
 router.patch('/activities/:activityId/parent', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const newParentId = req.body?.newParentId === undefined ? undefined : req.body.newParentId;
@@ -222,8 +226,6 @@ router.get('/activities/:activityId/transitions', authenticateToken, async (req,
 router.post('/activities/:activityId/transitions', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const transitionKey = typeof req.body?.transitionKey === 'string' ? req.body.transitionKey.trim() : '';
   if (!transitionKey) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'transitionKey is required'));
@@ -392,8 +394,6 @@ router.post('/wiki/pages/:pageId/comments', authenticateToken, async (req, res) 
 router.post('/activities/:activityId/links/activity', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const targetActivityId = typeof req.body?.targetActivityId === 'string' ? req.body.targetActivityId : '';
   const relationType = typeof req.body?.relationType === 'string' ? req.body.relationType : 'relates_to';
@@ -405,6 +405,11 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
       targetActivityId,
       relationType,
     });
+    const metadata =
+      req.body?.metadata ??
+      (Array.isArray(req.body?.required_status)
+        ? { required_status: req.body.required_status }
+        : undefined);
     const result = await createOrReplace({
       sourceType: 'ACTIVITY',
       sourceId: resolved.sourceActivityId,
@@ -413,6 +418,7 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
       relationshipType: resolved.relationshipType,
       createdByUserId: actor(req).userId,
       rejectDuplicateRelationshipType: true,
+      metadata,
     });
     return res.status(201).json(
       mcpOk({
@@ -438,8 +444,6 @@ router.post('/activities/:activityId/links/activity', authenticateToken, async (
 router.post('/activities/:activityId/links/wiki', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   const pageId = typeof req.body?.pageId === 'string' ? req.body.pageId : '';
   const relationType = typeof req.body?.relationType === 'string' ? req.body.relationType : 'documents';
@@ -493,6 +497,11 @@ router.get('/activities/:activityId/links', authenticateToken, async (req, res) 
       globalRole: a.globalRole,
     });
 
+    const targetTypeFilter =
+      typeof req.query.targetType === 'string' ? req.query.targetType.trim().toLowerCase() : '';
+    const relationTypeFilter =
+      typeof req.query.relationType === 'string' ? req.query.relationType.trim().toLowerCase() : '';
+
     const items: Array<Record<string, unknown>> = [];
     for (const item of categorized.dependencies.blocks) {
       items.push({
@@ -539,7 +548,23 @@ router.get('/activities/:activityId/links', authenticateToken, async (req, res) 
       });
     }
 
-    return res.json(mcpOk({ items }));
+    const normalizeTargetType = (raw: string): string => {
+      if (raw === 'wiki' || raw === 'wiki_page') return 'WIKI_PAGE';
+      if (raw === 'activity') return 'ACTIVITY';
+      return raw.toUpperCase();
+    };
+
+    const filtered = items.filter((item) => {
+      if (targetTypeFilter && String(item.targetType).toUpperCase() !== normalizeTargetType(targetTypeFilter)) {
+        return false;
+      }
+      if (relationTypeFilter && String(item.relationType).toLowerCase() !== relationTypeFilter) {
+        return false;
+      }
+      return true;
+    });
+
+    return res.json(mcpOk({ items: filtered }));
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'listActivityLinks failed', { message: e?.message }));
   }
@@ -567,8 +592,6 @@ router.delete('/links/:relationId', authenticateToken, async (req, res) => {
 router.post('/activities/:activityId/archive', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpArchiveActivity({ activityId: req.params.activityId, actor: actor(req) });
@@ -582,8 +605,6 @@ router.post('/activities/:activityId/archive', authenticateToken, async (req, re
 router.post('/activities/:activityId/restore', authenticateToken, async (req, res) => {
   const write = requireWriteEnabled();
   if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
-  const activityWrite = requireActivityWriteEnabled();
-  if (!activityWrite.ok) return res.status(activityWrite.status).json(mcpErr('FORBIDDEN', activityWrite.message));
 
   try {
     const result = await mcpRestoreActivity({ activityId: req.params.activityId, actor: actor(req) });

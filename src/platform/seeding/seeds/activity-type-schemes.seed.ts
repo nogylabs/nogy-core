@@ -68,7 +68,7 @@ const defaultSchemes: TypeSchemeDefinition[] = [
     description: 'Three-level hierarchy for software development',
     maxLevels: 3,
     hierarchy: [
-      ['SUB_TASK'],               // L0 (lowest)
+      ['SUB_TASK', 'AGENT_TASK'], // L0 (lowest)
       ['STORY', 'TASK', 'BUG'],   // L1
       ['FEATURE'],                // L2 (highest)
     ],

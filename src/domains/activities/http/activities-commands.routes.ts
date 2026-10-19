@@ -4,6 +4,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { generateJiraRank, getHighestRank, calculateRankBetween } from '../lib/rank.js';
 import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
+import { propagateParentStoryStatusFromAgentTask } from '../core/parent-status-propagation.js';
 import {
   emitActivityAssigned,
   emitActivityCompleted,
@@ -1338,6 +1339,11 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
           actorUserId: actorId,
         });
       }
+
+      await propagateParentStoryStatusFromAgentTask(tx, {
+        childActivityId: id,
+        actorUserId: actorId,
+      });
 
       return updated;
     });

@@ -16,6 +16,10 @@ export type RelationshipTargetDto = {
   activityTypeIcon?: string;
   activityTypeColor?: string;
   activityTypeName?: string;
+  /** NG-724-P4 — BLOCKS DAG: statuses on blocker that unblock the dependent */
+  requiredStatus?: string[];
+  /** Current status key of activity blocker target */
+  blockerCurrentStatusKey?: string;
 };
 
 export type CategorizedActivityRelationshipsDto = {

@@ -184,6 +184,70 @@ export async function getWikiPageById(pageId: string): Promise<WikiPageDto | nul
   return row ? toPageDto(row) : null;
 }
 
+export type WikiPageRefDto = {
+  id: string;
+  title: string;
+  slug: string;
+  parentPageId: string | null;
+  sortOrder: number;
+  versionNumber: number;
+  updatedAt: string;
+};
+
+const wikiPageRefSelect = {
+  id: true,
+  title: true,
+  slug: true,
+  parentPageId: true,
+  sortOrder: true,
+  versionNumber: true,
+  updatedAt: true,
+} as const;
+
+function toWikiPageRef(row: {
+  id: string;
+  title: string;
+  slug: string;
+  parentPageId: string | null;
+  sortOrder: number;
+  versionNumber: number;
+  updatedAt: Date;
+}): WikiPageRefDto {
+  return {
+    id: row.id,
+    title: row.title,
+    slug: row.slug,
+    parentPageId: row.parentPageId,
+    sortOrder: row.sortOrder,
+    versionNumber: row.versionNumber,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Parent page ref for a page, or null when the page is at the wiki root (NG-724-P11). */
+export async function getWikiPageParent(pageId: string): Promise<WikiPageRefDto | null> {
+  const page = await prisma.wikiPage.findFirst({
+    where: { id: pageId, archivedAt: null },
+    select: { parentPageId: true },
+  });
+  if (!page?.parentPageId) return null;
+  const parent = await prisma.wikiPage.findFirst({
+    where: { id: page.parentPageId, archivedAt: null },
+    select: wikiPageRefSelect,
+  });
+  return parent ? toWikiPageRef(parent) : null;
+}
+
+/** Direct (non-archived) children of a page, ordered by sortOrder (NG-724-P11). */
+export async function getWikiPageChildren(pageId: string): Promise<WikiPageRefDto[]> {
+  const rows = await prisma.wikiPage.findMany({
+    where: { parentPageId: pageId, archivedAt: null },
+    select: wikiPageRefSelect,
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+  });
+  return rows.map(toWikiPageRef);
+}
+
 /** Includes archived pages — for callers with VIEW_ARCHIVE (NG-715-P20). */
 export async function getWikiPageByIdIncludingArchived(pageId: string): Promise<WikiPageDto | null> {
   const row = await prisma.wikiPage.findFirst({

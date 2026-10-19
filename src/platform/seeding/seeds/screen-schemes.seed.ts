@@ -124,7 +124,8 @@ export async function seedScreenSchemes() {
         { activityTypeKey: "STORY", screenName: "DEFAULT: Scrum Screen" },
         { activityTypeKey: "TASK", screenName: "DEFAULT: Kanban Screen" },
         { activityTypeKey: "BUG", screenName: "DEFAULT: Scrum Screen" },
-        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Software Generic Screen" }
+        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Software Generic Screen" },
+        { activityTypeKey: "AGENT_TASK", screenName: "DEFAULT: Software Generic Screen" }
       ]
     }
   ];

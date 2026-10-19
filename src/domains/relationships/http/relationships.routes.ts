@@ -181,6 +181,7 @@ router.post('/', authenticateToken, async (req, res) => {
       targetId: String(body.targetId),
       relationshipType,
       createdByUserId: a.userId,
+      metadata: body.metadata,
     });
     return res.status(201).json(result);
   } catch (error) {
