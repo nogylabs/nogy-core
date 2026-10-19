@@ -9,6 +9,16 @@ import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-vie
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
 import { runActivitySearchQuery } from '../services/run-activity-search-query.service.js';
+import { resolveViewableWorkspaceIds } from '../services/resolve-viewable-workspace-ids.js';
+import { runWikiSearchQuery } from '../services/run-wiki-search-query.service.js';
+import { runWhiteboardSearchQuery } from '../services/run-whiteboard-search-query.service.js';
+import {
+  clampKnowledgePageSize,
+  decodeKnowledgeCursor,
+  parseKnowledgeQuery,
+  parseKnowledgeSort,
+  parseKnowledgeWorkspaceId,
+} from '../shared/knowledge-search-params.js';
 import { reindexWorkspaces } from '../services/search-document.service.js';
 import {
   collectReporterAssigneeIds,
@@ -84,6 +94,54 @@ router.get('/options', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Search options error:', error);
     return res.status(500).json({ error: 'Failed to load search options' });
+  }
+});
+
+async function handleKnowledgeSearch(
+  req: Parameters<Parameters<typeof router.get>[1]>[0],
+  res: Parameters<Parameters<typeof router.get>[1]>[1],
+  permission: 'VIEW_WIKI' | 'VIEW_WHITEBOARD',
+  run: typeof runWikiSearchQuery | typeof runWhiteboardSearchQuery,
+) {
+  const userId = (req as any).user.userId as string;
+  const globalRole = (req as any).user.globalRole as string | undefined;
+  const pageSize = clampKnowledgePageSize(req.query.pageSize);
+  const { sortBy, sortOrder } = parseKnowledgeSort(req.query.sort);
+  const cursor = decodeKnowledgeCursor(req.query.cursor);
+  const workspaceIds = await resolveViewableWorkspaceIds({
+    userId,
+    globalRole,
+    requestedWorkspaceId: parseKnowledgeWorkspaceId(req.query.workspaceIds),
+    permission,
+  });
+  const result = await run({
+    workspaceIds,
+    q: parseKnowledgeQuery(req.query.q),
+    pageSize,
+    sortBy,
+    sortOrder,
+    cursor: cursor && cursor.sortBy === sortBy ? cursor : null,
+  });
+  return res.json({ ...result, pageSize });
+}
+
+// GET /api/search/wiki — NG-726-P6 flat browse. Authorised workspace ids are applied inside the query.
+router.get('/wiki', authenticateToken, async (req, res) => {
+  try {
+    return await handleKnowledgeSearch(req, res, 'VIEW_WIKI', runWikiSearchQuery);
+  } catch (error) {
+    console.error('Wiki search feed error:', error);
+    return res.status(500).json({ error: 'Failed to search wiki pages' });
+  }
+});
+
+// GET /api/search/whiteboard — NG-726-P6 flat browse. Title and description only.
+router.get('/whiteboard', authenticateToken, async (req, res) => {
+  try {
+    return await handleKnowledgeSearch(req, res, 'VIEW_WHITEBOARD', runWhiteboardSearchQuery);
+  } catch (error) {
+    console.error('Whiteboard search feed error:', error);
+    return res.status(500).json({ error: 'Failed to search whiteboards' });
   }
 });
 
