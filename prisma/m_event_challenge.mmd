@@ -12,6 +12,10 @@ erDiagram
   EVENT_CHALLENGE ||--o{ EVENT_CHALLENGE_SCORE_EVENT : "ledger"
   USER ||--o{ EVENT_CHALLENGE_PARTICIPANT : "plays"
   EVENT_CHALLENGE_PARTICIPANT ||--o{ EVENT_CHALLENGE_SCORE_EVENT : "scores"
+  %% NG-726-P14 — logical owner, not a Prisma FK. ownerType EVENT_CHALLENGE_STEP, kind CHALLENGE_STEP_IMAGE
+  EVENT_CHALLENGE_STEP o|..o{ STORED_FILE_LINK : "step image"
+  STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
+  USER ||--o{ STORED_FILE : "uploaded"
 
   PLATFORM_EVENT {
     string id
@@ -66,6 +70,22 @@ erDiagram
     int basePoints
     float multiplier
     int finalPoints
+  }
+
+  STORED_FILE {
+    string id
+    string storageKey
+    string mimeType
+    string uploadedByUserId
+  }
+
+  STORED_FILE_LINK {
+    string id
+    string fileId
+    string ownerType
+    string ownerId
+    string kind
+    boolean isPrimary
   }
 
   USER {}
