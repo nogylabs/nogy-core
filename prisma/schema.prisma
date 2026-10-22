@@ -1380,6 +1380,7 @@ enum StoredFileOwnerType {
   WORKSPACE
   WIKI_PAGE
   WHITEBOARD
+  EVENT_CHALLENGE_STEP
 }
 
 enum StoredFileKind {
@@ -1388,6 +1389,7 @@ enum StoredFileKind {
   LOGO
   WIKI_ATTACHMENT
   WHITEBOARD_ATTACHMENT
+  CHALLENGE_STEP_IMAGE
 }
 
 enum ScreenType {

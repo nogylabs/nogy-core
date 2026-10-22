@@ -10,6 +10,7 @@ import { createStoredFile, linkStoredFile, unlinkStoredFileLink } from '../../..
 import { getStorageAdapter } from '../../../platform/storage/storage.service.js';
 import { findUserByEmail } from '../user-email-lookup.js';
 import { streamUserAvatarToResponse } from '../user-avatar-enrichment.service.js';
+import { emitPlatformProfilePhotoUploaded } from '../../../platform/events/platform-product-event-emitters.js';
 import {
   assertAccountDeletionAllowed,
   resolveAccountDeletionEligibility,
@@ -546,6 +547,12 @@ router.post(
         ownerId: userId,
         kind: StoredFileKind.AVATAR,
       });
+
+      try {
+        await prisma.$transaction((tx) => emitPlatformProfilePhotoUploaded(tx, { userId }));
+      } catch (eventError) {
+        console.error('Profile photo event failed', eventError);
+      }
 
       const avatar = await loadUserAvatarSummary(userId);
       return res.status(201).json({

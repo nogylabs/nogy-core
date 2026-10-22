@@ -67,6 +67,16 @@ export async function tryScorePlatformEvent(
     }
   }
 
+  const alreadyScored = await tx.eventChallengeScoreEvent.findFirst({
+    where: {
+      challengeId: challenge.id,
+      participantId,
+      actionKey: action.actionKey,
+    },
+    select: { id: true },
+  });
+  if (alreadyScored) return { scored: false };
+
   try {
     const multiplier = computeSpeedMultiplier(challenge, action.stepKey);
     const finalPoints = Math.round(action.basePoints * multiplier);

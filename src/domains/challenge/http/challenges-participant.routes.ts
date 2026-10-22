@@ -6,6 +6,7 @@ import { PLATFORM_EVENT_TYPES } from '../../../platform/events/platform-events.c
 import { joinChallengeByToken } from '../services/challenge-join.service.js';
 import { getChallengeLiveState, getParticipantMyState } from '../services/challenge-live.service.js';
 import { getChallengeResults } from '../services/challenge-results.service.js';
+import { readChallengeStepImage } from '../services/challenge-step-image.service.js';
 
 const router = Router();
 
@@ -38,6 +39,14 @@ router.get('/:id/live', authenticateToken, async (req, res) => {
   const live = await getChallengeLiveState(req.params.id);
   if (!live) return res.status(404).json({ success: false, error: 'Not found' });
   res.json({ success: true, ...live });
+});
+
+router.get('/:id/steps/:stepKey/image', authenticateToken, async (req, res) => {
+  const image = await readChallengeStepImage(req.params.id, req.params.stepKey);
+  if (!image) return res.status(404).json({ success: false, error: 'Image not found' });
+  res.setHeader('Content-Type', image.mimeType);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.send(image.buffer);
 });
 
 router.get('/:id/my-state', authenticateToken, async (req, res) => {

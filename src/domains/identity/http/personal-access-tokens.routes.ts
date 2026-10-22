@@ -13,6 +13,8 @@ import {
   PatServiceError,
   revokePersonalAccessToken,
 } from '../../../platform/auth/personal-access-token.service.js';
+import prisma from '../../../platform/persistence/prisma.js';
+import { emitPlatformPatCreated } from '../../../platform/events/platform-product-event-emitters.js';
 
 const router = Router();
 
@@ -40,6 +42,13 @@ router.post('/me/tokens', authenticateToken, requireSessionJwt, async (req: any,
 
     const { token, record } = await createPersonalAccessToken(req.user.userId, name || '', expiry);
     await auditPatCreated(req.user.userId, record.id, record.name, expiry);
+    try {
+      await prisma.$transaction((tx) =>
+        emitPlatformPatCreated(tx, { userId: req.user.userId, tokenId: record.id }),
+      );
+    } catch (eventError) {
+      console.error('PAT created event failed', eventError);
+    }
 
     res.status(201).json({
       success: true,

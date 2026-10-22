@@ -10,8 +10,21 @@ import {
 } from '../services/challenge-lifecycle.service.js';
 import { getChallengeLiveState } from '../services/challenge-live.service.js';
 import { getChallengeResults } from '../services/challenge-results.service.js';
+import {
+  replaceChallengeStepImage,
+  seedChallengeStepImages,
+  challengeStepImageFlags,
+  readChallengeStepImage,
+} from '../services/challenge-step-image.service.js';
+import multer from 'multer';
+import { getMaxUploadBytes } from '../../activities/attachments/activity-attachment.service.js';
 
 const router = Router();
+
+const uploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: Math.min(getMaxUploadBytes(), 5 * 1024 * 1024) },
+});
 
 router.use(authenticateToken, requireSystemAdmin);
 
@@ -38,6 +51,11 @@ router.post('/', async (req, res) => {
         createdByUserId: (req as any).user.userId as string,
       }),
     );
+    try {
+      await seedChallengeStepImages(challenge.id, (req as any).user.userId as string);
+    } catch (seedError) {
+      console.error('Challenge step image seed failed', seedError);
+    }
     res.status(201).json({ success: true, challenge });
   } catch (e) {
     console.error(e);
@@ -51,7 +69,14 @@ router.get('/:id', async (req, res) => {
     include: { steps: { orderBy: { stepOrder: 'asc' } }, workspace: { select: { name: true } } },
   });
   if (!challenge) return res.status(404).json({ success: false, error: 'Not found' });
-  res.json({ success: true, challenge });
+  const images = await challengeStepImageFlags(challenge.steps.map((step) => step.id));
+  res.json({
+    success: true,
+    challenge: {
+      ...challenge,
+      steps: challenge.steps.map((step) => ({ ...step, hasImage: images.has(step.id) })),
+    },
+  });
 });
 
 router.patch('/:id', async (req, res) => {
@@ -111,6 +136,38 @@ router.get('/:id/results', async (req, res) => {
   const results = await getChallengeResults(req.params.id);
   if (!results) return res.status(404).json({ success: false, error: 'Not found' });
   res.json({ success: true, ...results });
+});
+
+router.get('/:id/steps/:stepKey/image', async (req, res) => {
+  const image = await readChallengeStepImage(req.params.id, req.params.stepKey);
+  if (!image) return res.status(404).json({ success: false, error: 'Image not found' });
+  res.setHeader('Content-Type', image.mimeType);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  res.send(image.buffer);
+});
+
+router.post('/:id/steps/:stepKey/image', uploadMiddleware.single('file'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      return res.status(400).json({ success: false, error: 'file field is required' });
+    }
+    await replaceChallengeStepImage({
+      challengeId: req.params.id,
+      stepKey: req.params.stepKey,
+      uploadedByUserId: (req as any).user.userId as string,
+      payload: file.buffer,
+      mimeType: file.mimetype || '',
+      originalFileName: file.originalname || 'step-image',
+    });
+    res.json({ success: true });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'UPLOAD_FAILED';
+    if (msg === 'STEP_NOT_FOUND') return res.status(404).json({ success: false, error: 'Step not found' });
+    if (msg === 'UNSUPPORTED_IMAGE') return res.status(400).json({ success: false, error: 'Unsupported image type' });
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Failed to replace image' });
+  }
 });
 
 export default router;

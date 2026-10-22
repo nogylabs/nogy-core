@@ -28,6 +28,15 @@ function orderRowsByIds<T extends { id: string }>(rows: T[], ids: string[]): T[]
   return [...rows].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
 }
 
+function activityRecencyIso(row: {
+  lastActivityAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+}): string {
+  const stamp = row.lastActivityAt ?? row.updatedAt ?? row.createdAt ?? new Date(0);
+  return stamp instanceof Date ? stamp.toISOString() : new Date(stamp).toISOString();
+}
+
 export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
   const useFts = args.q.trim().length >= MIN_TEXT_QUERY_LEN && args.sortBy !== 'lastActivity';
   const relevanceSkip =
@@ -128,7 +137,7 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
           sortBy: args.sortBy,
           value:
             args.sortBy === 'lastActivity'
-              ? last.lastActivityAt.toISOString()
+              ? activityRecencyIso(last)
               : args.sortBy === 'updatedAt'
                 ? last.updatedAt.toISOString()
                 : args.sortBy === 'key'
