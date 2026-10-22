@@ -44,7 +44,7 @@ export async function buildWhereFromSavedFilterQuery(
     statusKeys: Array.isArray(query.statusKeys) ? query.statusKeys : [],
     statusCategories: parseStatusCategories(
       Array.isArray(query.statusCategories) ? query.statusCategories.join(',') : '',
-    ) as ActivityStatusCategory[],
+    ).values as ActivityStatusCategory[],
     duePreset: query.duePreset ? parseDuePreset(query.duePreset) : null,
     openOnly: query.openOnly === true,
     instanceTimezone,

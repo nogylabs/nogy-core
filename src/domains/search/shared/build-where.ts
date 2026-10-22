@@ -106,6 +106,8 @@ export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder)
       return [{ startDate: ord }, { id: ord }];
     case 'completedAt':
       return [{ completedAt: ord }, { id: ord }];
+    case 'lastActivity':
+      return [{ lastActivityAt: ord }, { id: ord }];
     default:
       return [{ updatedAt: ord }, { id: ord }];
   }

@@ -28,8 +28,17 @@ function orderRowsByIds<T extends { id: string }>(rows: T[], ids: string[]): T[]
   return [...rows].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
 }
 
+function activityRecencyIso(row: {
+  lastActivityAt?: Date | string | null;
+  updatedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+}): string {
+  const stamp = row.lastActivityAt ?? row.updatedAt ?? row.createdAt ?? new Date(0);
+  return stamp instanceof Date ? stamp.toISOString() : new Date(stamp).toISOString();
+}
+
 export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
-  const useFts = args.q.trim().length >= MIN_TEXT_QUERY_LEN;
+  const useFts = args.q.trim().length >= MIN_TEXT_QUERY_LEN && args.sortBy !== 'lastActivity';
   const relevanceSkip =
     args.cursor?.sortBy === 'relevance' ? Math.max(0, parseInt(args.cursor.value, 10) || 0) : 0;
 
@@ -127,13 +136,15 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
       ? encodeCursor({
           sortBy: args.sortBy,
           value:
-            args.sortBy === 'updatedAt'
-              ? last.updatedAt.toISOString()
-              : args.sortBy === 'key'
-                ? last.key
-                : args.sortBy === 'summary'
-                  ? last.summary
-                  : last.updatedAt.toISOString(),
+            args.sortBy === 'lastActivity'
+              ? activityRecencyIso(last)
+              : args.sortBy === 'updatedAt'
+                ? last.updatedAt.toISOString()
+                : args.sortBy === 'key'
+                  ? last.key
+                  : args.sortBy === 'summary'
+                    ? last.summary
+                    : last.updatedAt.toISOString(),
           id: last.id,
         })
       : null;

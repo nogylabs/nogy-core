@@ -56,6 +56,8 @@ export function cursorWhere(sortBy: SortBy, sortOrder: SortOrder, cursor: Cursor
       return compound((cmp: string, value: string) => ({ startDate: { [cmp]: new Date(value) } }));
     case 'completedAt':
       return compound((cmp: string, value: string) => ({ completedAt: { [cmp]: new Date(value) } }));
+    case 'lastActivity':
+      return compound((cmp: string, value: string) => ({ lastActivityAt: { [cmp]: new Date(value) } }));
     default:
       return null;
   }

@@ -14,6 +14,7 @@ import {
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
+import { touchActivityRecency } from '../services/activity-recency.service.js';
 import {
   assertPriorityOptionInEffectiveScheme,
   getDefaultPriorityOptionForWorkspace,
@@ -1296,6 +1297,7 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
         },
       });
 
+      await touchActivityRecency(tx, id, 'STATUS');
       await createActivityEvent(tx, {
         activityId: id,
         type: ActivityEventType.STATUS_CHANGED,

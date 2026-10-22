@@ -152,3 +152,31 @@ export async function emitPlatformUserRegistered(
     source: 'auth.register',
   });
 }
+
+export async function emitPlatformProfilePhotoUploaded(
+  tx: Prisma.TransactionClient,
+  input: { userId: string },
+) {
+  return publishPlatformEvent(tx, {
+    eventType: PLATFORM_EVENT_TYPES.PROFILE_PHOTO_UPLOADED,
+    actorUserId: input.userId,
+    entityType: 'user',
+    entityId: input.userId,
+    sourceType: 'API',
+    source: 'account.avatar',
+  });
+}
+
+export async function emitPlatformPatCreated(
+  tx: Prisma.TransactionClient,
+  input: { userId: string; tokenId: string },
+) {
+  return publishPlatformEvent(tx, {
+    eventType: PLATFORM_EVENT_TYPES.PAT_CREATED,
+    actorUserId: input.userId,
+    entityType: 'personal_access_token',
+    entityId: input.tokenId,
+    sourceType: 'API',
+    source: 'account.pat',
+  });
+}

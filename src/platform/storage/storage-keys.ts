@@ -4,16 +4,15 @@ export type StorageDomain =
   | 'ACTIVITY_ATTACHMENT'
   | 'WIKI_ATTACHMENT'
   | 'WHITEBOARD_ATTACHMENT'
-  | 'USER_AVATAR';
+  | 'USER_AVATAR'
+  | 'CHALLENGE_STEP_IMAGE';
 
 export const STORAGE_DOMAIN_PREFIXES = {
   ACTIVITY_ATTACHMENT: 'activities/attachments',
   WIKI_ATTACHMENT: 'wiki/attachments',
   WHITEBOARD_ATTACHMENT: 'whiteboards/attachments',
-} as const satisfies Record<
-  Extract<StorageDomain, 'ACTIVITY_ATTACHMENT' | 'WIKI_ATTACHMENT' | 'WHITEBOARD_ATTACHMENT'>,
-  string
->;
+  CHALLENGE_STEP_IMAGE: 'challenges/steps',
+} as const satisfies Record<Exclude<StorageDomain, 'USER_AVATAR'>, string>;
 
 export function createPartitionedStorageKey(fileId: string): string {
   const normalized = fileId.trim().toLowerCase();

@@ -69,6 +69,9 @@ const WIKI_ATTACHMENT_KEY =
 const WIKI_ATTACHMENT_KEY_LEGACY =
   /^wiki\/attachments\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
 
+const CHALLENGE_STEP_IMAGE_KEY =
+  /^challenges\/steps\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{8,}$/i;
+
 const USERS_AVATAR_KEY =
   /^users\/avatars\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/[a-f0-9-]{8,}\.(webp|png|jpg|jpeg|gif|bin)$/i;
 
@@ -82,5 +85,6 @@ export function assertValidStorageKey(key: string): void {
   if (ACTIVITIES_ATTACHMENT_KEY.test(key)) return;
   if (WIKI_ATTACHMENT_KEY.test(key)) return;
   if (WIKI_ATTACHMENT_KEY_LEGACY.test(key)) return;
+  if (CHALLENGE_STEP_IMAGE_KEY.test(key)) return;
   throw new Error('Invalid storage key format');
 }

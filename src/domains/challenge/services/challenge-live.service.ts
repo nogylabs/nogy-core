@@ -1,6 +1,7 @@
 import prisma from '../../../platform/persistence/prisma.js';
 import { SCORING_ACTIONS } from '../challenge-scoring.constants.js';
 import { missionIndexForPhase, stepKeyForPhase } from '../challenge-steps.constants.js';
+import { challengeStepImageFlags } from './challenge-step-image.service.js';
 
 const ACTION_LABELS: Record<string, string> = {
   COMPLETE_ACTIVITY: 'Completed activity',
@@ -13,6 +14,17 @@ const ACTION_LABELS: Record<string, string> = {
   ADD_ATTACHMENT: 'Added attachment',
   EDIT_ACTIVITY: 'Updated activity',
   CREATE_ACTIVITY: 'Created activity',
+  SEARCH_FILTER_APPLIED: 'Applied a search filter',
+  OPEN_CATEGORY_TODO: 'Opened To do',
+  OPEN_CATEGORY_IN_PROGRESS: 'Opened In progress',
+  OPEN_CATEGORY_BLOCKED: 'Opened Blocked',
+  OPEN_CATEGORY_WAITING: 'Opened Waiting',
+  OPEN_CATEGORY_DONE: 'Opened Done',
+  WHITEBOARDS_VIEWED: 'Opened Whiteboards',
+  WHITEBOARD_OPENED: 'Opened a whiteboard',
+  ACCOUNT_VIEWED: 'Opened Account',
+  PROFILE_PHOTO_UPLOADED: 'Uploaded a profile photo',
+  PAT_CREATED: 'Created a personal access token',
 };
 
 export async function getChallengeLiveState(challengeId: string, isAdmin = false) {
@@ -67,6 +79,13 @@ export async function getChallengeLiveState(challengeId: string, isAdmin = false
     missionCompleteByParticipant.set(row.participantId, set);
   }
 
+  const steps = await prisma.eventChallengeStep.findMany({
+    where: { challengeId },
+    orderBy: { stepOrder: 'asc' },
+    select: { id: true, stepKey: true },
+  });
+  const images = await challengeStepImageFlags(steps.map((step) => step.id));
+
   return {
     challenge: {
       id: challenge.id,
@@ -91,6 +110,10 @@ export async function getChallengeLiveState(challengeId: string, isAdmin = false
     })),
     leaderboard,
     recentScoreEvents: feed,
+    stepImages: steps.map((step) => ({
+      stepKey: step.stepKey,
+      hasFile: images.has(step.id),
+    })),
     joinUrl: `/register?game=${challenge.joinToken}`,
   };
 }

@@ -14,6 +14,7 @@ import {
   hasAllowlistedActivityFieldChange,
 } from '../../../platform/events/activity-updated-allowlist.js';
 import { emitPlatformActivityUpdated } from '../../../platform/events/platform-product-event-emitters.js';
+import { touchActivityRecency } from './activity-recency.service.js';
 
 type Ok = { ok: true; activity: any };
 type Err = {
@@ -287,6 +288,25 @@ export async function updateActivityFieldsShared(params: {
         actorUserId: actorId,
         changedFields: allowlisted,
       });
+    }
+
+    const priorityChanged = priorityOptionId !== undefined && updateData.priorityOptionId !== activity.priorityOptionId;
+    const userFacingChanged =
+      summary !== undefined ||
+      description !== undefined ||
+      reporterId !== undefined ||
+      tags !== undefined ||
+      startDate !== undefined ||
+      dueDate !== undefined;
+    const recency = priorityChanged
+      ? 'PRIORITY'
+      : shouldTrackAssignee
+        ? 'ASSIGNED'
+        : userFacingChanged
+          ? 'UPDATED'
+          : null;
+    if (recency) {
+      await touchActivityRecency(tx, id, recency);
     }
   });
 

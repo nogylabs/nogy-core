@@ -778,6 +778,9 @@ model Activity {
   archivedByUserId String?
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
+  /// NG-726-P3 — shared chronological activity clock. Not @updatedAt.
+  lastActivityAt   DateTime             @default(now())
+  lastActivityType ActivityRecencyType  @default(CREATED)
   archivedBy      User?                @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
   priorityOption  PriorityOption?      @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
   activityType    ActivityType         @relation(fields: [activityTypeId], references: [id])
@@ -813,6 +816,8 @@ model Activity {
   @@index([workspaceId, assigneeId, onboardingCatalogKey])
   @@index([priorityOptionId])
   @@index([workspaceId, archivedAt])
+  @@index([lastActivityAt, id])
+  @@index([workspaceId, lastActivityAt, id])
 }
 
 /// NG-402-P2: system + per-workspace priority option sets (weights for sort only).
@@ -1348,6 +1353,15 @@ enum FieldUiHint {
   COLOR_DROPDOWN
 }
 
+enum ActivityRecencyType {
+  CREATED
+  COMMENTED
+  STATUS
+  ASSIGNED
+  PRIORITY
+  UPDATED
+}
+
 enum ActivityEventType {
   CREATED
   STATUS_CHANGED
@@ -1366,6 +1380,7 @@ enum StoredFileOwnerType {
   WORKSPACE
   WIKI_PAGE
   WHITEBOARD
+  EVENT_CHALLENGE_STEP
 }
 
 enum StoredFileKind {
@@ -1374,6 +1389,7 @@ enum StoredFileKind {
   LOGO
   WIKI_ATTACHMENT
   WHITEBOARD_ATTACHMENT
+  CHALLENGE_STEP_IMAGE
 }
 
 enum ScreenType {

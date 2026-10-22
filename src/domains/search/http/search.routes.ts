@@ -3,11 +3,22 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable, listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { decodeCursor } from '../shared/cursor.js';
+import { enrichActivityCardMetadata } from '../shared/activity-card-metadata.js';
 import { clampPageSize, parseCsv, parseDuePreset, parseOpenOnly, parseSort, parseStatusCategories } from '../shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
 import { runActivitySearchQuery } from '../services/run-activity-search-query.service.js';
+import { resolveViewableWorkspaceIds } from '../services/resolve-viewable-workspace-ids.js';
+import { runWikiSearchQuery } from '../services/run-wiki-search-query.service.js';
+import { runWhiteboardSearchQuery } from '../services/run-whiteboard-search-query.service.js';
+import {
+  clampKnowledgePageSize,
+  decodeKnowledgeCursor,
+  parseKnowledgeQuery,
+  parseKnowledgeSort,
+  parseKnowledgeWorkspaceId,
+} from '../shared/knowledge-search-params.js';
 import { reindexWorkspaces } from '../services/search-document.service.js';
 import {
   collectReporterAssigneeIds,
@@ -86,6 +97,54 @@ router.get('/options', authenticateToken, async (req, res) => {
   }
 });
 
+async function handleKnowledgeSearch(
+  req: Parameters<Parameters<typeof router.get>[1]>[0],
+  res: Parameters<Parameters<typeof router.get>[1]>[1],
+  permission: 'VIEW_WIKI' | 'VIEW_WHITEBOARD',
+  run: typeof runWikiSearchQuery | typeof runWhiteboardSearchQuery,
+) {
+  const userId = (req as any).user.userId as string;
+  const globalRole = (req as any).user.globalRole as string | undefined;
+  const pageSize = clampKnowledgePageSize(req.query.pageSize);
+  const { sortBy, sortOrder } = parseKnowledgeSort(req.query.sort);
+  const cursor = decodeKnowledgeCursor(req.query.cursor);
+  const workspaceIds = await resolveViewableWorkspaceIds({
+    userId,
+    globalRole,
+    requestedWorkspaceId: parseKnowledgeWorkspaceId(req.query.workspaceIds),
+    permission,
+  });
+  const result = await run({
+    workspaceIds,
+    q: parseKnowledgeQuery(req.query.q),
+    pageSize,
+    sortBy,
+    sortOrder,
+    cursor: cursor && cursor.sortBy === sortBy ? cursor : null,
+  });
+  return res.json({ ...result, pageSize });
+}
+
+// GET /api/search/wiki — NG-726-P6 flat browse. Authorised workspace ids are applied inside the query.
+router.get('/wiki', authenticateToken, async (req, res) => {
+  try {
+    return await handleKnowledgeSearch(req, res, 'VIEW_WIKI', runWikiSearchQuery);
+  } catch (error) {
+    console.error('Wiki search feed error:', error);
+    return res.status(500).json({ error: 'Failed to search wiki pages' });
+  }
+});
+
+// GET /api/search/whiteboard — NG-726-P6 flat browse. Title and description only.
+router.get('/whiteboard', authenticateToken, async (req, res) => {
+  try {
+    return await handleKnowledgeSearch(req, res, 'VIEW_WHITEBOARD', runWhiteboardSearchQuery);
+  } catch (error) {
+    console.error('Whiteboard search feed error:', error);
+    return res.status(500).json({ error: 'Failed to search whiteboards' });
+  }
+});
+
 // GET /api/search
 router.get('/', authenticateToken, async (req, res) => {
   try {
@@ -97,7 +156,10 @@ router.get('/', authenticateToken, async (req, res) => {
 
     const filterWorkspaceIds = parseCsv(req.query.workspaceIds);
     const statusKeys = parseCsv(req.query.statusKeys);
-    const statusCategories = parseStatusCategories(req.query.statusCategories);
+    const statusCategoryQuery = parseStatusCategories(req.query.statusCategories);
+    if (statusCategoryQuery.invalid.length > 0) {
+      return res.status(400).json({ error: 'Invalid statusCategories' });
+    }
     const typeKeys = parseCsv(req.query.typeKeys);
     const duePreset = parseDuePreset(req.query.duePreset);
     const openOnly = parseOpenOnly(req.query.openOnly);
@@ -132,7 +194,7 @@ router.get('/', authenticateToken, async (req, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
-      statusCategories,
+      statusCategories: statusCategoryQuery.values,
       duePreset,
       openOnly,
       instanceTimezone,
@@ -143,15 +205,14 @@ router.get('/', authenticateToken, async (req, res) => {
     });
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
-    const enrichedItems = enrichActivityListRows(items, avatarMap);
+    const enrichedItems = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap) as any);
 
     return res.json({
-      items: enrichedItems.map((a: any) => ({
-        ...a,
-        updatedAt: a.updatedAt.toISOString(),
-        startDate: a.startDate ? a.startDate.toISOString() : null,
-        dueDate: a.dueDate ? a.dueDate.toISOString() : null,
-        completedAt: a.completedAt ? a.completedAt.toISOString() : null,
+      items: enrichedItems.map((activity: any) => ({
+        ...activity,
+        startDate: activity.startDate instanceof Date ? activity.startDate.toISOString() : activity.startDate ?? null,
+        dueDate: activity.dueDate instanceof Date ? activity.dueDate.toISOString() : activity.dueDate ?? null,
+        completedAt: activity.completedAt instanceof Date ? activity.completedAt.toISOString() : activity.completedAt ?? null,
       })),
       nextCursor,
       pageSize,

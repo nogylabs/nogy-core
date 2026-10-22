@@ -2,13 +2,15 @@ import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
-import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import { cursorWhere, decodeCursor, encodeCursor } from '../../search/shared/cursor.js';
+import { enrichActivityCardMetadata } from '../../search/shared/activity-card-metadata.js';
+import { parseCsv, parseSort, parseStatusCategories } from '../../search/shared/query-params.js';
 import {
   runWorkspaceActivityListSearch,
   orderRowsByIds,
   MIN_TEXT_QUERY_LEN,
 } from '../../search/services/activity-fts-engine.service.js';
-import { parseCsv } from '../../search/shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
 import {
@@ -66,14 +68,18 @@ const ACTIVITY_LIST_SELECT = {
   id: true,
   key: true,
   summary: true,
+  description: true,
   rank: true,
   createdAt: true,
   updatedAt: true,
+  lastActivityAt: true,
+  lastActivityType: true,
   startDate: true,
   dueDate: true,
   completedAt: true,
   tags: true,
   parentId: true,
+  parent: { select: { id: true, key: true, summary: true } },
   activityType: {
     select: {
       id: true,
@@ -195,6 +201,10 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
+    const statusCategoryQuery = parseStatusCategories(req.query.statusCategories);
+    if (statusCategoryQuery.invalid.length > 0) {
+      return res.status(400).json({ error: 'Invalid statusCategories' });
+    }
 
     const filterWhere = buildActivitySearchWhere({
       effectiveWorkspaceIds: [id],
@@ -203,6 +213,7 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
+      statusCategories: statusCategoryQuery.values,
     });
 
     const rootId = await resolveRootActivityId(id, activityId);
@@ -325,7 +336,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
     );
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
-    const enriched = enrichActivityListRows(items, avatarMap);
+    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap));
 
     return res.json({ items: enriched });
   } catch (error) {
@@ -357,6 +368,10 @@ router.get('/:id/activities', async (req: any, res) => {
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, req.user.userId);
     const typeKeys = parseCsv(req.query.typeKeys);
     const statusKeys = parseCsv(req.query.statusKeys);
+    const statusCategoryQuery = parseStatusCategories(req.query.statusCategories);
+    if (statusCategoryQuery.invalid.length > 0) {
+      return res.status(400).json({ error: 'Invalid statusCategories' });
+    }
 
     try {
       await assertWorkspaceReadable(req.user.userId, req.user.globalRole, id);
@@ -366,6 +381,52 @@ router.get('/:id/activities', async (req: any, res) => {
     }
 
     const scopeRaw = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+    const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : '';
+    if (sortRaw.startsWith('lastActivity') && scopeRaw !== 'portfolioRollup') {
+      const { sortBy, sortOrder } = parseSort(sortRaw);
+      const cursor = decodeCursor(req.query.cursor);
+      const whereBase = buildActivitySearchWhere({
+        effectiveWorkspaceIds: [id],
+        q,
+        assigneeIds,
+        reporterIds,
+        typeKeys,
+        statusKeys,
+        statusCategories: statusCategoryQuery.values,
+      });
+      const where: any = { ...whereBase };
+      const cursorClause = cursor ? cursorWhere(sortBy, sortOrder, cursor) : null;
+      if (cursorClause) where.AND = [...(where.AND || []), cursorClause];
+      const orderBy = buildActivitySearchOrderBy(sortBy, sortOrder);
+      const [rows, totalCount] = await Promise.all([
+        prisma.activity.findMany({
+          where,
+          select: ACTIVITY_LIST_SELECT,
+          orderBy,
+          take: take + 1,
+        }),
+        prisma.activity.count({ where: whereBase }),
+      ]);
+      const hasMore = rows.length > take;
+      const page = hasMore ? rows.slice(0, take) : rows;
+      const last = page[page.length - 1] as { id: string; lastActivityAt?: Date } | undefined;
+      const nextCursor =
+        hasMore && last?.lastActivityAt
+          ? encodeCursor({ sortBy: 'lastActivity', value: last.lastActivityAt.toISOString(), id: last.id })
+          : null;
+      const typeIdToLevel = await loadTypeIdToLevel(id);
+      const activitiesWithLevel = mapRowsWithLevel(page, typeIdToLevel);
+      const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
+      const enriched = await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap));
+      return res.json({
+        items: enriched,
+        activities: enriched,
+        total: totalCount,
+        totalMode: 'flat',
+        limit: take,
+        nextCursor,
+      });
+    }
     if (scopeRaw === 'portfolioRollup') {
       const gate = await prisma.workspace.findUnique({
         where: { id },
@@ -504,6 +565,7 @@ router.get('/:id/activities', async (req: any, res) => {
       reporterIds,
       typeKeys,
       statusKeys,
+      statusCategories: statusCategoryQuery.values,
     });
 
     if (listMode === 'roots') {
@@ -528,7 +590,7 @@ router.get('/:id/activities', async (req: any, res) => {
       );
 
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(mapped));
-      const enriched = enrichActivityListRows(mapped, avatarMap);
+      const enriched = await enrichActivityCardMetadata(enrichActivityListRows(mapped, avatarMap));
 
       return res.json({
         items: enriched,
@@ -555,7 +617,7 @@ router.get('/:id/activities', async (req: any, res) => {
     });
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
-    const enriched = enrichActivityListRows(activitiesWithLevel, avatarMap);
+    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap));
 
     res.json({
       items: enriched,

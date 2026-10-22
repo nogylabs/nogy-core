@@ -1,5 +1,3 @@
-import type { ActivityStatusCategory } from '@prisma/client';
-
 export type SortBy =
   | 'updatedAt'
   | 'key'
@@ -12,11 +10,13 @@ export type SortBy =
   | 'dueDate'
   | 'startDate'
   | 'completedAt'
+  | 'lastActivity'
   | 'relevance';
 export type SortOrder = 'asc' | 'desc';
 export type DuePreset = 'today' | 'overdue';
 
-const STATUS_CATEGORIES = new Set<string>(['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE']);
+export const ACTIVITY_STATUS_CATEGORIES = ['TODO', 'IN_PROGRESS', 'BLOCKED', 'WAITING', 'DONE'] as const;
+export type ActivityStatusCategoryName = (typeof ACTIVITY_STATUS_CATEGORIES)[number];
 
 export function parseCsv(raw: unknown): string[] {
   if (typeof raw !== 'string') return [];
@@ -24,6 +24,25 @@ export function parseCsv(raw: unknown): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+export function parseStatusCategories(raw: unknown): { values: ActivityStatusCategoryName[]; invalid: string[] } {
+  const values: ActivityStatusCategoryName[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<ActivityStatusCategoryName>();
+  for (const token of parseCsv(raw)) {
+    const key = token.toUpperCase();
+    if (!(ACTIVITY_STATUS_CATEGORIES as readonly string[]).includes(key)) {
+      invalid.push(token);
+      continue;
+    }
+    const category = key as ActivityStatusCategoryName;
+    if (!seen.has(category)) {
+      seen.add(category);
+      values.push(category);
+    }
+  }
+  return { values, invalid };
 }
 
 export function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder } {
@@ -40,7 +59,9 @@ export function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder 
     by === 'reporter' ||
     by === 'dueDate' ||
     by === 'startDate' ||
-    by === 'completedAt'
+    by === 'completedAt' ||
+    by === 'lastActivity' ||
+    by === 'relevance'
       ? (by as SortBy)
       : 'updatedAt';
   const sortOrder: SortOrder = order === 'asc' ? 'asc' : 'desc';
@@ -51,10 +72,6 @@ export function clampPageSize(raw: unknown, defaultsTo = 50): number {
   const n = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : defaultsTo;
   if (!Number.isFinite(n)) return defaultsTo;
   return Math.min(Math.max(Math.floor(n), 1), 200);
-}
-
-export function parseStatusCategories(raw: unknown): ActivityStatusCategory[] {
-  return parseCsv(raw).filter((v): v is ActivityStatusCategory => STATUS_CATEGORIES.has(v)) as ActivityStatusCategory[];
 }
 
 export function parseDuePreset(raw: unknown): DuePreset | null {
