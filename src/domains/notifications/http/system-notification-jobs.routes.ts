@@ -8,7 +8,7 @@ import {
 
 const router = Router();
 
-const DEFAULT_PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 
 function parsePage(raw: unknown): number {
@@ -35,8 +35,9 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
 
     const where = statusFilter ? { status: statusFilter } : {};
 
-    const [total, rows] = await Promise.all([
+    const [total, pendingEventCount, rows] = await Promise.all([
       prisma.notificationJob.count({ where }),
+      prisma.domainEvent.count({ where: { dispatchStatus: 'PENDING' } }),
       prisma.notificationJob.findMany({
         where,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -66,7 +67,7 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
       };
     });
 
-    return res.json({ jobs, page, pageSize, total });
+    return res.json({ jobs, page, pageSize, total, pendingEventCount });
   } catch (e) {
     console.error('[system-notification-jobs] list failed', e);
     return res.status(500).json({ success: false, error: 'Failed to list notification jobs' });
@@ -122,18 +123,55 @@ router.delete('/jobs/:id', authenticateToken, requireSystemAdmin, async (req, re
   }
 });
 
-/** DELETE /api/system/notifications/jobs?scope=all|failed — hard delete (SYSTEM_ADMIN only). */
+/** POST /api/system/notifications/jobs/bulk-delete — delete the selected job ids. */
+router.post('/jobs/bulk-delete', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id: unknown) => typeof id === 'string' && id.length > 0) : [];
+    if (ids.length === 0) {
+      return res.status(400).json({ success: false, error: 'ids must list at least one job' });
+    }
+    const result = await prisma.notificationJob.deleteMany({ where: { id: { in: ids } } });
+    return res.json({ success: true, deletedCount: result.count });
+  } catch (e) {
+    console.error('[system-notification-jobs] bulk delete failed', e);
+    return res.status(500).json({ success: false, error: 'Failed to delete selected jobs' });
+  }
+});
+
+/** DELETE /api/system/notifications/jobs?scope=all|failed|sent|unsent */
 router.delete('/jobs', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const scope = typeof req.query.scope === 'string' ? req.query.scope : '';
-    if (scope !== 'all' && scope !== 'failed') {
-      return res.status(400).json({ success: false, error: 'Query scope must be "all" or "failed"' });
+    if (scope !== 'all' && scope !== 'failed' && scope !== 'sent' && scope !== 'unsent') {
+      return res.status(400).json({ success: false, error: 'Query scope must be "all", "failed", "sent", or "unsent"' });
     }
 
-    const result =
-      scope === 'failed'
-        ? await prisma.notificationJob.deleteMany({ where: { status: 'FAILED' } })
-        : await prisma.notificationJob.deleteMany({});
+    if (scope === 'unsent') {
+      const pendingEvents = await prisma.domainEvent.findMany({
+        where: { dispatchStatus: 'PENDING' },
+        select: { id: true },
+      });
+      const eventIds = pendingEvents.map((row) => row.id);
+      const jobs = await prisma.notificationJob.deleteMany({
+        where: {
+          OR: [
+            { status: 'PENDING' },
+            ...(eventIds.length > 0 ? [{ domainEventId: { in: eventIds } }] : []),
+          ],
+        },
+      });
+      const events = await prisma.domainEvent.deleteMany({ where: { dispatchStatus: 'PENDING' } });
+      return res.json({ success: true, deletedCount: jobs.count + events.count, deletedJobs: jobs.count, deletedEvents: events.count });
+    }
+
+    const result = await prisma.notificationJob.deleteMany({
+      where:
+        scope === 'failed'
+          ? { status: 'FAILED' }
+          : scope === 'sent'
+            ? { status: { in: ['DONE', 'FAILED'] } }
+            : {},
+    });
 
     return res.json({ success: true, deletedCount: result.count });
   } catch (e) {
