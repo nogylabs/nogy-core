@@ -11,7 +11,7 @@ function notesBlock(notes: string): string {
                   </div>`;
 }
 
-export function accessRequestDecisionBodyFragment(ctx: AccessRequestDecisionEmailContext): string {
+export function accessRequestDecisionBodyFragment(ctx: AccessRequestDecisionEmailContext, productName: string): string {
   const isApproved = ctx.decision === 'approved';
   const statusColor = isApproved ? '#10b981' : '#6b7280';
   const headline = isApproved ? 'Access request approved' : 'Access request update';
@@ -27,7 +27,7 @@ export function accessRequestDecisionBodyFragment(ctx: AccessRequestDecisionEmai
   const mainHtml = isApproved
     ? `
                   <p style="margin: 20px 0 0 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    Your access request was <strong>approved</strong>. You will receive a separate email with the subject <strong>Activate Your NoGira Account</strong>. Open that message and use the link there to set your password and sign in.
+                    Your access request was <strong>approved</strong>. You will receive a separate email with the subject <strong>Activate Your ${escapeHtml(productName)} Account</strong>. Open that message and use the link there to set your password and sign in.
                   </p>
                   <p style="margin: 16px 0 0 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
                     After you finish activation, you can sign in at:
@@ -64,7 +64,7 @@ export function accessRequestDecisionBodyFragment(ctx: AccessRequestDecisionEmai
               </tr>`;
 }
 
-export function accessRequestDecisionBodyText(ctx: AccessRequestDecisionEmailContext): string {
+export function accessRequestDecisionBodyText(ctx: AccessRequestDecisionEmailContext, productName: string): string {
   const isApproved = ctx.decision === 'approved';
   const greet = ctx.fullName || ctx.email;
   const login = `${ctx.instanceUrl}/login`;
@@ -77,7 +77,7 @@ Hi ${greet},
 
 Your access request was approved.
 
-You will receive a separate email with the subject "Activate Your NoGira Account". Use the link in that message to set your password and sign in.
+You will receive a separate email with the subject "Activate Your ${productName} Account". Use the link in that message to set your password and sign in.
 
 After activation, sign in at: ${login}
 ${notes}`.trim();

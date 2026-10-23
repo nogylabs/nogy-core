@@ -11,15 +11,15 @@ export function composePasswordResetEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + passwordResetBodyFragment(ctx) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + passwordResetBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
   const html = baseEmailLayout({
-    documentTitle: 'Reset Your NoGira Password',
-    preheader: 'Reset your NoGira password using the link below.',
+    documentTitle: `Reset Your ${branding.productName} Password`,
+    preheader: `Reset your ${branding.productName} password using the link below.`,
     cardRowsHtml,
   });
-  const text = `${passwordResetBodyText(ctx)}\n\n${emailFooterText(branding)}`;
+  const text = `${passwordResetBodyText(ctx, branding.productName)}\n\n${emailFooterText(branding)}`;
   return {
-    subject: 'Reset Your NoGira Password',
+    subject: `Reset Your ${branding.productName} Password`,
     html,
     text,
     metadata: { templateKey: 'password_reset', templateVersion: EMAIL_TEMPLATE_VERSION },

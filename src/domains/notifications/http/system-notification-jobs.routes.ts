@@ -49,7 +49,7 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
     ]);
 
     const jobs = rows.map((j) => {
-      const payload = j.payload as { to?: string; subject?: string };
+      const payload = j.payload as { to?: string; subject?: string; smtpMessageId?: string };
       return {
         id: j.id,
         type: j.type,
@@ -60,6 +60,7 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
         createdAt: j.createdAt.toISOString(),
         completedAt: j.completedAt?.toISOString() ?? null,
         lastError: j.lastError,
+        smtpMessageId: typeof payload?.smtpMessageId === 'string' ? payload.smtpMessageId : null,
         recipientPreview: typeof payload?.to === 'string' ? payload.to : '',
         subjectPreview: typeof payload?.subject === 'string' ? payload.subject.slice(0, 80) : '',
       };
@@ -103,6 +104,21 @@ router.post('/jobs/:id/retry', authenticateToken, requireSystemAdmin, async (req
   } catch (e) {
     console.error('[system-notification-jobs] retry failed', e);
     return res.status(500).json({ success: false, error: 'Failed to retry job' });
+  }
+});
+
+/** DELETE /api/system/notifications/jobs/:id — one delivery job (SYSTEM_ADMIN only). */
+router.delete('/jobs/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const existing = await prisma.notificationJob.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Job not found' });
+    }
+    await prisma.notificationJob.delete({ where: { id: existing.id } });
+    return res.json({ success: true });
+  } catch (e) {
+    console.error('[system-notification-jobs] delete one failed', e);
+    return res.status(500).json({ success: false, error: 'Failed to delete job' });
   }
 });
 

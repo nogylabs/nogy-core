@@ -27,7 +27,7 @@ export function composeSmtpTestEmail(branding: EmailBranding): EmailTemplateResu
   const cardRowsHtml = emailHeaderPartial(branding) + smtpTestBodyFragment() + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: 'SMTP Configuration Test',
-    preheader: 'Verify your NoGira SMTP settings.',
+    preheader: `Verify your ${branding.productName} SMTP settings.`,
     cardRowsHtml,
   });
   const text = `${smtpTestBodyText()}\n\n${emailFooterText(branding)}`;

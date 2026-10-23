@@ -71,6 +71,12 @@ describe('assertValidStorageKey', () => {
     );
   });
 
+  it('accepts form logo keys', () => {
+    assert.doesNotThrow(() =>
+      assertValidStorageKey(`forms/logos/ec/7f/${SAMPLE_UUID}`)
+    );
+  });
+
   it('accepts users avatar keys', () => {
     assert.doesNotThrow(() =>
       assertValidStorageKey(`users/avatars/${SAMPLE_USER}/${SAMPLE_UUID}.webp`)

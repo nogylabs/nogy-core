@@ -8,65 +8,68 @@ datasource db {
 }
 
 model User {
-  id                      String                   @id @default(uuid())
-  email                   String?
-  password                String?
-  fullName                String?
-  timezone                String                   @default("UTC")
-  emailVerified           Boolean                  @default(false)
+  id                          String                      @id @default(uuid())
+  email                       String?
+  password                    String?
+  fullName                    String?
+  timezone                    String                      @default("UTC")
+  emailVerified               Boolean                     @default(false)
   /// When false, user cannot authenticate (NG-111); default true for all eligible accounts.
-  isAccountEnabled        Boolean                  @default(true)
+  isAccountEnabled            Boolean                     @default(true)
   /// NG-708 (NGF-051): how the account was created.
-  origin                  UserOrigin               @default(ADMIN_CREATED)
+  origin                      UserOrigin                  @default(ADMIN_CREATED)
   /// NG-708 (NGF-051): ACTIVE | ARCHIVED | ANONYMIZED — supersedes disable semantics long-term.
-  lifecycleStatus         UserLifecycleStatus      @default(ACTIVE)
-  archivedAt              DateTime?
-  archivedByUserId        String?
-  anonymizedAt            DateTime?
-  anonymizedByUserId      String?
-  globalRole              GlobalRole               @default(USER)
-  createdAt               DateTime                 @default(now())
-  updatedAt               DateTime                 @updatedAt
-  reviewedAccessRequests  AccessRequest[]
-  assignedActivities      Activity[]               @relation("ActivityAssignee")
-  createdActivities       Activity[]               @relation("ActivityCreator")
-  reportedActivities      Activity[]               @relation("ActivityReporter")
-  activityComments        ActivityComment[]
-  wikiPageComments        WikiPageComment[]
-  wikiPageEvents          WikiPageEvent[]          @relation("WikiPageEventActor")
-  activityEvents          ActivityEvent[]          @relation("ActivityEventActor")
-  activityFieldUserValues ActivityFieldUserValue[]
-  activityFieldValues     ActivityFieldValue[]
-  editedFlows             ActivityFlowVersion[]    @relation("EditedFlows")
-  publishedFlows          ActivityFlowVersion[]    @relation("PublishedFlows")
-  auditLogs               AuditLog[]               @relation("AuditActor")
-  boardsOwned             Board[]                  @relation("BoardOwner")
-  favorites               Favorite[]
-  tokens                  PasswordToken[]
-  savedFilters            SavedFilter[]
-  savedFilterShares       SavedFilterShare[]       @relation("SavedFilterShareRecipient")
-  storedFilesUploaded     StoredFile[]             @relation("StoredFileUploader")
-  directoryAccounts       UserDirectoryAccount[]
-  preferences             UserPreference?
-  ownedWorkspaces         Workspace[]              @relation("WorkspaceOwner")
-  memberships             WorkspaceMembership[]
-  domainEventsAsActor     DomainEvent[]             @relation("DomainEventActor")
-  drivenReleases          WorkspaceRelease[]       @relation("WorkspaceReleaseDriver")
-  onboardingProfile       UserOnboardingProfile?
-  onboardingWizards       UserOnboardingWizard[]
-  sprintsCreated          Sprint[]                 @relation("SprintCreatedBy")
-  wikiPagesCreated        WikiPage[]               @relation("WikiPageCreatedBy")
-  wikiPagesUpdated        WikiPage[]               @relation("WikiPageUpdatedBy")
-  whiteboardsCreated      Whiteboard[]             @relation("WhiteboardCreatedBy")
-  whiteboardsUpdated      Whiteboard[]             @relation("WhiteboardUpdatedBy")
-  activitiesArchived      Activity[]               @relation("ActivityArchivedBy")
-  wikiPagesArchived       WikiPage[]               @relation("WikiPageArchivedBy")
-  whiteboardsArchived     Whiteboard[]             @relation("WhiteboardArchivedBy")
-  personalAccessTokens    PersonalAccessToken[]
-  platformEventsAsActor   PlatformEvent[]            @relation("PlatformEventActor")
-  eventChallengesCreated  EventChallenge[]           @relation("EventChallengeCreatedBy")
-  eventChallengeParticipants EventChallengeParticipant[]
-  entityRelationshipsCreated EntityRelationship[] @relation("EntityRelationshipCreatedBy")
+  lifecycleStatus             UserLifecycleStatus         @default(ACTIVE)
+  archivedAt                  DateTime?
+  archivedByUserId            String?
+  anonymizedAt                DateTime?
+  anonymizedByUserId          String?
+  globalRole                  GlobalRole                  @default(USER)
+  createdAt                   DateTime                    @default(now())
+  updatedAt                   DateTime                    @updatedAt
+  reviewedAccessRequests      AccessRequest[]
+  assignedActivities          Activity[]                  @relation("ActivityAssignee")
+  createdActivities           Activity[]                  @relation("ActivityCreator")
+  reportedActivities          Activity[]                  @relation("ActivityReporter")
+  activityComments            ActivityComment[]
+  wikiPageComments            WikiPageComment[]
+  wikiPageEvents              WikiPageEvent[]             @relation("WikiPageEventActor")
+  activityEvents              ActivityEvent[]             @relation("ActivityEventActor")
+  activityFieldUserValues     ActivityFieldUserValue[]
+  activityFieldValues         ActivityFieldValue[]
+  editedFlows                 ActivityFlowVersion[]       @relation("EditedFlows")
+  publishedFlows              ActivityFlowVersion[]       @relation("PublishedFlows")
+  auditLogs                   AuditLog[]                  @relation("AuditActor")
+  boardsOwned                 Board[]                     @relation("BoardOwner")
+  favorites                   Favorite[]
+  tokens                      PasswordToken[]
+  savedFilters                SavedFilter[]
+  savedFilterShares           SavedFilterShare[]          @relation("SavedFilterShareRecipient")
+  storedFilesUploaded         StoredFile[]                @relation("StoredFileUploader")
+  directoryAccounts           UserDirectoryAccount[]
+  preferences                 UserPreference?
+  ownedWorkspaces             Workspace[]                 @relation("WorkspaceOwner")
+  memberships                 WorkspaceMembership[]
+  domainEventsAsActor         DomainEvent[]               @relation("DomainEventActor")
+  drivenReleases              WorkspaceRelease[]          @relation("WorkspaceReleaseDriver")
+  onboardingProfile           UserOnboardingProfile?
+  onboardingWizards           UserOnboardingWizard[]
+  sprintsCreated              Sprint[]                    @relation("SprintCreatedBy")
+  wikiPagesCreated            WikiPage[]                  @relation("WikiPageCreatedBy")
+  wikiPagesUpdated            WikiPage[]                  @relation("WikiPageUpdatedBy")
+  whiteboardsCreated          Whiteboard[]                @relation("WhiteboardCreatedBy")
+  whiteboardsUpdated          Whiteboard[]                @relation("WhiteboardUpdatedBy")
+  activitiesArchived          Activity[]                  @relation("ActivityArchivedBy")
+  wikiPagesArchived           WikiPage[]                  @relation("WikiPageArchivedBy")
+  whiteboardsArchived         Whiteboard[]                @relation("WhiteboardArchivedBy")
+  personalAccessTokens        PersonalAccessToken[]
+  platformEventsAsActor       PlatformEvent[]             @relation("PlatformEventActor")
+  eventChallengesCreated      EventChallenge[]            @relation("EventChallengeCreatedBy")
+  eventChallengeParticipants  EventChallengeParticipant[]
+  entityRelationshipsCreated  EntityRelationship[]        @relation("EntityRelationshipCreatedBy")
+  activityFormsDefaultCreator ActivityForm[]              @relation("ActivityFormDefaultCreator")
+  activityFormsCreated        ActivityForm[]              @relation("ActivityFormCreatedBy")
+  activityFormsUpdated        ActivityForm[]              @relation("ActivityFormUpdatedBy")
 }
 
 /// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
@@ -99,38 +102,38 @@ model UserPreference {
 }
 
 model UserOnboardingProfile {
-  id                   String    @id @default(uuid())
-  userId               String    @unique
-  intentKeys           String[]
-  departmentKeys       String[]
-  catalogVersion       Int       @default(1)
+  id                             String    @id @default(uuid())
+  userId                         String    @unique
+  intentKeys                     String[]
+  departmentKeys                 String[]
+  catalogVersion                 Int       @default(1)
   /// Prior PM tool from welcome wizard Background step (NG-608 Ph2).
-  priorPmTool          String?
+  priorPmTool                    String?
   /// Set when the user completes **Start** after first-run preview (NG-099 Ph3 gate).
-  completedFirstRunAt DateTime?
+  completedFirstRunAt            DateTime?
   /// Set when Layout performed the one-time wizard-OFF board redirect (NG-713).
   onboardingFirstRunRedirectedAt DateTime?
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
-  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt                      DateTime  @default(now())
+  updatedAt                      DateTime  @updatedAt
+  user                           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
 
 model UserOnboardingWizard {
-  id              String    @id @default(uuid())
-  userId          String
-  wizardKey       String
-  wizardVersion   Int       @default(1)
-  status          String    @default("not_started")
-  currentStepKey  String?
-  contextJson     Json?
-  startedAt       DateTime?
-  completedAt     DateTime?
-  lastSeenAt      DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id             String    @id @default(uuid())
+  userId         String
+  wizardKey      String
+  wizardVersion  Int       @default(1)
+  status         String    @default("not_started")
+  currentStepKey String?
+  contextJson    Json?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  lastSeenAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, wizardKey, wizardVersion])
   @@index([userId])
@@ -184,49 +187,51 @@ model Favorite {
 }
 
 model InstanceSettings {
-  id                          String    @id @default("INSTANCE")
+  id                                          String    @id @default("INSTANCE")
   /// NG-077: true when first-run setup (DB, seeds, first admin) finished
-  setupCompleted              Boolean   @default(false)
-  setupCompletedAt            DateTime?
-  auditRetentionDays          Int?
-  passwordTokenTTLHours       Int       @default(48)
-  defaultTimezone             String    @default("UTC")
-  smtpEnabled                 Boolean   @default(false)
-  smtpHost                    String?
-  smtpPort                    Int?
-  smtpUsername                String?
-  smtpPassword                String?
-  smtpSecure                  Boolean?
-  fromEmail                   String?
-  fromName                    String?
-  replyToEmail                String?
-  smtpUpdatedAt               DateTime?
-  smtpUpdatedByUserId         String?
-  logoData                    String?
-  logoMimeType                String?
-  logoFileName                String?
-  selfRegistrationEnabled     Boolean   @default(false)
+  setupCompleted                              Boolean   @default(false)
+  setupCompletedAt                            DateTime?
+  auditRetentionDays                          Int?
+  passwordTokenTTLHours                       Int       @default(48)
+  defaultTimezone                             String    @default("UTC")
+  smtpEnabled                                 Boolean   @default(false)
+  smtpHost                                    String?
+  smtpPort                                    Int?
+  smtpUsername                                String?
+  smtpPassword                                String?
+  smtpSecure                                  Boolean?
+  fromEmail                                   String?
+  fromName                                    String?
+  /// NG-728: product name in the shell and in email. SMTP fromName stays the mailbox display name.
+  applicationName                             String    @default("NoGira")
+  replyToEmail                                String?
+  smtpUpdatedAt                               DateTime?
+  smtpUpdatedByUserId                         String?
+  logoData                                    String?
+  logoMimeType                                String?
+  logoFileName                                String?
+  selfRegistrationEnabled                     Boolean   @default(false)
   /// NGB-046: when true, normal USERs may create DEVELOPMENT workspaces from Home (admins unaffected)
-  allowLoggedInUserDevelopmentWorkspaceCreate Boolean @default(true)
-  accessRequestExpirationDays Int       @default(30)
+  allowLoggedInUserDevelopmentWorkspaceCreate Boolean   @default(true)
+  accessRequestExpirationDays                 Int       @default(30)
   /// NGF-051 / NG-708 — self-service delete (NG-709)
-  allowAccountDeletion        Boolean   @default(true)
+  allowAccountDeletion                        Boolean   @default(true)
   /// NGF-051 / NG-708 — admin archive/restore (NG-710)
-  allowUserArchiving            Boolean   @default(true)
+  allowUserArchiving                          Boolean   @default(true)
   /// NGF-051 / NG-708 — admin/self anonymize
-  allowUserAnonymization        Boolean   @default(true)
+  allowUserAnonymization                      Boolean   @default(true)
   /// NGF-051 / NG-713 — first-run wizard auto-open
-  enableOnboardingWizard        Boolean   @default(true)
-  domainEventsRetentionDays           Int     @default(30)
-  domainEventsRetainIndefinitely      Boolean @default(false)
-  notificationJobsDoneRetentionDays   Int     @default(30)
-  notificationJobsFailedRetentionDays Int     @default(90)
+  enableOnboardingWizard                      Boolean   @default(true)
+  domainEventsRetentionDays                   Int       @default(30)
+  domainEventsRetainIndefinitely              Boolean   @default(false)
+  notificationJobsDoneRetentionDays           Int       @default(30)
+  notificationJobsFailedRetentionDays         Int       @default(90)
   /// NG-097: versioned `{ version, groups }` — see `notification-policy.service.ts`
-  notificationPolicy        Json?
+  notificationPolicy                          Json?
   /// NG-098: versioned `{ version, rows[] }` — default workspace notification role matrix (instance-wide)
-  workspaceNotificationDefaults Json?
-  createdAt                   DateTime  @default(now())
-  updatedAt                   DateTime  @updatedAt
+  workspaceNotificationDefaults               Json?
+  createdAt                                   DateTime  @default(now())
+  updatedAt                                   DateTime  @updatedAt
 }
 
 model Directory {
@@ -260,48 +265,49 @@ model UserDirectoryAccount {
 }
 
 model Workspace {
-  id                   String                    @id @default(uuid())
-  name                 String
-  slug                 String                    @unique
-  type                 WorkspaceType
-  parentId             String?
-  rootId               String?
-  path                 String                    @default("/")
-  description          String?
-  activityTypeSchemeId String?
-  activityFlowSchemaId String?
-  screenSchemeId       String?
-  createdAt            DateTime                  @default(now())
-  updatedAt            DateTime                  @updatedAt
+  id                         String                      @id @default(uuid())
+  name                       String
+  slug                       String                      @unique
+  type                       WorkspaceType
+  parentId                   String?
+  rootId                     String?
+  path                       String                      @default("/")
+  description                String?
+  activityTypeSchemeId       String?
+  activityFlowSchemaId       String?
+  screenSchemeId             String?
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
   /// Governance owner — source of truth for Owner role (NG-088); not inferred from WorkspaceMembership.
-  ownerUserId          String
-  visibility           WorkspaceVisibility       @default(OPEN)
-  lifecycleStatus      WorkspaceLifecycleStatus  @default(ACTIVE)
+  ownerUserId                String
+  visibility                 WorkspaceVisibility         @default(OPEN)
+  lifecycleStatus            WorkspaceLifecycleStatus    @default(ACTIVE)
   /// NG-402-P3 — required on new PORTFOLIO creates; null for non-portfolio and legacy rows.
-  portfolioTemplate    PortfolioTemplate?
+  portfolioTemplate          PortfolioTemplate?
   /// Extensible workspace bag (NG-401 activityTypeUsage, future keys) — pattern mirrors Board.configuration.
-  metadata             Json?
-  activities           Activity[]
-  boards               Board[]
-  activityFlowSchema   ActivityFlowSchema?       @relation(fields: [activityFlowSchemaId], references: [id])
-  activityTypeScheme   ActivityTypeScheme?       @relation(fields: [activityTypeSchemeId], references: [id])
-  owner                User                      @relation("WorkspaceOwner", fields: [ownerUserId], references: [id])
-  parent               Workspace?                @relation("WorkspaceHierarchy", fields: [parentId], references: [id])
-  children             Workspace[]               @relation("WorkspaceHierarchy")
-  screenScheme         ScreenScheme?             @relation(fields: [screenSchemeId], references: [id])
-  memberships          WorkspaceMembership[]
-  preferences          WorkspacePreference[]
-  rolePermissions      WorkspaceRolePermission[]
-  notificationSchemes  NotificationScheme[]
-  prioritySchemes      PriorityScheme[]
-  domainEvents         DomainEvent[]
-  planMilestones       WorkspaceMilestone[]
-  planReleases         WorkspaceRelease[]
-  wikiSpaces           WikiSpace[]
-  whiteboards          Whiteboard[]
-  platformEvents       PlatformEvent[]
-  eventChallenges      EventChallenge[]
+  metadata                   Json?
+  activities                 Activity[]
+  boards                     Board[]
+  activityFlowSchema         ActivityFlowSchema?         @relation(fields: [activityFlowSchemaId], references: [id])
+  activityTypeScheme         ActivityTypeScheme?         @relation(fields: [activityTypeSchemeId], references: [id])
+  owner                      User                        @relation("WorkspaceOwner", fields: [ownerUserId], references: [id])
+  parent                     Workspace?                  @relation("WorkspaceHierarchy", fields: [parentId], references: [id])
+  children                   Workspace[]                 @relation("WorkspaceHierarchy")
+  screenScheme               ScreenScheme?               @relation(fields: [screenSchemeId], references: [id])
+  memberships                WorkspaceMembership[]
+  preferences                WorkspacePreference[]
+  rolePermissions            WorkspaceRolePermission[]
+  notificationSchemes        NotificationScheme[]
+  prioritySchemes            PriorityScheme[]
+  domainEvents               DomainEvent[]
+  planMilestones             WorkspaceMilestone[]
+  planReleases               WorkspaceRelease[]
+  wikiSpaces                 WikiSpace[]
+  whiteboards                Whiteboard[]
+  platformEvents             PlatformEvent[]
+  eventChallenges            EventChallenge[]
   eventChallengeParticipants EventChallengeParticipant[]
+  activityForms              ActivityForm[]
 
   @@index([parentId])
   @@index([rootId])
@@ -397,18 +403,18 @@ model WorkspaceMilestone {
 
 /// Timeline-only markers (NG-071) — UI copy: \"Release\"; start/release window + optional driver.
 model WorkspaceRelease {
-  id           String    @id @default(uuid())
-  workspaceId  String
-  name         String
-  description  String    @default("")
-  startDate    DateTime
-  releaseDate  DateTime
-  lineColor    String    @default("#98A2B3")
-  driverId     String?
-  driver       User?      @relation("WorkspaceReleaseDriver", fields: [driverId], references: [id], onDelete: SetNull)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  workspace    Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  description String    @default("")
+  startDate   DateTime
+  releaseDate DateTime
+  lineColor   String    @default("#98A2B3")
+  driverId    String?
+  driver      User?     @relation("WorkspaceReleaseDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, releaseDate])
   @@index([driverId])
@@ -429,8 +435,8 @@ model Board {
   workspace            Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   columns              BoardColumn[]
   columnStatusMappings BoardColumnStatusMapping[]
-  domainEvents          DomainEvent[]
-  sprints               Sprint[]
+  domainEvents         DomainEvent[]
+  sprints              Sprint[]
 
   @@index([workspaceId])
   @@index([workspaceId, type])
@@ -532,6 +538,7 @@ model ActivityType {
   flowAssignments   ActivityFlowAssignment[]
   assignments       ActivityTypeSchemeAssignment[]
   screenAssignments ScreenAssignment[]
+  activityForms     ActivityForm[]
 
   @@index([key])
 }
@@ -754,55 +761,61 @@ model ActivityFlowAssignment {
 }
 
 model Activity {
-  id              String               @id @default(uuid())
-  key             String               @unique
-  workspaceId     String
-  activityTypeId  String
-  currentStatusId String
-  summary         String
-  description     String?
+  id                       String                             @id @default(uuid())
+  key                      String                             @unique
+  workspaceId              String
+  activityTypeId           String
+  currentStatusId          String
+  summary                  String
+  description              String?
   /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
-  descriptionSearchExcerpt String? @db.Text
-  creatorId       String?
-  reporterId      String
-  assigneeId      String?
-  parentId        String?
-  rank            String?
-  startDate       DateTime?
-  dueDate         DateTime?
-  completedAt     DateTime?
-  tags            Json?
-  priorityOptionId String?
+  descriptionSearchExcerpt String?                            @db.Text
+  creatorId                String?
+  reporterId               String
+  assigneeId               String?
+  parentId                 String?
+  rank                     String?
+  startDate                DateTime?
+  dueDate                  DateTime?
+  completedAt              DateTime?
+  tags                     Json?
+  priorityOptionId         String?
   /// NGF-044 / NG-715 — soft archive (null = active).
-  archivedAt       DateTime?
-  archivedByUserId String?
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
+  archivedAt               DateTime?
+  archivedByUserId         String?
+  createdAt                DateTime                           @default(now())
+  updatedAt                DateTime                           @updatedAt
   /// NG-726-P3 — shared chronological activity clock. Not @updatedAt.
-  lastActivityAt   DateTime             @default(now())
-  lastActivityType ActivityRecencyType  @default(CREATED)
-  archivedBy      User?                @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
-  priorityOption  PriorityOption?      @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
-  activityType    ActivityType         @relation(fields: [activityTypeId], references: [id])
-  assignee        User?                @relation("ActivityAssignee", fields: [assigneeId], references: [id])
-  creator         User?                @relation("ActivityCreator", fields: [creatorId], references: [id])
-  currentStatus   ActivityStatus       @relation(fields: [currentStatusId], references: [id])
-  parent          Activity?            @relation("ActivityParentChild", fields: [parentId], references: [id])
-  children        Activity[]           @relation("ActivityParentChild")
-  reporter        User                 @relation("ActivityReporter", fields: [reporterId], references: [id])
-  workspace       Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  comments        ActivityComment[]
-  events          ActivityEvent[]
-  fieldValues     ActivityFieldValue[]
-  domainEvents    DomainEvent[]
-  sprintActivities SprintActivity[]
+  lastActivityAt           DateTime                           @default(now())
+  lastActivityType         ActivityRecencyType                @default(CREATED)
+  archivedBy               User?                              @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  priorityOption           PriorityOption?                    @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
+  activityType             ActivityType                       @relation(fields: [activityTypeId], references: [id])
+  assignee                 User?                              @relation("ActivityAssignee", fields: [assigneeId], references: [id])
+  creator                  User?                              @relation("ActivityCreator", fields: [creatorId], references: [id])
+  currentStatus            ActivityStatus                     @relation(fields: [currentStatusId], references: [id])
+  parent                   Activity?                          @relation("ActivityParentChild", fields: [parentId], references: [id])
+  children                 Activity[]                         @relation("ActivityParentChild")
+  reporter                 User                               @relation("ActivityReporter", fields: [reporterId], references: [id])
+  workspace                Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  comments                 ActivityComment[]
+  events                   ActivityEvent[]
+  fieldValues              ActivityFieldValue[]
+  domainEvents             DomainEvent[]
+  sprintActivities         SprintActivity[]
   /// NG-099: stable key from onboarding task catalog for dedupe / replay (nullable for non-onboarding rows).
-  onboardingCatalogKey      String?
-  onboardingCatalogVersion  Int?
-  onboardingSource          String?
+  onboardingCatalogKey     String?
+  onboardingCatalogVersion Int?
+  onboardingSource         String?
   /// NGF-079 — create-only external metadata for MCP/integration idempotency.
-  externalSource            String?
-  externalRequestId         String?
+  externalSource           String?
+  externalRequestId        String?
+  /// NG-727 — form provenance. Text, not a foreign key, so deleting the form keeps the Activity.
+  formCode                 String?
+  externalEmail            String?
+  privacyAcceptedAt        DateTime?
+  formSubmissions          ActivityFormSubmission[]
+  formEmailGuards          ActivityFormSubmissionEmailGuard[]
 
   @@index([workspaceId, activityTypeId])
   @@index([workspaceId, externalSource, externalRequestId])
@@ -818,6 +831,125 @@ model Activity {
   @@index([workspaceId, archivedAt])
   @@index([lastActivityAt, id])
   @@index([workspaceId, lastActivityAt, id])
+  @@index([formCode])
+}
+
+/// NG-727-P1 — issued form code. The row stays after the form is deleted so the code is never reused.
+model ActivityFormCode {
+  code      String        @id
+  retiredAt DateTime?
+  createdAt DateTime      @default(now())
+  form      ActivityForm?
+}
+
+model ActivityForm {
+  id                     String                             @id @default(uuid())
+  code                   String                             @unique
+  workspaceId            String
+  activityTypeId         String
+  name                   String
+  description            String?
+  bannerColor            String?
+  access                 ActivityFormAccess                 @default(INTERNAL)
+  status                 ActivityFormStatus                 @default(DRAFT)
+  configVersion          Int                                @default(1)
+  defaultCreatorUserId   String?
+  allowRepeatSubmissions Boolean                            @default(true)
+  allowRegistration      Boolean                            @default(false)
+  successMessage         String?
+  unavailableMessage     String?                            @db.Text
+  confirmationBody       String?                            @db.Text
+  disabledReason         String?
+  createdByUserId        String?
+  updatedByUserId        String?
+  createdAt              DateTime                           @default(now())
+  updatedAt              DateTime                           @updatedAt
+  codeReservation        ActivityFormCode                   @relation(fields: [code], references: [code])
+  workspace              Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  activityType           ActivityType                       @relation(fields: [activityTypeId], references: [id])
+  defaultCreator         User?                              @relation("ActivityFormDefaultCreator", fields: [defaultCreatorUserId], references: [id], onDelete: SetNull)
+  createdBy              User?                              @relation("ActivityFormCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedBy              User?                              @relation("ActivityFormUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  fields                 ActivityFormField[]
+  previewTokens          ActivityFormPreviewToken[]
+  submissions            ActivityFormSubmission[]
+  emailGuards            ActivityFormSubmissionEmailGuard[]
+
+  @@index([workspaceId, updatedAt])
+  @@index([status])
+  @@index([activityTypeId])
+  @@index([defaultCreatorUserId])
+}
+
+model ActivityFormField {
+  id           String                    @id @default(uuid())
+  formId       String
+  fieldId      String
+  position     Int
+  label        String?
+  helpText     String?
+  required     Boolean                   @default(false)
+  defaultValue Json?
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+  form         ActivityForm              @relation(fields: [formId], references: [id], onDelete: Cascade)
+  /// Restrict: deleting a FieldDefinition stays blocked. Removing a ScreenField does not touch this row.
+  field        FieldDefinition           @relation(fields: [fieldId], references: [id])
+  options      ActivityFormFieldOption[]
+
+  @@unique([formId, fieldId])
+  @@unique([formId, position])
+  @@index([fieldId])
+}
+
+model ActivityFormFieldOption {
+  id          String            @id @default(uuid())
+  formFieldId String
+  optionId    String
+  position    Int
+  formField   ActivityFormField @relation(fields: [formFieldId], references: [id], onDelete: Cascade)
+  option      FieldOption       @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([formFieldId, optionId])
+  @@unique([formFieldId, position])
+  @@index([optionId])
+}
+
+model ActivityFormPreviewToken {
+  id        String       @id @default(uuid())
+  formId    String
+  tokenHash String       @unique
+  expiresAt DateTime
+  createdAt DateTime     @default(now())
+  form      ActivityForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@index([formId, expiresAt])
+}
+
+model ActivityFormSubmission {
+  id             String       @id @default(uuid())
+  formId         String
+  idempotencyKey String
+  activityId     String
+  createdAt      DateTime     @default(now())
+  form           ActivityForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  activity       Activity     @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, idempotencyKey])
+  @@index([activityId])
+}
+
+model ActivityFormSubmissionEmailGuard {
+  id              String       @id @default(uuid())
+  formId          String
+  normalizedEmail String
+  activityId      String
+  createdAt       DateTime     @default(now())
+  form            ActivityForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+  activity        Activity     @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, normalizedEmail])
+  @@index([activityId])
 }
 
 /// NG-402-P2: system + per-workspace priority option sets (weights for sort only).
@@ -874,34 +1006,36 @@ model ActivityEvent {
 }
 
 model FieldDefinition {
-  id           String               @id @default(uuid())
-  key          String               @unique
-  name         String
-  type         FieldType
-  uiHint       FieldUiHint
-  isSystem     Boolean              @default(false)
-  isEditable   Boolean              @default(true)
-  settings     Json?
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
-  values       ActivityFieldValue[]
-  options      FieldOption[]
-  schemeFields FieldSchemeField[]
-  screenFields ScreenField[]
+  id                 String               @id @default(uuid())
+  key                String               @unique
+  name               String
+  type               FieldType
+  uiHint             FieldUiHint
+  isSystem           Boolean              @default(false)
+  isEditable         Boolean              @default(true)
+  settings           Json?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  values             ActivityFieldValue[]
+  options            FieldOption[]
+  schemeFields       FieldSchemeField[]
+  screenFields       ScreenField[]
+  activityFormFields ActivityFormField[]
 }
 
 model FieldOption {
-  id                String                     @id @default(uuid())
-  fieldId           String
-  key               String
-  label             String
-  orderIndex        Int                        @default(0)
-  color             String?
-  createdAt         DateTime                   @default(now())
-  updatedAt         DateTime                   @updatedAt
-  multiOptionValues ActivityFieldOptionValue[]
-  fieldValues       ActivityFieldValue[]
-  field             FieldDefinition            @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  id                       String                     @id @default(uuid())
+  fieldId                  String
+  key                      String
+  label                    String
+  orderIndex               Int                        @default(0)
+  color                    String?
+  createdAt                DateTime                   @default(now())
+  updatedAt                DateTime                   @updatedAt
+  multiOptionValues        ActivityFieldOptionValue[]
+  fieldValues              ActivityFieldValue[]
+  field                    FieldDefinition            @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  activityFormFieldOptions ActivityFormFieldOption[]
 
   @@unique([fieldId, key])
   @@index([fieldId, orderIndex])
@@ -1197,15 +1331,15 @@ model NotificationJob {
 }
 
 model NotificationScheme {
-  id          String    @id @default(uuid())
-  workspaceId String    @unique
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  name        String
-  isDefault   Boolean   @default(true)
+  id                           String    @id @default(uuid())
+  workspaceId                  String    @unique
+  workspace                    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name                         String
+  isDefault                    Boolean   @default(true)
   /// NG-098: when false, effective matrix comes from `InstanceSettings.workspaceNotificationDefaults`
-  usesCustomNotificationMatrix Boolean @default(false)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  usesCustomNotificationMatrix Boolean   @default(false)
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
 
   rules NotificationRule[]
 }
@@ -1325,6 +1459,17 @@ enum FlowEdgeStyle {
   SOLID
 }
 
+enum ActivityFormAccess {
+  INTERNAL
+  PUBLIC
+}
+
+enum ActivityFormStatus {
+  DRAFT
+  PUBLISHED
+  DISABLED
+}
+
 enum FieldType {
   TEXT
   TEXTAREA
@@ -1381,6 +1526,7 @@ enum StoredFileOwnerType {
   WIKI_PAGE
   WHITEBOARD
   EVENT_CHALLENGE_STEP
+  ACTIVITY_FORM
 }
 
 enum StoredFileKind {
@@ -1514,32 +1660,32 @@ model WikiSpace {
 }
 
 model WikiPage {
-  id               String    @id @default(uuid())
-  wikiSpaceId      String
-  parentPageId     String?
-  slug             String
-  title            String
-  contentMarkdown  String    @default("")
+  id                 String    @id @default(uuid())
+  wikiSpaceId        String
+  parentPageId       String?
+  slug               String
+  title              String
+  contentMarkdown    String    @default("")
   /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
-  searchExcerptPlain String  @default("") @db.Text
-  versionNumber    Int       @default(1)
-  sortOrder        Int       @default(0)
-  createdByUserId  String
-  updatedByUserId  String
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  archivedAt       DateTime?
-  archivedByUserId String?
+  searchExcerptPlain String    @default("") @db.Text
+  versionNumber      Int       @default(1)
+  sortOrder          Int       @default(0)
+  createdByUserId    String
+  updatedByUserId    String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  archivedAt         DateTime?
+  archivedByUserId   String?
   /// NGF-079 — create-only external metadata for MCP/integration idempotency.
   externalSource     String?
   externalRequestId  String?
 
-  wikiSpace  WikiSpace  @relation(fields: [wikiSpaceId], references: [id], onDelete: Cascade)
-  parent     WikiPage?  @relation("WikiPageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
-  children   WikiPage[] @relation("WikiPageHierarchy")
-  createdBy  User       @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
-  updatedBy  User       @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
-  archivedBy User?      @relation("WikiPageArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  wikiSpace  WikiSpace         @relation(fields: [wikiSpaceId], references: [id], onDelete: Cascade)
+  parent     WikiPage?         @relation("WikiPageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
+  children   WikiPage[]        @relation("WikiPageHierarchy")
+  createdBy  User              @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
+  updatedBy  User              @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
+  archivedBy User?             @relation("WikiPageArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
   comments   WikiPageComment[]
   events     WikiPageEvent[]
 
@@ -1552,17 +1698,17 @@ model WikiPage {
 
 /// NG-714 — workspace whiteboard canvas (JSON document snapshot).
 model Whiteboard {
-  id            String    @id @default(uuid())
-  workspaceId   String
-  title         String
-  description   String?
-  documentJson  Json
-  versionNumber Int       @default(1)
-  createdById   String?
-  updatedById   String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  archivedAt    DateTime?
+  id               String    @id @default(uuid())
+  workspaceId      String
+  title            String
+  description      String?
+  documentJson     Json
+  versionNumber    Int       @default(1)
+  createdById      String?
+  updatedById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  archivedAt       DateTime?
   archivedByUserId String?
 
   workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -1589,7 +1735,7 @@ model PlatformEvent {
   metadataJson Json     @default("{}")
   createdAt    DateTime @default(now())
 
-  actor     User?      @relation("PlatformEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actor       User?                      @relation("PlatformEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
   workspace   Workspace?                 @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
   scoreEvents EventChallengeScoreEvent[]
 
@@ -1601,25 +1747,25 @@ model PlatformEvent {
 
 /// NG-700 — system-level event challenge.
 model EventChallenge {
-  id                     String    @id @default(uuid())
-  code                   String    @unique
-  joinToken              String    @unique
-  name                   String
-  description            String?
-  workspaceId            String
-  status                 String    @default("DRAFT")
-  currentPhase           String    @default("QUEUE")
-  currentPhaseStartedAt  DateTime?
-  currentPhaseEndsAt     DateTime?
-  registrationOpen       Boolean   @default(false)
-  startedAt              DateTime?
-  endedAt                DateTime?
-  createdByUserId        String?
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  id                    String    @id @default(uuid())
+  code                  String    @unique
+  joinToken             String    @unique
+  name                  String
+  description           String?
+  workspaceId           String
+  status                String    @default("DRAFT")
+  currentPhase          String    @default("QUEUE")
+  currentPhaseStartedAt DateTime?
+  currentPhaseEndsAt    DateTime?
+  registrationOpen      Boolean   @default(false)
+  startedAt             DateTime?
+  endedAt               DateTime?
+  createdByUserId       String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  workspace    Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy    User?                      @relation("EventChallengeCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  workspace    Workspace                   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy    User?                       @relation("EventChallengeCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   steps        EventChallengeStep[]
   participants EventChallengeParticipant[]
   scoreEvents  EventChallengeScoreEvent[]
@@ -1641,21 +1787,21 @@ model EventChallengeStep {
 }
 
 model EventChallengeParticipant {
-  id                    String    @id @default(uuid())
-  challengeId           String
-  userId                String
-  workspaceId           String
-  status                String    @default("JOINED")
-  score                 Int       @default(0)
-  joinedAt              DateTime  @default(now())
-  startedAt             DateTime?
-  finishedAt            DateTime?
-  lastScoreAt           DateTime?
-  lastProcessedEventAt  DateTime?
+  id                   String    @id @default(uuid())
+  challengeId          String
+  userId               String
+  workspaceId          String
+  status               String    @default("JOINED")
+  score                Int       @default(0)
+  joinedAt             DateTime  @default(now())
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  lastScoreAt          DateTime?
+  lastProcessedEventAt DateTime?
 
-  challenge   EventChallenge            @relation(fields: [challengeId], references: [id], onDelete: Cascade)
-  user        User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  workspace   Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  challenge   EventChallenge             @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user        User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   scoreEvents EventChallengeScoreEvent[]
 
   @@unique([challengeId, userId])

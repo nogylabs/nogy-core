@@ -12,6 +12,14 @@ import { getNotificationRecipientEnabled } from '../notification-effective-rules
 
 export type CollaborationEmailPayload = { to: string; subject: string; html: string; text: string };
 
+export type ActivityNotificationResolution = {
+  payloads: CollaborationEmailPayload[];
+  emptyReason: string | null;
+};
+
+const NO_RECIPIENTS = 'No recipients configured';
+const ACTOR_EXCLUDED = 'No recipients after the actor was excluded';
+
 const P_BODY = `margin:0 0 16px 0;font-size:16px;line-height:24px;color:${EMAIL_TEXT};`;
 
 const ACTIVITY_MAIL_EVENT_LABEL: Record<string, string> = {
@@ -79,8 +87,8 @@ const STRIP_ACTOR_FROM_FINAL = new Set([
   'ACTIVITY_ATTACHMENT_ADDED',
 ]);
 
-export async function resolveActivityNotificationEvent(ev: DomainEvent): Promise<CollaborationEmailPayload[]> {
-  if (!ev.workspaceId) return [];
+export async function resolveActivityNotificationEvent(ev: DomainEvent): Promise<ActivityNotificationResolution> {
+  if (!ev.workspaceId) return { payloads: [], emptyReason: NO_RECIPIENTS };
   const workspaceId = ev.workspaceId;
   const isEnabled = await getNotificationRecipientEnabled(workspaceId);
   const p = asRecord(ev.payload);
@@ -301,15 +309,17 @@ export async function resolveActivityNotificationEvent(ev: DomainEvent): Promise
       break;
     }
     default:
-      return [];
+      return { payloads: [], emptyReason: NO_RECIPIENTS };
   }
 
+  const beforeActorStrip = recipientIds.size;
   const actorId = ev.actorUserId ?? undefined;
   if (actorId && STRIP_ACTOR_FROM_FINAL.has(ev.type)) {
     recipientIds.delete(actorId);
   }
+  const emptyReason = recipientIds.size === 0 && beforeActorStrip > 0 ? ACTOR_EXCLUDED : NO_RECIPIENTS;
 
-  if (recipientIds.size === 0 || !compose) return [];
+  if (recipientIds.size === 0 || !compose) return { payloads: [], emptyReason };
 
   const branding = await loadCollaborationEmailBranding();
   const users = await prisma.user.findMany({
@@ -323,5 +333,6 @@ export async function resolveActivityNotificationEvent(ev: DomainEvent): Promise
     const composed = composeCollaborationNotificationEmail(branding, compose);
     out.push({ to: u.email.trim(), ...composed });
   }
-  return out;
+  if (out.length === 0) return { payloads: [], emptyReason: NO_RECIPIENTS };
+  return { payloads: out, emptyReason: null };
 }

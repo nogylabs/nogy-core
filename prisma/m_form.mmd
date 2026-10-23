@@ -1,0 +1,100 @@
+erDiagram
+  %% ======================
+  %% Relationships (NG-727)
+  %% ======================
+  ACTIVITY_FORM_CODE ||--o| ACTIVITY_FORM : "reserves code"
+  WORKSPACE ||--o{ ACTIVITY_FORM : "owns"
+  ACTIVITY_TYPE ||--o{ ACTIVITY_FORM : "targets"
+  USER ||--o{ ACTIVITY_FORM : "default creator"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_FIELD : "selected fields"
+  FIELD_DEFINITION ||--o{ ACTIVITY_FORM_FIELD : "screen field definition"
+  ACTIVITY_FORM_FIELD ||--o{ ACTIVITY_FORM_FIELD_OPTION : "allowlist"
+  FIELD_OPTION ||--o{ ACTIVITY_FORM_FIELD_OPTION : "option deleted cascades"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_PREVIEW_TOKEN : "hashed preview"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_SUBMISSION : "idempotency"
+  ACTIVITY ||--o{ ACTIVITY_FORM_SUBMISSION : "created activity"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD : "repeat guard"
+  ACTIVITY ||--o{ ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD : "first success"
+  %% Logical provenance. formCode is not a foreign key.
+  ACTIVITY_FORM o|..o{ ACTIVITY : "formCode"
+  ACTIVITY_FORM ||--o| STORED_FILE_LINK : "logo ACTIVITY_FORM LOGO"
+
+  %% ======================
+  %% Tables (detailed)
+  %% ======================
+
+  ACTIVITY_FORM_CODE {
+    %% PK, never deleted
+    string code
+    datetime retiredAt
+    datetime createdAt
+  }
+
+  ACTIVITY_FORM {
+    string id
+    %% FK -> ACTIVITY_FORM_CODE.code
+    string code
+    %% FK -> WORKSPACE.id
+    string workspaceId
+    %% FK -> ACTIVITY_TYPE.id
+    string activityTypeId
+    string name
+    string description
+    string bannerColor
+    string access
+    string status
+    int configVersion
+    %% FK -> USER.id nullable
+    string defaultCreatorUserId
+    boolean allowRepeatSubmissions
+    boolean allowRegistration
+    string disabledReason
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  ACTIVITY_FORM_FIELD {
+    string id
+    %% FK -> ACTIVITY_FORM.id
+    string formId
+    %% FK -> FIELD_DEFINITION.id, restrict
+    string fieldId
+    int position
+    string label
+    boolean required
+  }
+
+  ACTIVITY_FORM_FIELD_OPTION {
+    string id
+    %% FK -> ACTIVITY_FORM_FIELD.id
+    string formFieldId
+    %% FK -> FIELD_OPTION.id, cascade
+    string optionId
+    int position
+  }
+
+  ACTIVITY_FORM_PREVIEW_TOKEN {
+    string id
+    %% FK -> ACTIVITY_FORM.id
+    string formId
+    string tokenHash
+    datetime expiresAt
+  }
+
+  ACTIVITY_FORM_SUBMISSION {
+    string id
+    %% FK -> ACTIVITY_FORM.id
+    string formId
+    string idempotencyKey
+    %% FK -> ACTIVITY.id
+    string activityId
+  }
+
+  ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD {
+    string id
+    %% FK -> ACTIVITY_FORM.id
+    string formId
+    string normalizedEmail
+    %% FK -> ACTIVITY.id
+    string activityId
+  }

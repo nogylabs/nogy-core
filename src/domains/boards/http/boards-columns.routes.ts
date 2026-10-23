@@ -256,6 +256,7 @@ router.post('/:id/share', authenticateToken, async (req: any, res) => {
       select: {
         logoData: true,
         logoMimeType: true,
+        applicationName: true,
         fromName: true,
         fromEmail: true,
         replyToEmail: true,

@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import prisma from '../persistence/prisma.js';
-import { buildEmailBranding, defaultEmailBranding } from './branding/build-email-branding.js';
+import { buildEmailBranding } from './branding/build-email-branding.js';
 import { getFrontendBaseUrl } from './frontend-url.js';
 import { composeActivationEmail } from './templates/activation.js';
 import {
@@ -25,6 +25,7 @@ interface EmailOptions {
 const INSTANCE_BRANDING_SELECT = {
   logoData: true,
   logoMimeType: true,
+  applicationName: true,
   fromName: true,
   fromEmail: true,
   replyToEmail: true,
@@ -95,8 +96,24 @@ async function loadInstanceBrandingRow() {
   });
 }
 
+export type SendEmailResult = {
+  sent: boolean;
+  messageId: string | null;
+  accepted: string[];
+};
+
+function smtpAddress(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value && typeof value === 'object' && 'address' in value) {
+    const address = (value as { address?: unknown }).address;
+    if (typeof address === 'string') return address;
+  }
+  return '';
+}
+
 /** Transport-only: used by `notification-worker` and generic sends (NG-200). */
-export async function sendEmail(options: EmailOptions): Promise<boolean> {
+export async function sendEmail(options: EmailOptions): Promise<SendEmailResult> {
+  const failed: SendEmailResult = { sent: false, messageId: null, accepted: [] };
   try {
     const settings = await prisma.instanceSettings.findUnique({
       where: { id: 'INSTANCE' },
@@ -124,11 +141,17 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
     }
 
     const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
-    console.log(`[EMAIL] Message sent to ${options.to}: ${info?.messageId || 'unknown'}`);
-    return true;
+    const accepted = (info.accepted ?? []).map(smtpAddress).filter(Boolean);
+    const messageId = info.messageId ?? null;
+    if (accepted.length === 0) {
+      console.error(`[EMAIL] SMTP accepted no recipients for ${options.to}: ${messageId || 'no message id'}`);
+      return { sent: false, messageId, accepted };
+    }
+    console.log(`[EMAIL] Message sent to ${options.to}: ${messageId || 'unknown'}`);
+    return { sent: true, messageId, accepted };
   } catch (error) {
     console.error(`[EMAIL] Failed to send email to ${options.to}:`, error);
-    return false;
+    return failed;
   }
 }
 
@@ -246,7 +269,8 @@ export async function sendTestEmail(
 
     await transporter.verify();
 
-    const result = composeSmtpTestEmail(defaultEmailBranding(getFrontendBaseUrl()));
+    const brandingRow = await loadInstanceBrandingRow();
+    const result = composeSmtpTestEmail(buildEmailBranding(brandingRow, getFrontendBaseUrl()));
 
     const mailOptions: Record<string, unknown> = {
       from: smtpConfig.fromName ? `"${smtpConfig.fromName}" <${smtpConfig.fromEmail}>` : smtpConfig.fromEmail,

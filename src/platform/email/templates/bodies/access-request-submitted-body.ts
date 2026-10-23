@@ -2,7 +2,7 @@ import type { AccessRequestSubmittedEmailContext } from '../email-contexts.js';
 import { escapeHtml } from '../html-escape.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function accessRequestSubmittedBodyFragment(ctx: AccessRequestSubmittedEmailContext): string {
+export function accessRequestSubmittedBodyFragment(ctx: AccessRequestSubmittedEmailContext, productName: string): string {
   const greet = escapeHtml(ctx.fullName || ctx.email);
   const href = ctx.instanceUrl;
   const urlDisplay = escapeHtml(href);
@@ -14,7 +14,7 @@ export function accessRequestSubmittedBodyFragment(ctx: AccessRequestSubmittedEm
                     Hi ${greet},
                   </p>
                   <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    Thank you for requesting access to NoGira. We have received your request and will review it shortly.
+                    Thank you for requesting access to ${escapeHtml(productName)}. We have received your request and will review it shortly.
                   </p>
                   <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
                     You can open this instance at any time using:
@@ -29,13 +29,13 @@ export function accessRequestSubmittedBodyFragment(ctx: AccessRequestSubmittedEm
               </tr>`;
 }
 
-export function accessRequestSubmittedBodyText(ctx: AccessRequestSubmittedEmailContext): string {
+export function accessRequestSubmittedBodyText(ctx: AccessRequestSubmittedEmailContext, productName: string): string {
   const greet = ctx.fullName || ctx.email;
   return `Access Request Received
 
 Hi ${greet},
 
-Thank you for requesting access to NoGira. We have received your request and will review it shortly.
+Thank you for requesting access to ${productName}. We have received your request and will review it shortly.
 
 This instance: ${ctx.instanceUrl}
 

@@ -11,18 +11,18 @@ export function composeActivationEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + activationBodyFragment(ctx) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + activationBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
   const html = baseEmailLayout({
-    documentTitle: 'Activate Your NoGira Account',
-    preheader: 'Set your password and activate your NoGira account.',
+    documentTitle: `Activate Your ${branding.productName} Account`,
+    preheader: `Set your password and activate your ${branding.productName} account.`,
     cardRowsHtml,
   });
-  const text = `${activationBodyText(ctx)}\n\n${emailFooterText(branding)}`;
+  const text = `${activationBodyText(ctx, branding.productName)}\n\n${emailFooterText(branding)}`;
   return {
-    subject: 'Activate Your NoGira Account',
+    subject: `Activate Your ${branding.productName} Account`,
     html,
     text,
-    preheader: 'Set your password and activate your NoGira account.',
+    preheader: `Set your password and activate your ${branding.productName} account.`,
     metadata: { templateKey: 'activation', templateVersion: EMAIL_TEMPLATE_VERSION },
   };
 }

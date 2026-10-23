@@ -13,6 +13,7 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
+import { createActivityRecord } from '../services/activity-create.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import { touchActivityRecency } from '../services/activity-recency.service.js';
 import {
@@ -718,11 +719,8 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
-    // Generate activity key: SLUG-SEQ
-    const sequence = workspace._count.activities + 1;
-    const activityKey = `${workspace.slug}-${sequence}`;
+    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
-    // Get highest rank for this workspace (to place new activity at the end)
     const existingActivities = await prisma.activity.findMany({
       where: { workspaceId },
       select: { rank: true },
@@ -732,8 +730,6 @@ router.post('/', authenticateToken, async (req, res) => {
 
     const existingRanks = existingActivities.map(a => a.rank).filter(r => r !== null) as string[];
     const newRank = getHighestRank(existingRanks);
-
-    const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     let resolvedPriorityOptionId: string | null =
       typeof requestedPriorityOptionId === 'string' && requestedPriorityOptionId
@@ -762,129 +758,42 @@ router.post('/', authenticateToken, async (req, res) => {
     }
 
     const activity = await prisma.$transaction(async (tx) => {
-      // Create activity
-      const createdActivity = await tx.activity.create({
-        data: {
-          key: activityKey,
-          workspaceId,
-          activityTypeId,
-          currentStatusId: initialStatusRow.id,
-          summary,
-          description: description || null,
-          descriptionSearchExcerpt: buildActivityExcerpt(description || null),
-          creatorId: currentUserId,
-          reporterId,
-          assigneeId: assigneeId || null,
-          parentId: normalizedParentId,
-          rank: newRank,
-          startDate: coercedStart,
-          dueDate: coercedDue,
-          completedAt,
-          tags: Array.isArray(tags) ? tags : undefined,
-          priorityOptionId: resolvedPriorityOptionId,
-        },
-        include: {
-          activityType: {
-            select: {
-              key: true,
-              name: true,
-              icon: true,
-              color: true,
-            },
-          },
-          currentStatus: {
-            select: {
-              key: true,
-              name: true,
-              color: true,
-              category: true,
-            },
-          },
-          reporter: {
-            select: {
-              id: true,
-              email: true,
-              fullName: true,
-            },
-          },
-          assignee: {
-            select: {
-              id: true,
-              email: true,
-              fullName: true,
-            },
-          },
-        },
-      });
-
-      // Create custom field values if provided
-      if (customFields && Array.isArray(customFields)) {
-        for (const cf of customFields) {
-          const { fieldId, stringValue, textValue, numberValue, boolValue, dateValue, dateTimeValue, urlValue, optionId, userId, multiOptionIds, multiUserIds } = cf;
-
-          // Create the base field value
-          const fieldValue = await tx.activityFieldValue.create({
-            data: {
-              activityId: createdActivity.id,
-              fieldId,
-              stringValue: stringValue || null,
-              textValue: textValue || null,
-              numberValue: numberValue != null ? parseFloat(numberValue) : null,
-              boolValue: boolValue != null ? boolValue : null,
-              dateValue: dateValue || null,
-              dateTimeValue: dateTimeValue || null,
-              urlValue: urlValue || null,
-              optionId: optionId || null,
-              userId: userId || null,
-            },
-          });
-
-          // Handle multi-select options
-          if (multiOptionIds && Array.isArray(multiOptionIds)) {
-            for (let i = 0; i < multiOptionIds.length; i++) {
-              await tx.activityFieldOptionValue.create({
-                data: {
-                  valueId: fieldValue.id,
-                  optionId: multiOptionIds[i],
-                  orderIndex: i,
-                },
-              });
-            }
-          }
-
-          // Handle multi-user fields
-          if (multiUserIds && Array.isArray(multiUserIds)) {
-            for (const uid of multiUserIds) {
-              await tx.activityFieldUserValue.create({
-                data: {
-                  valueId: fieldValue.id,
-                  userId: uid,
-                },
-              });
-            }
-          }
-        }
-      }
-
-      await createActivityEvent(tx, {
-        activityId: createdActivity.id,
-        type: ActivityEventType.CREATED,
-        actorId: currentUserId,
-        toValue: initialStatusRow,
-        meta: { key: createdActivity.key },
-      });
-
-      await emitActivityCreated(tx, {
-        activityId: createdActivity.id,
+      return createActivityRecord(tx, {
         workspaceId,
-        key: createdActivity.key,
-        summary: createdActivity.summary,
-        reporterId: reporterId,
-        assigneeId: createdActivity.assigneeId,
+        workspaceSlug: workspace.slug,
+        activityTypeId,
+        summary,
+        description: description || null,
+        creatorId: currentUserId,
+        reporterId,
+        assigneeId: assigneeId || null,
+        parentId: normalizedParentId,
+        rank: newRank,
+        startDate: coercedStart,
+        dueDate: coercedDue,
+        completedAt,
+        currentStatusId: initialStatusRow.id,
+        statusSnapshot: initialStatusRow,
+        tags: Array.isArray(tags) ? tags : undefined,
+        priorityOptionId: resolvedPriorityOptionId,
         actorUserId: currentUserId,
+        customFields: Array.isArray(customFields)
+          ? customFields.map((cf: any) => ({
+              fieldId: cf.fieldId,
+              stringValue: cf.stringValue || null,
+              textValue: cf.textValue || null,
+              numberValue: cf.numberValue != null ? parseFloat(cf.numberValue) : null,
+              boolValue: cf.boolValue != null ? cf.boolValue : null,
+              dateValue: cf.dateValue || null,
+              dateTimeValue: cf.dateTimeValue || null,
+              urlValue: cf.urlValue || null,
+              optionId: cf.optionId || null,
+              userId: cf.userId || null,
+              multiOptionIds: cf.multiOptionIds,
+              multiUserIds: cf.multiUserIds,
+            }))
+          : [],
       });
-
-      return createdActivity;
     });
 
     await enrichActivityShallowUsers(activity);
