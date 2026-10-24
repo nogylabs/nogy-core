@@ -37,13 +37,14 @@ import relationshipsRouter from '../../domains/relationships/http/relationships.
 import formsPublicRouter from '../../domains/forms/http/forms-public.routes.js';
 import formsAdminRouter from '../../domains/forms/http/forms-admin.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
+import { appVersion } from '../../platform/app-version.js';
 
 export function registerApiRoutes(app: Express): void {
   app.get('/api/health', async (_req, res) => {
     try {
       res.json(await getHealthPayload());
     } catch {
-      res.json({ status: 'ok', setupState: 'UNCONFIGURED', loginEnabled: false });
+      res.json({ status: 'ok', setupState: 'UNCONFIGURED', loginEnabled: false, version: appVersion() });
     }
   });
 
