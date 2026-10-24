@@ -4,14 +4,14 @@ import { emailButtonPartial } from '../partials/email-button.js';
 import { emailFallbackLinkPartial } from '../partials/email-fallback-link-partial.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function activationBodyFragment(ctx: ActivationEmailContext): string {
+export function activationBodyFragment(ctx: ActivationEmailContext, productName: string): string {
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
   return `
               <tr>
                 <td style="padding: 40px 40px 20px 40px;">
-                  <h1 style="margin: 0 0 20px 0; font-size: 24px; font-weight: 600; color: ${EMAIL_HEADING};">Welcome to NoGira!</h1>
+                  <h1 style="margin: 0 0 20px 0; font-size: 24px; font-weight: 600; color: ${EMAIL_HEADING};">Welcome to ${escapeHtml(productName)}!</h1>
                   <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    Your NoGira account has been created. To activate your account and set your password, please click the button below:
+                    Your ${escapeHtml(productName)} account has been created. To activate your account and set your password, please click the button below:
                   </p>
                 </td>
               </tr>
@@ -26,11 +26,11 @@ export function activationBodyFragment(ctx: ActivationEmailContext): string {
               </tr>`;
 }
 
-export function activationBodyText(ctx: ActivationEmailContext): string {
+export function activationBodyText(ctx: ActivationEmailContext, productName: string): string {
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
-  return `Welcome to NoGira!
+  return `Welcome to ${productName}!
 
-Your NoGira account has been created. To activate your account and set your password, please visit the following link:
+Your ${productName} account has been created. To activate your account and set your password, please visit the following link:
 
 ${ctx.activationUrl}
 

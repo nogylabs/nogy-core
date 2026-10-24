@@ -1,11 +1,23 @@
+import { escapeHtml } from '../templates/html-escape.js';
 import type { EmailBranding, InstanceSettingsBrandingSource } from './branding.types.js';
 
-function logoHtmlFromRow(logoData: string | null | undefined, logoMimeType: string | null | undefined): string {
+export function emailProductName(name: string | null | undefined): string {
+  const trimmed = name?.trim();
+  return trimmed || 'NoGira';
+}
+
+function logoHtmlFromRow(
+  logoData: string | null | undefined,
+  logoMimeType: string | null | undefined,
+  productName: string,
+): string {
+  const safeName = escapeHtml(productName);
+  const title = `<h1 style="margin: 8px 0 0 0; font-size: 24px; font-weight: 600; color: #111827;">${safeName}</h1>`;
   if (!logoData || !logoMimeType) {
-    return `<h1 style="margin: 0; font-size: 24px; font-weight: 600; color: #111827;">NoGira</h1>`;
+    return `<h1 style="margin: 0; font-size: 24px; font-weight: 600; color: #111827;">${safeName}</h1>`;
   }
   const src = logoData.startsWith('data:') ? logoData : `data:${logoMimeType};base64,${logoData}`;
-  return `<img src="${src}" alt="Logo" style="max-width: 200px; height: auto; margin-bottom: 0;" />`;
+  return `<img src="${src}" alt="${safeName}" style="max-width: 200px; height: auto; margin-bottom: 0;" />${title}`;
 }
 
 /**
@@ -16,10 +28,10 @@ export function buildEmailBranding(
   baseUrl: string,
 ): EmailBranding {
   const normalizedBase = baseUrl.replace(/\/$/, '');
-  const productName = row?.fromName?.trim() || 'NoGira';
+  const productName = emailProductName(row?.applicationName);
   const support = row?.replyToEmail ?? row?.fromEmail ?? undefined;
   return {
-    logoHtml: logoHtmlFromRow(row?.logoData, row?.logoMimeType),
+    logoHtml: logoHtmlFromRow(row?.logoData, row?.logoMimeType, productName),
     productName,
     supportEmail: support ?? undefined,
     baseUrl: normalizedBase,

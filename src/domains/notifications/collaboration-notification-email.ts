@@ -13,6 +13,7 @@ export async function loadCollaborationEmailBranding(): Promise<EmailBranding> {
     select: {
       logoData: true,
       logoMimeType: true,
+      applicationName: true,
       fromName: true,
       fromEmail: true,
       replyToEmail: true,
@@ -35,7 +36,8 @@ export type CollaborationEmailComposeParams = {
   /** Rich HTML for intro block (same `<td>` as headline). Caller escapes user values (e.g. `htmlStrong`). */
   introInnerHtml?: string;
   detailLines?: string[];
-  primaryCta: { label: string; href: string };
+  /** Omitted for recipients who cannot open the linked page. */
+  primaryCta?: { label: string; href: string };
   /** When omitted, `COLLABORATION_EMAIL_DISCLAIMER` is used so layout matches lifecycle mail. */
   disclaimerText?: string;
 };
@@ -64,8 +66,7 @@ export function composeCollaborationNotificationEmail(
     '',
     ...params.introParagraphs,
     ...(params.detailLines ?? []),
-    '',
-    `${params.primaryCta.label}: ${params.primaryCta.href}`,
+    ...(params.primaryCta ? ['', `${params.primaryCta.label}: ${params.primaryCta.href}`] : []),
     '',
     disclaimer,
     '',

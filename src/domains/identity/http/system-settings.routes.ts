@@ -25,6 +25,7 @@ router.get('/', authenticateToken, requireAdminReadOnlyOrSystemAdmin, async (req
         smtpSecure: true,
         fromEmail: true,
         fromName: true,
+        applicationName: true,
         replyToEmail: true,
         logoData: true,
         logoMimeType: true,
@@ -54,8 +55,14 @@ router.patch('/', authenticateToken, requireSystemAdmin, async (req, res) => {
     const { applicationName, passwordTokenTTLHours, defaultTimezone } = req.body;
 
     const updateData: any = {};
-    
-    if (applicationName) updateData.applicationName = applicationName;
+
+    if (applicationName !== undefined) {
+      const name = String(applicationName).trim();
+      if (!name || name.length > 80) {
+        return res.status(400).json({ success: false, message: 'Application name must be 1–80 characters' });
+      }
+      updateData.applicationName = name;
+    }
     if (passwordTokenTTLHours !== undefined) updateData.passwordTokenTTLHours = parseInt(passwordTokenTTLHours);
     if (defaultTimezone) updateData.defaultTimezone = defaultTimezone;
 
@@ -165,15 +172,18 @@ router.get('/logo/public', async (req, res) => {
         logoData: true,
         logoMimeType: true,
         logoFileName: true,
+        applicationName: true,
       },
     });
 
+    const applicationName = settings?.applicationName?.trim() || 'NoGira';
     if (!settings || !settings.logoData) {
-      return res.json({ success: true, logo: null });
+      return res.json({ success: true, logo: null, applicationName });
     }
 
     res.json({
       success: true,
+      applicationName,
       logo: {
         data: settings.logoData,
         mimeType: settings.logoMimeType,

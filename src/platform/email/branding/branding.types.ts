@@ -2,6 +2,7 @@
 export type InstanceSettingsBrandingSource = {
   logoData?: string | null;
   logoMimeType?: string | null;
+  applicationName?: string | null;
   fromName?: string | null;
   fromEmail?: string | null;
   replyToEmail?: string | null;

@@ -10,7 +10,7 @@ export type CollaborationNotificationBodyParams = {
   /** When set, replaces default intro `<p>` rendering (caller must escape user data, e.g. via `htmlStrong`). */
   introInnerHtml?: string;
   detailLines?: string[];
-  primaryCta: { label: string; href: string };
+  primaryCta?: { label: string; href: string };
   disclaimerText?: string;
 };
 
@@ -32,10 +32,10 @@ export function collaborationNotificationBodyFragment(params: CollaborationNotif
         `<p style="margin: 0 0 12px 0; font-size: 14px; line-height: 22px; color: #6b7280;">${escapeHtml(t)}</p>`,
     )
     .join('');
-  const safeHref = escapeHtml(params.primaryCta.href);
-  const safeLabel = escapeHtml(params.primaryCta.label);
-  const cta = emailButtonPartial({ label: safeLabel, href: safeHref });
-  const fallback = emailFallbackLinkPartial(params.primaryCta.href);
+  const cta = params.primaryCta
+    ? emailButtonPartial({ label: escapeHtml(params.primaryCta.label), href: escapeHtml(params.primaryCta.href) })
+    : '';
+  const fallback = params.primaryCta ? emailFallbackLinkPartial(params.primaryCta.href) : '';
   const disclaimer = params.disclaimerText
     ? `
               <tr>

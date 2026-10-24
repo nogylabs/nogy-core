@@ -101,6 +101,20 @@ erDiagram
 
   %% --- Activity custom fields ---
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has values"
+  %% NG-727 logical provenance. formCode is not a foreign key.
+  ACTIVITY_FORM o|..o{ ACTIVITY : "formCode"
+  ACTIVITY_FORM_CODE ||--o| ACTIVITY_FORM : "reserves code"
+  WORKSPACE ||--o{ ACTIVITY_FORM : "owns forms"
+  ACTIVITY_TYPE ||--o{ ACTIVITY_FORM : "form target type"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_FIELD : "selected fields"
+  FIELD_DEFINITION ||--o{ ACTIVITY_FORM_FIELD : "definition"
+  ACTIVITY_FORM_FIELD ||--o{ ACTIVITY_FORM_FIELD_OPTION : "allowlist"
+  FIELD_OPTION ||--o{ ACTIVITY_FORM_FIELD_OPTION : "cascades on delete"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_PREVIEW_TOKEN : "preview hash"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_SUBMISSION : "idempotency"
+  ACTIVITY ||--o{ ACTIVITY_FORM_SUBMISSION : "form submission"
+  ACTIVITY_FORM ||--o{ ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD : "repeat guard"
+  ACTIVITY ||--o{ ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD : "guarded activity"
   FIELD_DEFINITION ||--o{ ACTIVITY_FIELD_VALUE : "typed by"
   ACTIVITY_FIELD_VALUE ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "option picks"
   FIELD_OPTION ||--o{ ACTIVITY_FIELD_OPTION_VALUE : "options"
@@ -582,6 +596,10 @@ erDiagram
     %% NG-722: create-only external idempotency metadata
     string externalSource
     string externalRequestId
+    %% NG-727 provenance, not a foreign key
+    string formCode
+    string externalEmail
+    datetime privacyAcceptedAt
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
@@ -1016,4 +1034,64 @@ erDiagram
     datetime createdAt
     datetime updatedAt
     datetime deletedAt
+  }
+
+  %% NG-727 / NGF-083 — Enabling Forms (see m_form.mmd)
+  ACTIVITY_FORM_CODE {
+    string code
+    datetime retiredAt
+    datetime createdAt
+  }
+
+  ACTIVITY_FORM {
+    string id
+    string code
+    string workspaceId
+    string activityTypeId
+    string name
+    string bannerColor
+    string access
+    string status
+    int configVersion
+    string defaultCreatorUserId
+    boolean allowRepeatSubmissions
+    boolean allowRegistration
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  ACTIVITY_FORM_FIELD {
+    string id
+    string formId
+    string fieldId
+    int position
+    boolean required
+  }
+
+  ACTIVITY_FORM_FIELD_OPTION {
+    string id
+    string formFieldId
+    string optionId
+    int position
+  }
+
+  ACTIVITY_FORM_PREVIEW_TOKEN {
+    string id
+    string formId
+    string tokenHash
+    datetime expiresAt
+  }
+
+  ACTIVITY_FORM_SUBMISSION {
+    string id
+    string formId
+    string idempotencyKey
+    string activityId
+  }
+
+  ACTIVITY_FORM_SUBMISSION_EMAIL_GUARD {
+    string id
+    string formId
+    string normalizedEmail
+    string activityId
   }

@@ -4,8 +4,19 @@ import type { DomainEvent } from '@prisma/client';
 import prisma from './platform/persistence/prisma.js';
 import { sendEmail, isInstanceSmtpOutboundReady } from './platform/email/email.service.js';
 import { getFrontendBaseUrl } from './platform/email/frontend-url.js';
+import { escapeHtml } from './platform/email/templates/html-escape.js';
+import { confirmationMarkdownToEmailHtml, confirmationPlainText } from './platform/email/confirmation-markdown.js';
+import {
+  composeCollaborationNotificationEmail,
+  loadCollaborationEmailBranding,
+} from './domains/notifications/collaboration-notification-email.js';
 import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
 import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
+import { resolveSprintNotificationEvent } from './domains/notifications/sprint-notification.resolver.js';
+import {
+  unhandledEventDispatchError,
+  workerHandlesDomainEventType,
+} from './domains/notifications/worker-event-disposition.js';
 import { isInstanceInitialized } from './platform/setup/setup-status-lite.js';
 
 /** Default 60s — email pipeline; override via NOTIFICATION_WORKER_POLL_MS (NG-507). */
@@ -23,6 +34,8 @@ type EmailDeliveryPayload = {
   subject?: string;
   html?: string;
   text?: string;
+  fullLink?: string;
+  smtpMessageId?: string;
 };
 
 function operatorNotificationsUrl(): string {
@@ -85,14 +98,23 @@ async function waitForDatabaseReady(): Promise<void> {
   }
 }
 
-async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<EmailDeliveryPayload[]> {
+async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<{
+  payloads: EmailDeliveryPayload[];
+  emptyReason: string | null;
+}> {
   if (ev.type.startsWith('WORKSPACE_')) {
-    return resolveWorkspaceNotificationEvent(ev);
+    const payloads = await resolveWorkspaceNotificationEvent(ev);
+    return { payloads, emptyReason: payloads.length === 0 ? 'No recipients configured' : null };
   }
   if (ev.type.startsWith('ACTIVITY_')) {
-    return resolveActivityNotificationEvent(ev);
+    const resolved = await resolveActivityNotificationEvent(ev);
+    return { payloads: resolved.payloads, emptyReason: resolved.emptyReason };
   }
-  return [];
+  if (ev.type.startsWith('SPRINT_')) {
+    const resolved = await resolveSprintNotificationEvent(ev);
+    return { payloads: resolved.payloads, emptyReason: resolved.emptyReason };
+  }
+  return { payloads: [], emptyReason: null };
 }
 
 async function materializePendingDomainEvents(): Promise<number> {
@@ -103,6 +125,7 @@ async function materializePendingDomainEvents(): Promise<number> {
   });
 
   for (const ev of events) {
+    try {
     if (ev.workspaceId) {
       const ws = await prisma.workspace.findUnique({
         where: { id: ev.workspaceId },
@@ -119,6 +142,26 @@ async function materializePendingDomainEvents(): Promise<number> {
         });
         continue;
       }
+    }
+
+    if (!workerHandlesDomainEventType(ev.type)) {
+      console.warn(JSON.stringify({
+        level: 'WARN',
+        event: 'notification.event.unhandled',
+        eventId: ev.id,
+        eventType: ev.type,
+        action: 'SKIPPED',
+        reason: 'NO_HANDLER',
+      }));
+      await prisma.domainEvent.update({
+        where: { id: ev.id },
+        data: {
+          dispatchStatus: 'DISPATCHED',
+          dispatchError: unhandledEventDispatchError(ev.type),
+          dispatchedAt: new Date(),
+        },
+      });
+      continue;
     }
 
     let emailPayload: EmailDeliveryPayload | null = null;
@@ -139,7 +182,7 @@ async function materializePendingDomainEvents(): Promise<number> {
       }
       emailPayload = {
         to: toEmail,
-        subject: 'NoGira notification pipeline test',
+        subject: `${(await loadCollaborationEmailBranding()).productName} notification pipeline test`,
         html: '<p>This is a synthetic NG-096 pipeline test email.</p>',
         text: 'This is a synthetic NG-096 pipeline test email.',
       };
@@ -162,9 +205,44 @@ async function materializePendingDomainEvents(): Promise<number> {
         html: payload.html,
         text: payload.text,
       };
-    } else if (ev.type.startsWith('WORKSPACE_') || ev.type.startsWith('ACTIVITY_')) {
+    } else if (ev.type === 'FORM_SUBMISSION_CONFIRMATION') {
+      const payload = ev.payload as EmailDeliveryPayload;
+      const text = payload?.text?.trim() ?? '';
+      const fullLink = payload?.fullLink?.trim() ?? '';
+      if (!payload?.to || !payload?.subject || !text || !ev.workspaceId) {
+        await prisma.domainEvent.update({
+          where: { id: ev.id },
+          data: {
+            dispatchStatus: 'FAILED',
+            dispatchError: 'FORM_SUBMISSION_CONFIRMATION payload missing to, subject, or text',
+            dispatchedAt: new Date(),
+          },
+        });
+        continue;
+      }
+      const canOpen = fullLink ? await recipientCanOpenWorkspace(payload.to, ev.workspaceId) : false;
+      const resolved = text.split('{{fullLink}}').join(canOpen ? fullLink : '');
+      const plain = confirmationPlainText(resolved);
+      const branding = await loadCollaborationEmailBranding();
+      const composed = composeCollaborationNotificationEmail(branding, {
+        documentTitle: escapeHtml(payload.subject),
+        preheader: escapeHtml(plain).slice(0, 140),
+        subject: payload.subject,
+        headline: 'Request received',
+        introParagraphs: [plain],
+        introInnerHtml: confirmationMarkdownToEmailHtml(resolved),
+        ...(canOpen ? { primaryCta: { label: 'View request', href: fullLink } } : {}),
+        disclaimerText: `You are receiving this email because you submitted a form on ${branding.productName}.`,
+      });
+      emailPayload = {
+        to: payload.to,
+        subject: composed.subject,
+        html: composed.html,
+        text: composed.text,
+      };
+    } else if (ev.type.startsWith('WORKSPACE_') || ev.type.startsWith('ACTIVITY_') || ev.type.startsWith('SPRINT_')) {
       try {
-        const payloads = await resolveCollaborationEmailPayloads(ev);
+        const { payloads, emptyReason } = await resolveCollaborationEmailPayloads(ev);
         await prisma.$transaction(async (tx) => {
           const existingCount = await tx.notificationJob.count({ where: { domainEventId: ev.id } });
           if (existingCount > 0) {
@@ -178,7 +256,11 @@ async function materializePendingDomainEvents(): Promise<number> {
           if (valid.length === 0) {
             await tx.domainEvent.update({
               where: { id: ev.id },
-              data: { dispatchStatus: 'DISPATCHED', dispatchedAt: new Date(), dispatchError: null },
+              data: {
+                dispatchStatus: 'DISPATCHED',
+                dispatchedAt: new Date(),
+                dispatchError: emptyReason ?? 'No recipients configured',
+              },
             });
             return;
           }
@@ -210,8 +292,6 @@ async function materializePendingDomainEvents(): Promise<number> {
           },
         });
       }
-      continue;
-    } else {
       continue;
     }
 
@@ -251,6 +331,9 @@ async function materializePendingDomainEvents(): Promise<number> {
     } catch (e) {
       console.error('[notification-worker] materialize failed for domain event', ev.id, e);
     }
+    } catch (e) {
+      console.error('[notification-worker] event failed', ev.id, ev.type, e);
+    }
   }
   return events.length;
 }
@@ -273,7 +356,7 @@ async function processEmailDeliveryJob(jobId: string, payload: EmailDeliveryPayl
     await prisma.notificationJob.update({
       where: { id: jobId },
       data: {
-        status: 'DONE',
+        status: 'FAILED',
         completedAt: new Date(),
         lastError: 'SKIPPED: outbound SMTP disabled or incomplete; no email sent.',
       },
@@ -282,18 +365,23 @@ async function processEmailDeliveryJob(jobId: string, payload: EmailDeliveryPayl
   }
 
   try {
-    const ok = await sendEmail({
+    const result = await sendEmail({
       to: payload.to,
       subject: payload.subject,
       html: payload.html,
       text: payload.text ?? '',
     });
+    const sent = result.sent && result.accepted.length > 0;
     await prisma.notificationJob.update({
       where: { id: jobId },
       data: {
-        status: ok ? 'DONE' : 'FAILED',
+        status: sent ? 'DONE' : 'FAILED',
         completedAt: new Date(),
-        lastError: ok ? null : 'sendEmail returned false',
+        lastError: sent ? null : 'SMTP accepted no recipients',
+        payload: {
+          ...payload,
+          smtpMessageId: result.messageId,
+        } as object,
       },
     });
   } catch (e: unknown) {
@@ -388,9 +476,38 @@ async function waitForInstanceInitialized(): Promise<void> {
   }
 }
 
+async function recipientCanOpenWorkspace(email: string, workspaceId: string): Promise<boolean> {
+  const normalized = email.trim();
+  if (!normalized) return false;
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: normalized, mode: 'insensitive' } },
+    select: { id: true, globalRole: true },
+  });
+  if (!user) return false;
+  if (user.globalRole === 'SYSTEM_ADMIN') return true;
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { ownerUserId: true },
+  });
+  if (workspace?.ownerUserId === user.id) return true;
+  const membership = await prisma.workspaceMembership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: user.id } },
+    select: { id: true },
+  });
+  return Boolean(membership);
+}
+
+async function repairSkippedDeliveries(): Promise<void> {
+  await prisma.notificationJob.updateMany({
+    where: { status: 'DONE', lastError: { startsWith: 'SKIPPED:' } },
+    data: { status: 'FAILED' },
+  });
+}
+
 async function main(): Promise<void> {
   await waitForDatabaseReady();
   await waitForInstanceInitialized();
+  await repairSkippedDeliveries();
   const smtpReady = await isInstanceSmtpOutboundReady();
   if (!smtpReady) {
     console.warn(

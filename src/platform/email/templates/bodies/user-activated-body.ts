@@ -3,7 +3,7 @@ import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function userActivatedBodyFragment(ctx: UserActivatedEmailContext): string {
+export function userActivatedBodyFragment(ctx: UserActivatedEmailContext, productName: string): string {
   return `
               <tr>
                 <td style="padding: 40px 40px 20px 40px;">
@@ -12,14 +12,14 @@ export function userActivatedBodyFragment(ctx: UserActivatedEmailContext): strin
                     Hi ${escapeHtml(ctx.displayName)},
                   </p>
                   <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    Your NoGira account is activated and ready to use. You can sign in with the email and password you chose during activation.
+                    Your ${escapeHtml(productName)} account is activated and ready to use. You can sign in with the email and password you chose during activation.
                   </p>
                   <p style="margin: 0 0 24px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    Open NoGira in your browser:
+                    Open ${escapeHtml(productName)} in your browser:
                   </p>
                 </td>
               </tr>
-              ${emailButtonPartial({ label: 'Sign in to NoGira', href: escapeHtml(ctx.loginUrl) })}
+              ${emailButtonPartial({ label: `Sign in to ${escapeHtml(productName)}`, href: escapeHtml(ctx.loginUrl) })}
               <tr>
                 <td style="padding: 0 40px 40px 40px;">
                   <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 20px; color: #6b7280;">
@@ -32,10 +32,10 @@ export function userActivatedBodyFragment(ctx: UserActivatedEmailContext): strin
               </tr>`;
 }
 
-export function userActivatedBodyText(ctx: UserActivatedEmailContext): string {
+export function userActivatedBodyText(ctx: UserActivatedEmailContext, productName: string): string {
   return `Hi ${ctx.displayName},
 
-Your NoGira account is activated and ready to use. You can sign in with the email and password you chose during activation.
+Your ${productName} account is activated and ready to use. You can sign in with the email and password you chose during activation.
 
 Sign in: ${ctx.loginUrl}`.trim();
 }

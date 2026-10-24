@@ -2,8 +2,9 @@ import { ActivityEventType } from '@prisma/client';
 import prisma from '../../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable, can } from '../../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../../platform/authz/workspace-authz.errors.js';
-import { buildActivityExcerpt } from '../../../search/services/search-document.service.js';
 import { getHighestRank } from '../../lib/rank.js';
+import { createActivityRecord } from '../activity-create.service.js';
+import { emitActivityStatusChange } from '../../../notifications/activity-notification-emitters.js';
 import { incrementActivityTypeUsage } from '../../../workspaces/services/workspace-metadata.js';
 import {
   buildCompletionEvents,
@@ -12,7 +13,6 @@ import {
 } from '../activity-events.service.js';
 import { propagateParentStoryStatusFromAgentTask } from '../../core/parent-status-propagation.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../resolve-initial-activity-status.service.js';
-import { emitActivityCreated, emitActivityStatusChange } from '../../../notifications/activity-notification-emitters.js';
 import {
   archiveActivity as archiveActivityCore,
   restoreActivity as restoreActivityCore,
@@ -49,25 +49,6 @@ function err(
   details?: unknown,
 ): McpServiceError {
   return { ok: false, status, code, message, details };
-}
-
-async function allocateNextActivityKey(
-  tx: { activity: Pick<typeof prisma.activity, 'findMany'> },
-  workspaceSlug: string,
-  workspaceId: string,
-): Promise<string> {
-  const rows = await tx.activity.findMany({
-    where: { workspaceId },
-    select: { key: true },
-  });
-  const prefix = `${workspaceSlug}-`;
-  let max = 0;
-  for (const row of rows) {
-    if (!row.key.startsWith(prefix)) continue;
-    const seq = Number.parseInt(row.key.slice(prefix.length), 10);
-    if (!Number.isNaN(seq) && seq > max) max = seq;
-  }
-  return `${workspaceSlug}-${max + 1}`;
 }
 
 async function assertActivityEditable(actor: McpActor, workspaceId: string): Promise<McpServiceError | null> {
@@ -293,54 +274,28 @@ export async function mcpCreateActivity(params: {
   const patch = fieldValidation.patch;
 
   const created = await prisma.$transaction(async (tx) => {
-    const activityKey = await allocateNextActivityKey(tx, workspace.slug, workspaceId);
-    const row = await tx.activity.create({
-      data: {
-        key: activityKey,
-        workspaceId,
-        activityTypeId: activityType.id,
-        currentStatusId: initialStatusRow.id,
-        summary,
-        description: params.description?.trim() || null,
-        descriptionSearchExcerpt: buildActivityExcerpt(params.description?.trim() || null),
-        creatorId: params.actor.userId,
-        reporterId: params.actor.userId,
-        assigneeId: patch.assigneeId ?? null,
-        parentId: normalizedParentId,
-        rank: newRank,
-        startDate: patch.startDate ? new Date(String(patch.startDate)) : null,
-        dueDate: patch.dueDate ? new Date(String(patch.dueDate)) : null,
-        tags: patch.tags,
-        priorityOptionId: patch.priorityOptionId ?? undefined,
-        completedAt,
-        externalSource,
-        externalRequestId,
-      },
-      select: activityCompactSelect,
-    });
-
-    await createActivityEvent(tx, {
-      activityId: row.id,
-      type: ActivityEventType.CREATED,
-      actorId: params.actor.userId,
-      toValue: initialStatusRow,
-      meta: {
-        key: row.key,
-        ...(externalSource ? { externalSource } : {}),
-      },
-    });
-
-    await emitActivityCreated(tx, {
-      activityId: row.id,
+    return createActivityRecord(tx, {
       workspaceId,
-      key: row.key,
-      summary: row.summary,
+      workspaceSlug: workspace.slug,
+      activityTypeId: activityType.id,
+      summary,
+      description: params.description?.trim() || null,
+      creatorId: params.actor.userId,
       reporterId: params.actor.userId,
       assigneeId: patch.assigneeId ?? null,
+      parentId: normalizedParentId,
+      rank: newRank,
+      startDate: patch.startDate ? new Date(String(patch.startDate)) : null,
+      dueDate: patch.dueDate ? new Date(String(patch.dueDate)) : null,
+      completedAt,
+      currentStatusId: initialStatusRow.id,
+      statusSnapshot: initialStatusRow,
+      tags: patch.tags as never,
+      priorityOptionId: patch.priorityOptionId ?? null,
+      externalSource,
+      externalRequestId,
       actorUserId: params.actor.userId,
     });
-
-    return row;
   });
 
   await incrementActivityTypeUsage(workspaceId, activityType.key);

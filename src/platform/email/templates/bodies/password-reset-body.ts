@@ -3,14 +3,14 @@ import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function passwordResetBodyFragment(ctx: PasswordResetEmailContext): string {
+export function passwordResetBodyFragment(ctx: PasswordResetEmailContext, productName: string): string {
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
   return `
               <tr>
                 <td style="padding: 0 40px 20px 40px;">
                   <h1 style="margin: 0 0 20px 0; font-size: 24px; font-weight: 600; color: ${EMAIL_HEADING};">Reset Your Password</h1>
                   <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 24px; color: ${EMAIL_TEXT};">
-                    A password reset was requested for your NoGira account. Click the button below to reset your password:
+                    A password reset was requested for your ${escapeHtml(productName)} account. Click the button below to reset your password:
                   </p>
                 </td>
               </tr>
@@ -34,11 +34,11 @@ export function passwordResetBodyFragment(ctx: PasswordResetEmailContext): strin
               </tr>`;
 }
 
-export function passwordResetBodyText(ctx: PasswordResetEmailContext): string {
+export function passwordResetBodyText(ctx: PasswordResetEmailContext, productName: string): string {
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
-  return `Reset Your NoGira Password
+  return `Reset Your ${productName} Password
 
-A password reset was requested for your NoGira account. To reset your password, please visit the following link:
+A password reset was requested for your ${productName} account. To reset your password, please visit the following link:
 
 ${ctx.resetUrl}
 

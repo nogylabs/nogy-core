@@ -24,14 +24,14 @@ export function composeAccessRequestSubmittedEmail(
 ): EmailTemplateResult {
   const cardRowsHtml =
     emailHeaderPartial(branding) +
-    accessRequestSubmittedBodyFragment(ctx) +
+    accessRequestSubmittedBodyFragment(ctx, branding.productName) +
     emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: 'Access Request Received',
-    preheader: 'We received your NoGira access request.',
+    preheader: `We received your ${branding.productName} access request.`,
     cardRowsHtml,
   });
-  const text = `${accessRequestSubmittedBodyText(ctx)}\n\n${emailFooterText(branding)}`;
+  const text = `${accessRequestSubmittedBodyText(ctx, branding.productName)}\n\n${emailFooterText(branding)}`;
   return {
     subject: 'Access Request Received',
     html,
@@ -48,12 +48,12 @@ export function composeAccessRequestAdminEmail(
     emailHeaderPartial(branding) + accessRequestAdminBodyFragment(ctx) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: 'New Access Request',
-    preheader: 'A new access request was submitted in NoGira.',
+    preheader: `A new access request was submitted in ${branding.productName}.`,
     cardRowsHtml,
   });
   const text = `${accessRequestAdminBodyText(ctx)}\n\n${emailFooterText(branding)}`;
   return {
-    subject: 'New Access Request - NoGira',
+    subject: `New Access Request - ${branding.productName}`,
     html,
     text,
     metadata: { templateKey: 'access_request_admin', templateVersion: EMAIL_TEMPLATE_VERSION },
@@ -66,18 +66,18 @@ export function composeAccessRequestDecisionEmail(
 ): EmailTemplateResult {
   const isApproved = ctx.decision === 'approved';
   const subject = isApproved
-    ? 'Your NoGira access request was approved'
-    : 'Update on your NoGira access request';
+    ? `Your ${branding.productName} access request was approved`
+    : `Update on your ${branding.productName} access request`;
   const cardRowsHtml =
-    emailHeaderPartial(branding) + accessRequestDecisionBodyFragment(ctx) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + accessRequestDecisionBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: isApproved ? 'Access request approved' : 'Access request update',
     preheader: isApproved
       ? 'Your access request was approved — check your email for next steps.'
-      : 'An update on your NoGira access request.',
+      : `An update on your ${branding.productName} access request.`,
     cardRowsHtml,
   });
-  const text = `${accessRequestDecisionBodyText(ctx)}\n\n${emailFooterText(branding)}`;
+  const text = `${accessRequestDecisionBodyText(ctx, branding.productName)}\n\n${emailFooterText(branding)}`;
   return {
     subject,
     html,

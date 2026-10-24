@@ -34,6 +34,8 @@ import platformEventsRouter from '../../domains/platform-events/http/platform-ev
 import challengesAdminRouter from '../../domains/challenge/http/challenges-admin.routes.js';
 import challengesParticipantRouter from '../../domains/challenge/http/challenges-participant.routes.js';
 import relationshipsRouter from '../../domains/relationships/http/relationships.routes.js';
+import formsPublicRouter from '../../domains/forms/http/forms-public.routes.js';
+import formsAdminRouter from '../../domains/forms/http/forms-admin.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
 
 export function registerApiRoutes(app: Express): void {
@@ -58,6 +60,8 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api', activityCommentsRouter);
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
+  app.use('/api/forms', formsPublicRouter);
+  app.use('/api/admin/forms', formsAdminRouter);
   app.use('/api/relationships', relationshipsRouter);
   app.use('/api/boards', boardsRouter);
   app.use('/api/sprints', sprintsRouter);

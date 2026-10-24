@@ -11,15 +11,15 @@ export function composeUserActivatedEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + userActivatedBodyFragment(ctx) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + userActivatedBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
   const html = baseEmailLayout({
-    documentTitle: 'Your NoGira account is active',
-    preheader: 'Your account is ready — sign in to NoGira.',
+    documentTitle: `Your ${branding.productName} account is active`,
+    preheader: `Your account is ready — sign in to ${branding.productName}.`,
     cardRowsHtml,
   });
-  const text = `${userActivatedBodyText(ctx)}\n\n${emailFooterText(branding)}`;
+  const text = `${userActivatedBodyText(ctx, branding.productName)}\n\n${emailFooterText(branding)}`;
   return {
-    subject: 'Your NoGira account is active',
+    subject: `Your ${branding.productName} account is active`,
     html,
     text,
     metadata: { templateKey: 'user_activated', templateVersion: EMAIL_TEMPLATE_VERSION },

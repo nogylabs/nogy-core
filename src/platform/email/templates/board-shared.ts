@@ -15,7 +15,7 @@ export function composeBoardSharedEmail(
     emailHeaderPartial(branding) + boardSharedBodyFragment(ctx) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: 'Board shared',
-    preheader: `${ctx.sharerEmail} shared a board with you in NoGira.`,
+    preheader: `${ctx.sharerEmail} shared a board with you in ${branding.productName}.`,
     cardRowsHtml,
   });
   const text = `${boardSharedBodyText(ctx)}\n\n${emailFooterText(branding)}`;
