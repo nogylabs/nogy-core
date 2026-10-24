@@ -509,7 +509,9 @@ async function main(): Promise<void> {
   await waitForInstanceInitialized();
   await repairSkippedDeliveries();
   const smtpReady = await isInstanceSmtpOutboundReady();
-  if (!smtpReady) {
+  if (smtpReady) {
+    console.log('[notification-worker] outbound SMTP ready');
+  } else {
     console.warn(
       '[notification-worker] Outbound SMTP is disabled or incomplete; poll loop will materialize domain events and drain email jobs without sending until SMTP is configured.',
     );

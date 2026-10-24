@@ -28,6 +28,7 @@ import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { updateActivityFieldsShared } from '../services/update-activity-fields.shared.js';
 import { purgeArchivedActivity, ActivityArchiveError } from '../services/activity-archive.service.js';
 import { assertDeleteArchivedItems } from '../../../platform/authz/archive-authz.js';
+import { assertCan } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 
 /**
@@ -326,6 +327,18 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     });
 
     if (!parent) return res.status(404).json({ error: 'Parent activity not found' });
+
+    const actorId = (req as any).user.userId as string;
+    const actorRole = (req as any).user.globalRole as string | undefined;
+    try {
+      await assertCan(actorId, actorRole, parent.workspaceId, 'CREATE_ACTIVITIES', { directResource: true });
+    } catch (err) {
+      if (err instanceof WorkspaceAuthzError) {
+        return res.status(err.statusCode).json({ error: err.message });
+      }
+      throw err;
+    }
+
     if (!parent.workspace.screenSchemeId) {
       return res.status(400).json({ error: 'Workspace must have a Screen Scheme configured before creating activities' });
     }
@@ -646,6 +659,17 @@ router.post('/', authenticateToken, async (req, res) => {
 
     if (!workspace) {
       return res.status(404).json({ error: 'Workspace not found' });
+    }
+
+    const actorId = (req as any).user.userId as string;
+    const actorRole = (req as any).user.globalRole as string | undefined;
+    try {
+      await assertCan(actorId, actorRole, workspaceId, 'CREATE_ACTIVITIES', { directResource: true });
+    } catch (err) {
+      if (err instanceof WorkspaceAuthzError) {
+        return res.status(err.statusCode).json({ error: err.message });
+      }
+      throw err;
     }
 
     if (!workspace.screenSchemeId) {

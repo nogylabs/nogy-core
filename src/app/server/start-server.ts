@@ -10,6 +10,7 @@ import { getSetupStatus } from '../../platform/setup/setup-status.service.js';
 import { createAdminFromEnv } from '../../admin-recovery.js';
 import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachment.service.js';
 import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.service.js';
+import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-env-to-instance.js';
 
 dotenv.config();
 
@@ -64,6 +65,7 @@ async function runStartupInitialization(): Promise<void> {
   if (status.setupCompleted) {
     await bootstrapWarmInstance();
     await createAdminFromEnv();
+    await applySmtpEnvToInstanceIfEmpty();
     console.log('[setup] Instance initialized — warm bootstrap complete');
     return;
   }
@@ -73,6 +75,7 @@ async function runStartupInitialization(): Promise<void> {
     console.log('[setup] Running automated setup from environment variables...');
     await bootstrapColdInstance(envAdmin);
     await createAdminFromEnv();
+    await applySmtpEnvToInstanceIfEmpty();
     console.log('[setup] Automated setup complete');
     return;
   }
