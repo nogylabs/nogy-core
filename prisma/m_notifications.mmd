@@ -1,0 +1,113 @@
+erDiagram
+  %% Notifications domain (nogira-core/src/domains/notifications).
+  %% Queue and matrix: NG-096 / NG-098. Worker lease columns and heartbeat: NG-733.
+  %% InstanceSettings is shared; only the notification columns are drawn here.
+
+  WORKSPACE ||--o{ DOMAIN_EVENT : "scoped events (optional FK)"
+  ACTIVITY ||--o{ DOMAIN_EVENT : "scoped events (optional FK)"
+  BOARD ||--o{ DOMAIN_EVENT : "scoped events (optional FK)"
+  USER ||--o{ DOMAIN_EVENT : "actor (optional)"
+  DOMAIN_EVENT ||--o{ NOTIFICATION_JOB : "delivery jobs"
+  WORKSPACE ||--|| NOTIFICATION_SCHEME : "1:1 scheme"
+  NOTIFICATION_SCHEME ||--o{ NOTIFICATION_RULE : "eventType x roleKey"
+  %% WORKER_HEARTBEAT has no foreign keys (one row per worker process).
+
+  DOMAIN_EVENT {
+    string id
+    string type
+    %% FK -> WORKSPACE.id (nullable)
+    string workspaceId
+    %% FK -> ACTIVITY.id (nullable)
+    string activityId
+    %% FK -> BOARD.id (nullable)
+    string boardId
+    %% FK -> USER.id (nullable)
+    string actorUserId
+    string integrationEventId
+    json payload
+    string dedupeKey
+    %% PENDING | DISPATCHED | FAILED
+    string dispatchStatus
+    string dispatchError
+    datetime dispatchedAt
+    %% NG-733 worker lease (nullable)
+    string dispatchLeaseOwner
+    datetime dispatchLeaseExpiresAt
+    datetime createdAt
+  }
+
+  NOTIFICATION_JOB {
+    string id
+    %% EMAIL_DELIVERY
+    string type
+    %% PENDING | PROCESSING | DONE | FAILED
+    string status
+    %% FK -> DOMAIN_EVENT.id (nullable)
+    string domainEventId
+    json payload
+    string dedupeKey
+    int attempts
+    datetime availableAt
+    datetime startedAt
+    %% NG-733 worker lease (nullable)
+    string leaseOwner
+    datetime leaseExpiresAt
+    datetime completedAt
+    string lastError
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  NOTIFICATION_SCHEME {
+    string id
+    %% FK -> WORKSPACE.id (unique)
+    string workspaceId
+    string name
+    boolean isDefault
+    %% when false, matrix comes from INSTANCE_SETTINGS.workspaceNotificationDefaults
+    boolean usesCustomNotificationMatrix
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  NOTIFICATION_RULE {
+    string id
+    %% FK -> NOTIFICATION_SCHEME.id
+    string schemeId
+    string eventType
+    %% guest | member | manager | owner
+    string roleKey
+    boolean enabled
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NG-733-P4 — read by notifications worker-health routes. No foreign keys.
+  WORKER_HEARTBEAT {
+    %% PK = worker instance id
+    string instanceId
+    string modes
+    string version
+    datetime lastHeartbeatAt
+    string lastQueueError
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% Shared table. Notification columns only (see m__all.mmd for the full model).
+  INSTANCE_SETTINGS {
+    string id
+    int domainEventsRetentionDays
+    boolean domainEventsRetainIndefinitely
+    int notificationJobsDoneRetentionDays
+    int notificationJobsFailedRetentionDays
+    %% NG-097 versioned { version, groups }
+    json notificationPolicy
+    %% NG-098 versioned { version, rows[] }
+    json workspaceNotificationDefaults
+  }
+
+  WORKSPACE {}
+  ACTIVITY {}
+  BOARD {}
+  USER {}
