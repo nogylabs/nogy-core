@@ -113,21 +113,22 @@ router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res
       return res.status(400).json({ error: 'Fields array is required' });
     }
 
-    // Get all system fields
     const systemFields = await prisma.fieldDefinition.findMany({
       where: { isSystem: true },
+      select: { id: true, key: true },
     });
 
-    // Ensure all system fields are included
-    const systemFieldIds = systemFields.map(f => f.id);
-    const providedFieldIds = fields.map((f: any) => f.fieldId);
-    const missingSystemFields = systemFieldIds.filter(id => !providedFieldIds.includes(id));
-
-    if (missingSystemFields.length > 0) {
-      return res.status(400).json({ 
-        error: 'All system fields must be included in the scheme',
-      });
-    }
+    const providedFieldIds = new Set(fields.map((f: any) => f.fieldId));
+    const missingSystemFields = systemFields.filter((field) => !providedFieldIds.has(field.id));
+    const fieldsToSave = [
+      ...fields,
+      ...missingSystemFields.map((field, index) => ({
+        fieldId: field.id,
+        required: field.key === 'SUMMARY',
+        hidden: false,
+        orderIndex: fields.length + index,
+      })),
+    ];
 
     // Update scheme fields in transaction
     const scheme = await prisma.$transaction(async (tx: any) => {
@@ -138,7 +139,7 @@ router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res
 
       // Create new assignments
       await tx.fieldSchemeField.createMany({
-        data: fields.map((f: any) => ({
+        data: fieldsToSave.map((f: any) => ({
           fieldSchemeId: id,
           fieldId: f.fieldId,
           required: f.required || false,
