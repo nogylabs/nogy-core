@@ -12,6 +12,7 @@ import { composePasswordResetEmail } from './templates/password-reset.js';
 import { composeSmtpTestEmail } from './templates/smtp-test.js';
 import type { EmailTemplateResult } from './templates/email-template.types.js';
 import { composeUserActivatedEmail } from './templates/user-activated.js';
+import { smtpConfigFromEnv, type SmtpEnvConfig } from './smtp-env.js';
 
 export type { EmailTemplateResult } from './templates/email-template.types.js';
 
@@ -31,25 +32,57 @@ const INSTANCE_BRANDING_SELECT = {
   replyToEmail: true,
 } as const;
 
-/** True when instance SMTP is enabled and all fields required to build a transport are present. */
-export async function isInstanceSmtpOutboundReady(): Promise<boolean> {
+const INSTANCE_SMTP_SELECT = {
+  smtpEnabled: true,
+  smtpHost: true,
+  smtpPort: true,
+  smtpUsername: true,
+  smtpPassword: true,
+  smtpSecure: true,
+  fromEmail: true,
+  fromName: true,
+  replyToEmail: true,
+} as const;
+
+export type EffectiveSmtp = SmtpEnvConfig & { source: 'instance' | 'env' };
+
+/**
+ * Parksphere order: a complete enabled InstanceSettings row wins.
+ * Otherwise a complete NOGIRA_SMTP_* / SMTP_PASS Docker block is used.
+ */
+export async function resolveEffectiveSmtp(): Promise<EffectiveSmtp | null> {
   const settings = await prisma.instanceSettings.findUnique({
     where: { id: 'INSTANCE' },
-    select: {
-      smtpEnabled: true,
-      smtpHost: true,
-      smtpPort: true,
-      smtpUsername: true,
-      smtpPassword: true,
-    },
+    select: INSTANCE_SMTP_SELECT,
   });
-  return Boolean(
+
+  if (
     settings?.smtpEnabled &&
-      settings.smtpHost &&
-      settings.smtpPort &&
-      settings.smtpUsername &&
-      settings.smtpPassword,
-  );
+    settings.smtpHost &&
+    settings.smtpPort &&
+    settings.smtpUsername &&
+    settings.smtpPassword
+  ) {
+    return {
+      host: settings.smtpHost,
+      port: settings.smtpPort,
+      secure: settings.smtpSecure || false,
+      username: settings.smtpUsername,
+      password: settings.smtpPassword,
+      fromEmail: settings.fromEmail || settings.smtpUsername,
+      fromName: settings.fromName,
+      replyToEmail: settings.replyToEmail || settings.fromEmail,
+      source: 'instance',
+    };
+  }
+
+  const fromEnv = smtpConfigFromEnv();
+  return fromEnv ? { ...fromEnv, source: 'env' } : null;
+}
+
+/** True when instance SMTP or the Docker SMTP block can build a transport. */
+export async function isInstanceSmtpOutboundReady(): Promise<boolean> {
+  return Boolean(await resolveEffectiveSmtp());
 }
 
 /** DB-backed SMTP + `verify()` — optional preflight (e.g. UI test send); not required for worker startup. */
@@ -58,35 +91,24 @@ export async function verifyInstanceSmtpTransport(): Promise<void> {
   await transporter.verify();
 }
 
-async function getTransporter() {
-  const settings = await prisma.instanceSettings.findUnique({
-    where: { id: 'INSTANCE' },
-    select: {
-      smtpEnabled: true,
-      smtpHost: true,
-      smtpPort: true,
-      smtpUsername: true,
-      smtpPassword: true,
-      smtpSecure: true,
-      fromEmail: true,
-      fromName: true,
-      replyToEmail: true,
+function createTransport(smtp: EffectiveSmtp) {
+  return nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure,
+    auth: {
+      user: smtp.username,
+      pass: smtp.password,
     },
   });
+}
 
-  if (!settings?.smtpEnabled || !settings.smtpHost || !settings.smtpPort || !settings.smtpUsername || !settings.smtpPassword) {
+async function getTransporter() {
+  const smtp = await resolveEffectiveSmtp();
+  if (!smtp) {
     throw new Error('SMTP is not configured or enabled');
   }
-
-  return nodemailer.createTransport({
-    host: settings.smtpHost,
-    port: settings.smtpPort,
-    secure: settings.smtpSecure || false,
-    auth: {
-      user: settings.smtpUsername,
-      pass: settings.smtpPassword,
-    },
-  });
+  return createTransport(smtp);
 }
 
 async function loadInstanceBrandingRow() {
@@ -115,29 +137,22 @@ function smtpAddress(value: unknown): string {
 export async function sendEmail(options: EmailOptions): Promise<SendEmailResult> {
   const failed: SendEmailResult = { sent: false, messageId: null, accepted: [] };
   try {
-    const settings = await prisma.instanceSettings.findUnique({
-      where: { id: 'INSTANCE' },
-      select: {
-        fromEmail: true,
-        fromName: true,
-        replyToEmail: true,
-      },
-    });
-
-    const transporter = await getTransporter();
+    const smtp = await resolveEffectiveSmtp();
+    if (!smtp) {
+      throw new Error('SMTP is not configured or enabled');
+    }
+    const transporter = createTransport(smtp);
 
     const mailOptions: Record<string, unknown> = {
-      from: settings?.fromName
-        ? `"${settings.fromName}" <${settings.fromEmail}>`
-        : settings?.fromEmail || 'noreply@nogira.local',
+      from: smtp.fromName ? `"${smtp.fromName}" <${smtp.fromEmail}>` : smtp.fromEmail,
       to: options.to,
       subject: options.subject,
       text: options.text || '',
       html: options.html,
     };
 
-    if (settings?.replyToEmail || settings?.fromEmail) {
-      mailOptions.replyTo = settings?.replyToEmail || settings?.fromEmail;
+    if (smtp.replyToEmail) {
+      mailOptions.replyTo = smtp.replyToEmail;
     }
 
     const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
@@ -157,35 +172,27 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
 
 async function deliverInstanceEmail(to: string, result: EmailTemplateResult): Promise<boolean> {
   try {
-    const transporter = await getTransporter();
-    const settings = await prisma.instanceSettings.findUnique({
-      where: { id: 'INSTANCE' },
-      select: {
-        fromEmail: true,
-        fromName: true,
-        replyToEmail: true,
-      },
-    });
-
-    if (!settings?.fromEmail) {
+    const smtp = await resolveEffectiveSmtp();
+    if (!smtp?.fromEmail) {
       console.error('[EMAIL] From email not configured');
       return false;
     }
+    const transporter = createTransport(smtp);
 
     if (result.metadata?.templateKey) {
       console.log(`[EMAIL] templateKey=${result.metadata.templateKey} to=${to}`);
     }
 
     const mailOptions: Record<string, unknown> = {
-      from: settings.fromName ? `"${settings.fromName}" <${settings.fromEmail}>` : settings.fromEmail,
+      from: smtp.fromName ? `"${smtp.fromName}" <${smtp.fromEmail}>` : smtp.fromEmail,
       to,
       subject: result.subject,
       text: result.text,
       html: result.html,
     };
 
-    if (settings.replyToEmail || settings.fromEmail) {
-      mailOptions.replyTo = settings.replyToEmail || settings.fromEmail;
+    if (smtp.replyToEmail) {
+      mailOptions.replyTo = smtp.replyToEmail;
     }
 
     const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
