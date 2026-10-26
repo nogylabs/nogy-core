@@ -157,7 +157,7 @@ erDiagram
   ORG ||--o{ AUDIT_LOG : "org-scoped targets (by target)"
   WORKSPACE ||--o{ AUDIT_LOG : "workspace targets (by target)"
 
-  %% --- NG-096 / NG-098: domain events, notification jobs, workspace notification matrix ---
+  %% --- NG-096 / NG-098 / NG-733: domain events, jobs, matrix, worker heartbeat (see m_notifications.mmd) ---
   WORKSPACE ||--o{ DOMAIN_EVENT : "scoped domain events (optional FK)"
   ACTIVITY ||--o{ DOMAIN_EVENT : "scoped domain events"
   BOARD ||--o{ DOMAIN_EVENT : "scoped domain events"
@@ -165,6 +165,7 @@ erDiagram
   DOMAIN_EVENT ||--o{ NOTIFICATION_JOB : "delivery jobs"
   WORKSPACE ||--|| NOTIFICATION_SCHEME : "1:1 notification scheme (unique workspaceId)"
   NOTIFICATION_SCHEME ||--o{ NOTIFICATION_RULE : "matrix rows (eventType x roleKey)"
+  %% NG-733: WORKER_HEARTBEAT has no foreign keys (one row per worker process)
 
 
   %% =======================
@@ -917,6 +918,9 @@ erDiagram
     string dispatchStatus
     string dispatchError
     datetime dispatchedAt
+    %% NG-733 worker lease (nullable)
+    string dispatchLeaseOwner
+    datetime dispatchLeaseExpiresAt
     datetime createdAt
   }
 
@@ -933,6 +937,9 @@ erDiagram
     int attempts
     datetime availableAt
     datetime startedAt
+    %% NG-733 worker lease (nullable)
+    string leaseOwner
+    datetime leaseExpiresAt
     datetime completedAt
     string lastError
     datetime createdAt
@@ -1094,4 +1101,16 @@ erDiagram
     string formId
     string normalizedEmail
     string activityId
+  }
+
+  %% NG-733-P4 — one row per worker process. No foreign keys. See m_notifications.mmd.
+  WORKER_HEARTBEAT {
+    %% PK = worker instance id
+    string instanceId
+    string modes
+    string version
+    datetime lastHeartbeatAt
+    string lastQueueError
+    datetime createdAt
+    datetime updatedAt
   }
