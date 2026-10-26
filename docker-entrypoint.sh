@@ -28,6 +28,22 @@ if [ -n "${DATABASE_URL}" ]; then
   done
 fi
 
+if [ -n "${NOGIRA_WORKER_DB_PASSWORD}" ]; then
+  echo "[entrypoint] Setting nogira_worker login"
+  node --input-type=module <<'EOF'
+import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+const password = process.env.NOGIRA_WORKER_DB_PASSWORD ?? '';
+if (!/^[A-Za-z0-9]+$/.test(password)) {
+  console.error('[entrypoint] nogira_worker password must be alphanumeric');
+  process.exit(1);
+}
+await prisma.$executeRawUnsafe(`ALTER ROLE nogira_worker WITH LOGIN PASSWORD '${password}'`);
+await prisma.$disconnect();
+console.log('[entrypoint] nogira_worker login is ready');
+EOF
+fi
+
 if [ -n "${DATABASE_URL}" ]; then
   echo "[entrypoint] Running reference catalogue seeds..."
   node --input-type=module -e "import('./dist/platform/setup/bootstrap-runner.js').then(m => m.runReferenceSeeds()).then(() => console.log('[entrypoint] Reference seeds done')).catch((err) => { console.error('[entrypoint] Reference seeds failed:', err); process.exit(1); });"

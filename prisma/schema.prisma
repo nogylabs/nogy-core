@@ -1298,10 +1298,12 @@ model DomainEvent {
   integrationEventId String
   payload            Json
   dedupeKey          String?                   @unique
-  dispatchStatus     DomainEventDispatchStatus @default(PENDING)
-  dispatchError      String?
-  dispatchedAt       DateTime?
-  createdAt          DateTime                  @default(now())
+  dispatchStatus         DomainEventDispatchStatus @default(PENDING)
+  dispatchError          String?
+  dispatchedAt           DateTime?
+  dispatchLeaseOwner     String?
+  dispatchLeaseExpiresAt DateTime?
+  createdAt              DateTime                  @default(now())
 
   notificationJobs NotificationJob[]
 
@@ -1318,16 +1320,19 @@ model NotificationJob {
   domainEvent   DomainEvent?          @relation(fields: [domainEventId], references: [id], onDelete: SetNull)
   payload       Json
   dedupeKey     String?               @unique
-  attempts      Int                   @default(0)
-  availableAt   DateTime              @default(now())
-  startedAt     DateTime?
-  completedAt   DateTime?
+  attempts       Int                   @default(0)
+  availableAt    DateTime              @default(now())
+  startedAt      DateTime?
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  completedAt    DateTime?
   lastError     String?
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
 
   @@index([status, availableAt])
   @@index([type, status])
+  @@index([leaseExpiresAt])
 }
 
 model NotificationScheme {
@@ -1864,4 +1869,17 @@ model EntityRelationship {
   @@index([sourceType, sourceId])
   @@index([targetType, targetId])
   @@index([relationshipType])
+}
+
+/// NG-733-P4 — one row per worker process. Core aggregates these for system admins.
+model WorkerHeartbeat {
+  instanceId      String   @id
+  modes           String
+  version         String   @default("")
+  lastHeartbeatAt DateTime
+  lastQueueError  String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([lastHeartbeatAt])
 }
