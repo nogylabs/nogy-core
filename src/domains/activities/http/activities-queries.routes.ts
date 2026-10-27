@@ -801,7 +801,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         value = fv.multiUsers.map((uv: any) => uv.userId);
       }
       else {
-        value = fv.stringValue || fv.textValue || fv.numberValue || fv.boolValue || fv.dateValue || fv.urlValue || null;
+        value = fv.stringValue || fv.textValue || fv.numberValue || fv.boolValue || fv.dateValue || fv.dateTimeValue || fv.urlValue || fv.optionId || fv.userId || null;
       }
       
       existingFieldValues.set(fv.field.id, value);

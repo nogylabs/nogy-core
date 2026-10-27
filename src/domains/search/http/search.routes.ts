@@ -25,6 +25,7 @@ import {
   enrichActivityListRows,
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
+import { withColumnFieldDisplays } from '../../activities/services/column-field-displays.js';
 
 const router = Router();
 
@@ -205,7 +206,9 @@ router.get('/', authenticateToken, async (req, res) => {
     });
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
-    const enrichedItems = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap) as any);
+    const enrichedItems = await withColumnFieldDisplays(
+      await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap) as any),
+    );
 
     return res.json({
       items: enrichedItems.map((activity: any) => ({

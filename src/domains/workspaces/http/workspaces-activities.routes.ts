@@ -23,6 +23,7 @@ import {
   filterRollupRootRows,
   loadPortfolioRollupFlatRows,
 } from '../services/workspace-portfolio-rollup.service.js';
+import { withColumnFieldDisplays } from '../../activities/services/column-field-displays.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
 function collectSubtreeIds(
@@ -308,7 +309,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
         rollupSourceWorkspaceId: a.workspaceId,
       }));
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
-      const enriched = enrichActivityListRows(withLevel, avatarMap);
+      const enriched = await withColumnFieldDisplays(enrichActivityListRows(withLevel, avatarMap));
       return res.json({ items: enriched });
     }
 
@@ -336,7 +337,9 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
     );
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
-    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap));
+    const enriched = await withColumnFieldDisplays(
+      await enrichActivityCardMetadata(enrichActivityListRows(items, avatarMap)),
+    );
 
     return res.json({ items: enriched });
   } catch (error) {
@@ -417,7 +420,9 @@ router.get('/:id/activities', async (req: any, res) => {
       const typeIdToLevel = await loadTypeIdToLevel(id);
       const activitiesWithLevel = mapRowsWithLevel(page, typeIdToLevel);
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
-      const enriched = await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap));
+      const enriched = await withColumnFieldDisplays(
+        await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap)),
+      );
       return res.json({
         items: enriched,
         activities: enriched,
@@ -469,7 +474,7 @@ router.get('/:id/activities', async (req: any, res) => {
           rollupSourceWorkspaceId: a.workspaceId,
         }));
         const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
-        const enriched = enrichActivityListRows(withLevel, avatarMap);
+        const enriched = await withColumnFieldDisplays(enrichActivityListRows(withLevel, avatarMap));
         return res.json({
           items: enriched,
           activities: enriched,
@@ -504,7 +509,7 @@ router.get('/:id/activities', async (req: any, res) => {
         rollupSourceWorkspaceId: a.workspaceId,
       }));
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(withLevel));
-      const enriched = enrichActivityListRows(withLevel, avatarMap);
+      const enriched = await withColumnFieldDisplays(enrichActivityListRows(withLevel, avatarMap));
       return res.json({
         items: enriched,
         activities: enriched,
@@ -545,7 +550,7 @@ router.get('/:id/activities', async (req: any, res) => {
         const ordered = orderRowsByIds(rows, ids);
         const activitiesWithLevel = mapRowsWithLevel(ordered, typeIdToLevel);
         const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
-        const enriched = enrichActivityListRows(activitiesWithLevel, avatarMap);
+        const enriched = await withColumnFieldDisplays(enrichActivityListRows(activitiesWithLevel, avatarMap));
 
         return res.json({
           items: enriched,
@@ -590,7 +595,9 @@ router.get('/:id/activities', async (req: any, res) => {
       );
 
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(mapped));
-      const enriched = await enrichActivityCardMetadata(enrichActivityListRows(mapped, avatarMap));
+      const enriched = await withColumnFieldDisplays(
+        await enrichActivityCardMetadata(enrichActivityListRows(mapped, avatarMap)),
+      );
 
       return res.json({
         items: enriched,
@@ -617,7 +624,9 @@ router.get('/:id/activities', async (req: any, res) => {
     });
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(activitiesWithLevel));
-    const enriched = await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap));
+    const enriched = await withColumnFieldDisplays(
+      await enrichActivityCardMetadata(enrichActivityListRows(activitiesWithLevel, avatarMap)),
+    );
 
     res.json({
       items: enriched,
