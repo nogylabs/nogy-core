@@ -214,6 +214,11 @@ router.get('/:workspaceId/workflow-statuses', async (req: any, res) => {
       throw err;
     }
 
+    const activityTypeId =
+      typeof req.query.activityTypeId === 'string' && req.query.activityTypeId.trim()
+        ? req.query.activityTypeId.trim()
+        : null;
+
     // Load assigned flows for this workspace's flow schema
     const schema = await prisma.workspace.findUnique({
       where: { id: workspaceId },
@@ -221,6 +226,7 @@ router.get('/:workspaceId/workflow-statuses', async (req: any, res) => {
         activityFlowSchema: {
           select: {
             assignments: {
+              ...(activityTypeId ? { where: { activityTypeId } } : {}),
               select: {
                 flow: {
                   select: {

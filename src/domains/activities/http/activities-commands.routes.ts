@@ -30,6 +30,10 @@ import { purgeArchivedActivity, ActivityArchiveError } from '../services/activit
 import { assertDeleteArchivedItems } from '../../../platform/authz/archive-authz.js';
 import { assertCan } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  listMoveTargetWorkspaces,
+  moveActivitiesToWorkspace,
+} from '../services/activity-move-workspace.service.js';
 
 /**
  * Coerce activity planning dates for Prisma `DateTime`.
@@ -54,6 +58,51 @@ function coerceActivityPlanningDateTime(input: unknown): Date | null | 'invalid'
 }
 
 const router = Router();
+
+// GET /api/activities/move-targets — workspaces where the viewer can CREATE_ACTIVITIES (NGB-065)
+router.get('/move-targets', authenticateToken, async (req, res) => {
+  try {
+    const actorId = (req as any).user.userId as string;
+    const actorRole = (req as any).user.globalRole as string | undefined;
+    const workspaces = await listMoveTargetWorkspaces(actorId, actorRole);
+    return res.json({ workspaces });
+  } catch (error) {
+    console.error('List move targets error:', error);
+    return res.status(500).json({ error: 'Failed to list move targets' });
+  }
+});
+
+// POST /api/activities/move-to-workspace — true move; same id, new key (NGB-065)
+router.post('/move-to-workspace', authenticateToken, async (req, res) => {
+  try {
+    const actorId = (req as any).user.userId as string;
+    const actorRole = (req as any).user.globalRole as string | undefined;
+    const body = (req.body || {}) as {
+      activityIds?: unknown;
+      targetWorkspaceId?: unknown;
+      activityTypeId?: unknown;
+      statusId?: unknown;
+    };
+    const activityIds = Array.isArray(body.activityIds)
+      ? body.activityIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    const result = await moveActivitiesToWorkspace({
+      activityIds,
+      targetWorkspaceId: typeof body.targetWorkspaceId === 'string' ? body.targetWorkspaceId : '',
+      activityTypeId: typeof body.activityTypeId === 'string' ? body.activityTypeId : '',
+      statusId: typeof body.statusId === 'string' ? body.statusId : '',
+      actorId,
+      actorRole,
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof WorkspaceAuthzError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    console.error('Move to workspace error:', error);
+    return res.status(500).json({ error: 'Failed to move activities' });
+  }
+});
 
 // POST /api/activities/:id/clone - Clone activity (optionally subtree and attachments)
 router.post('/:id/clone', authenticateToken, async (req, res) => {
