@@ -2,34 +2,16 @@ import { ActivityEventType, Prisma } from '@prisma/client';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import { createActivityEvent } from './activity-events.service.js';
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
+import { allocateNextActivityKey } from './activity-key-allocation.service.js';
+import { nowMs, recordCreateTxSpan } from './activity-create-tx-timing.js';
 
-type KeyClient = {
-  activity: {
-    findMany: (args: {
-      where: { workspaceId: string };
-      select: { key: true };
-    }) => Promise<Array<{ key: string }>>;
-  };
-};
-
-export async function allocateNextActivityKey(
-  tx: KeyClient,
-  workspaceSlug: string,
-  workspaceId: string,
-): Promise<string> {
-  const rows = await tx.activity.findMany({
-    where: { workspaceId },
-    select: { key: true },
-  });
-  const prefix = `${workspaceSlug}-`;
-  let max = 0;
-  for (const row of rows) {
-    if (!row.key.startsWith(prefix)) continue;
-    const seq = Number.parseInt(row.key.slice(prefix.length), 10);
-    if (!Number.isNaN(seq) && seq > max) max = seq;
-  }
-  return `${workspaceSlug}-${max + 1}`;
-}
+export { allocateNextActivityKey } from './activity-key-allocation.service.js';
+export {
+  isCreateTxSpansEnabled,
+  timedPrismaTransaction,
+  flushCreateTxSpanSummary,
+  resetCreateTxSpans,
+} from './activity-create-tx-timing.js';
 
 export type ActivityCustomFieldInput = {
   fieldId: string;
@@ -73,15 +55,27 @@ export type CreateActivityRecordInput = {
   customFields?: ActivityCustomFieldInput[];
 };
 
-const activityCreateInclude = {
+/** P9 / restored: relation hydration inside the create transaction. */
+export const activityCreateInclude = {
   activityType: { select: { key: true, name: true, icon: true, color: true } },
   currentStatus: { select: { key: true, name: true, color: true, category: true } },
   reporter: { select: { id: true, email: true, fullName: true } },
   assignee: { select: { id: true, email: true, fullName: true } },
 } satisfies Prisma.ActivityInclude;
 
+/**
+ * NG-734-P9 create path: allocate counter + insert Activity (+ fields/events/outbox)
+ * in the same interactive transaction. Optional spans when NOGIRA_CREATE_TX_SPANS=1.
+ */
 export async function createActivityRecord(tx: Prisma.TransactionClient, input: CreateActivityRecordInput) {
+  const callbackStart = nowMs();
+  recordCreateTxSpan('tx_callback_start_to_counter_start', 0);
+
   const key = await allocateNextActivityKey(tx, input.workspaceSlug, input.workspaceId);
+  const afterAllocate = nowMs();
+  recordCreateTxSpan('counter_update_wait_exec', afterAllocate - callbackStart);
+  let t = afterAllocate;
+
   const created = await tx.activity.create({
     data: {
       key,
@@ -109,6 +103,10 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
     },
     include: activityCreateInclude,
   });
+
+  const afterCreate = nowMs();
+  recordCreateTxSpan('post_allocate_to_activity_create_done', afterCreate - t);
+  t = afterCreate;
 
   for (const cf of input.customFields ?? []) {
     const fieldValue = await tx.activityFieldValue.create({
@@ -142,6 +140,10 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
     }
   }
 
+  const afterFields = nowMs();
+  recordCreateTxSpan('activity_to_custom_fields_done', afterFields - t);
+  t = afterFields;
+
   await createActivityEvent(tx, {
     activityId: created.id,
     type: ActivityEventType.CREATED,
@@ -159,6 +161,10 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
     assigneeId: created.assigneeId,
     actorUserId: input.actorUserId,
   });
+
+  const afterEvents = nowMs();
+  recordCreateTxSpan('fields_to_events_outbox_done', afterEvents - t);
+  recordCreateTxSpan('post_allocate_to_callback_end', afterEvents - afterAllocate);
 
   return created;
 }

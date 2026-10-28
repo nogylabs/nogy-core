@@ -11,6 +11,7 @@ import { createAdminFromEnv } from '../../admin-recovery.js';
 import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachment.service.js';
 import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.service.js';
 import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-env-to-instance.js';
+import { ensureInstallBootstrapToken } from '../../platform/setup/install-bootstrap-token-store.js';
 
 dotenv.config();
 
@@ -49,6 +50,7 @@ async function runStartupInitialization(): Promise<void> {
   const databaseUrl = getEffectiveDatabaseUrl();
   if (!databaseUrl) {
     console.log('[setup] No DATABASE_URL — setup wizard required');
+    await ensureInstallBootstrapToken();
     return;
   }
 
@@ -58,11 +60,16 @@ async function runStartupInitialization(): Promise<void> {
     await runPrismaMigrateDeployWithRetry(databaseUrl);
   } catch (e) {
     console.error('[setup] migrate deploy failed:', e);
+    await ensureInstallBootstrapToken();
     return;
   }
 
   const status = await getSetupStatus();
   if (status.setupCompleted) {
+    const { markInstanceInitializedOnDisk } = await import(
+      '../../platform/setup/instance-initialized-marker.js'
+    );
+    markInstanceInitializedOnDisk();
     await bootstrapWarmInstance();
     await createAdminFromEnv();
     await applySmtpEnvToInstanceIfEmpty();
@@ -80,6 +87,7 @@ async function runStartupInitialization(): Promise<void> {
     return;
   }
 
+  await ensureInstallBootstrapToken();
   console.log('[setup] Instance not initialized — complete setup in the UI');
 }
 
@@ -105,5 +113,21 @@ export async function startServer(): Promise<void> {
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`✅ NoGira core listening on ${port}`);
+    // NG-734-P10: optional local diagnostics (NOGIRA_PERF_DIAG=1)
+    void import('../../platform/diagnostics/perf-diag.js').then((m) => {
+      m.startPerfDiagIfEnabled();
+    });
+    // NG-734: optional create-TX spans (local QA). Lean/B2 remain off after P9 restore.
+    void import('../../domains/activities/services/activity-create-tx-timing.js').then((m) => {
+      console.log(
+        `[create-tx] spans=${m.isCreateTxSpansEnabled()} lean=${m.isCreateLeanTxEnabled()} ` +
+          `keyB2=0 (P9 B1 restore; callback end ≠ COMMIT)`,
+      );
+      if (m.isCreateTxSpansEnabled()) {
+        process.on('SIGUSR1', () => {
+          m.flushCreateTxSpanSummary('SIGUSR1');
+        });
+      }
+    });
   });
 }

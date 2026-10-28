@@ -2,7 +2,7 @@ import { ActivityEventType, ActivityRecencyType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertCan, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
-import { allocateNextActivityKey } from './activity-create.service.js';
+import { allocateNextActivityKey } from './activity-key-allocation.service.js';
 import { createActivityEvent } from './activity-events.service.js';
 import { touchActivityRecency } from './activity-recency.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
@@ -154,7 +154,8 @@ export async function moveActivitiesToWorkspace(
   const moved = await prisma.$transaction(async (tx) => {
     const results: MoveActivitiesToWorkspaceResult['moved'] = [];
 
-    for (const activity of activities) {
+    for (let i = 0; i < activities.length; i += 1) {
+      const activity = activities[i];
       const previousKey = activity.key;
       const previousWorkspaceId = activity.workspaceId;
       const clearedParent = Boolean(activity.parentId);

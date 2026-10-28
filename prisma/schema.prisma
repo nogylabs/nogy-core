@@ -308,6 +308,8 @@ model Workspace {
   eventChallenges            EventChallenge[]
   eventChallengeParticipants EventChallengeParticipant[]
   activityForms              ActivityForm[]
+  /// NG-734-P9 — atomic per-workspace activity key sequence (not a PG SEQUENCE object).
+  activityKeyCounter         WorkspaceActivityCounter?
 
   @@index([parentId])
   @@index([rootId])
@@ -318,6 +320,14 @@ model Workspace {
   @@index([screenSchemeId])
   @@index([ownerUserId])
   @@index([portfolioTemplate])
+}
+
+/// NG-734-P9 — one row per workspace; lastNumber is the highest issued numeric suffix for keys `${slug}-N`.
+model WorkspaceActivityCounter {
+  workspaceId String    @id
+  lastNumber  BigInt    @default(0)
+  updatedAt   DateTime  @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
 
 /// Catalog of permission keys (stable codes — NG-088 / NG-090).

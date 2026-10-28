@@ -9,6 +9,10 @@
  * 
  * This script creates a new SYSTEM_ADMIN user when you've lost access.
  * Industry standard approach used by Docker, Kubernetes, and most self-hosted tools.
+ *
+ * For first-install token regeneration (before setup completes), use instead:
+ *   npm run install-bootstrap-token
+ *   docker exec nogira-core node dist/install-bootstrap-token.js
  */
 
 import bcrypt from 'bcrypt';

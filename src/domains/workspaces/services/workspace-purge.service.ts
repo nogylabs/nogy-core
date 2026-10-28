@@ -250,7 +250,7 @@ export async function executeWorkspacePurge(
           'catalog_orphans',
           'Remove orphan catalog rows',
           'completed',
-          `NG-026: ${removedOrphanSs} screen scheme(s), ${removedOrphanAfs} flow schema(s) with no workspace`
+          `${removedOrphanSs} screen scheme(s), ${removedOrphanAfs} flow schema(s) with no workspace`
         );
       }
 
@@ -290,7 +290,7 @@ export async function executeWorkspacePurge(
         'orphan_screens',
         'Remove orphaned cloned screens',
         'completed',
-        `NG-026: removed ${orphanScreensRemoved} unassigned screen(s) named “${w.slug}:…”`
+        `removed ${orphanScreensRemoved} unassigned screen(s) named “${w.slug}:…”`
       );
     }
 

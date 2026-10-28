@@ -28,6 +28,10 @@ import {
   listDevelopmentChildWorkspaceIds,
   recalcGuestsOnChildReparent,
 } from '../services/workspace-membership-sync.service.js';
+import {
+  createWorkspaceActivityCounter,
+  resyncCounterAfterSlugChange,
+} from '../../activities/services/activity-key-allocation.service.js';
 
 const router = Router();
 
@@ -258,20 +262,24 @@ router.post('/', async (req: any, res) => {
     const visibilityEnum =
       visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
 
-    // Create workspace
-    const workspace = await prisma.workspace.create({
-      data: {
-        name,
-        slug: key,
-        type: workspaceType,
-        parentId: parentId || null,
-        rootId,
-        path,
-        description: description?.trim() || null,
-        ownerUserId,
-        ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
-        ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
-      },
+    // Create workspace + activity key counter (NG-734-P9)
+    const workspace = await prisma.$transaction(async (tx) => {
+      const created = await tx.workspace.create({
+        data: {
+          name,
+          slug: key,
+          type: workspaceType,
+          parentId: parentId || null,
+          rootId,
+          path,
+          description: description?.trim() || null,
+          ownerUserId,
+          ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
+          ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
+        },
+      });
+      await createWorkspaceActivityCounter(tx, created.id);
+      return created;
     });
     createdWorkspaceId = workspace.id;
 
@@ -664,11 +672,18 @@ router.patch('/:id', async (req: any, res) => {
     }
 
     const prevLifecycle = existing.lifecycleStatus;
+    const slugChanging = key !== undefined && finalSlug !== existing.slug;
     const workspace =
       Object.keys(updateData).length > 0
-        ? await prisma.workspace.update({
-            where: { id },
-            data: updateData,
+        ? await prisma.$transaction(async (tx) => {
+            const updated = await tx.workspace.update({
+              where: { id },
+              data: updateData,
+            });
+            if (slugChanging) {
+              await resyncCounterAfterSlugChange(tx, id, finalSlug);
+            }
+            return updated;
           })
         : existing;
 

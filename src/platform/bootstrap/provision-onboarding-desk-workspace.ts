@@ -144,6 +144,12 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
     },
   });
 
+  // NG-734-B1 / NGB-069 — P9 counter required for activity key minting
+  const { createWorkspaceActivityCounter } = await import(
+    '../../domains/activities/services/activity-key-allocation.service.js'
+  );
+  await createWorkspaceActivityCounter(prisma as any, workspace.id);
+
   await prisma.workspaceMembership.upsert({
     where: {
       workspaceId_userId: { workspaceId: workspace.id, userId: ownerUserId },

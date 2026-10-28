@@ -1,6 +1,13 @@
 erDiagram
   %% Relationships around Activity (names only for non-core tables)
   WORKSPACE ||--o{ ACTIVITY : "has activities"
+  WORKSPACE ||--|| WORKSPACE_ACTIVITY_COUNTER : "activity key counter (NG-734-P9)"
+
+  WORKSPACE_ACTIVITY_COUNTER {
+    string workspaceId PK_FK
+    bigint lastNumber
+    datetime updatedAt
+  }
   ACTIVITY_TYPE ||--o{ ACTIVITY : "typed by"
   ACTIVITY_STATUS ||--o{ ACTIVITY : "current status"
   ACTIVITY_STATUS ||--o{ BOARD_COLUMN_STATUS_MAPPING : "kanban column map"
