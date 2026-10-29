@@ -9,6 +9,10 @@ export type WorkspacePurgePreviewDto = {
     memberships: number;
     attachmentLinks: number;
     childWorkspaces: number;
+    /** NG-735 / NGB-072 — wiki pages in this workspace's spaces (cascade on purge). */
+    wikiPages: number;
+    /** NG-735 / NGB-072 — whiteboards owned by this workspace (cascade on purge). */
+    whiteboards: number;
   };
   /** Human-readable lines for the permanent-delete modal (NG-114 Q114.4). */
   warningLines: string[];
@@ -72,22 +76,36 @@ export async function buildWorkspacePurgePreview(workspaceId: string): Promise<W
         memberships: 0,
         attachmentLinks: 0,
         childWorkspaces: 0,
+        wikiPages: 0,
+        whiteboards: 0,
       },
       warningLines: ['Workspace not found.'],
     };
   }
 
+  const [attachmentLinks, wikiPages, whiteboards] = await Promise.all([
+    countActivityAttachmentLinks(workspaceId),
+    prisma.wikiPage.count({
+      where: { wikiSpace: { workspaceId } },
+    }),
+    prisma.whiteboard.count({ where: { workspaceId } }),
+  ]);
+
   const counts = {
     activities: ws._count.activities,
     boards: ws._count.boards,
     memberships: ws._count.memberships,
-    attachmentLinks: await countActivityAttachmentLinks(workspaceId),
+    attachmentLinks,
     childWorkspaces: ws._count.children,
+    wikiPages,
+    whiteboards,
   };
 
   const warningLines: string[] = [
     `${counts.activities} activit${counts.activities === 1 ? 'y' : 'ies'}`,
     `${counts.boards} board${counts.boards === 1 ? '' : 's'}`,
+    `${counts.wikiPages} wiki page${counts.wikiPages === 1 ? '' : 's'}`,
+    `${counts.whiteboards} whiteboard${counts.whiteboards === 1 ? '' : 's'}`,
     `${counts.memberships} membership${counts.memberships === 1 ? '' : 's'}`,
   ];
   if (counts.attachmentLinks > 0) {

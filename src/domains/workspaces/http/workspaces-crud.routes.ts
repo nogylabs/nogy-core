@@ -35,6 +35,23 @@ import {
 
 const router = Router();
 
+/** NG-736 / NGB-075 — active wiki page totals per workspace (via WikiSpace). */
+async function wikiPageCountsByWorkspaceIds(ids: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (ids.length === 0) return map;
+  const spaces = await prisma.wikiSpace.findMany({
+    where: { workspaceId: { in: ids }, deletedAt: null },
+    select: {
+      workspaceId: true,
+      _count: { select: { pages: { where: { archivedAt: null } } } },
+    },
+  });
+  for (const s of spaces) {
+    map.set(s.workspaceId, (map.get(s.workspaceId) ?? 0) + s._count.pages);
+  }
+  return map;
+}
+
 function sendAuthzError(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {
     const code = err.statusCode === 404 ? 404 : err.statusCode === 400 ? 400 : 403;
@@ -93,6 +110,7 @@ router.get('/', async (req: any, res) => {
           activities: true,
           memberships: true,
           boards: true,
+          whiteboards: { where: { archivedAt: null } },
         },
       },
       ownerUserId: true,
@@ -122,10 +140,16 @@ router.get('/', async (req: any, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
+    const wikiPagesByWs = await wikiPageCountsByWorkspaceIds(ids);
+
     const workspaces = rows.map((row: any) => {
       const { memberships, activityTypeScheme, screenScheme, activityFlowSchema, ...w } = row;
       return {
         ...w,
+        _count: {
+          ...w._count,
+          wikiPages: wikiPagesByWs.get(w.id) ?? 0,
+        },
         owner: memberships[0]?.user ?? null,
         ...(isGovernanceList
           ? {
@@ -422,6 +446,7 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
           activities: true,
           memberships: true,
           boards: true,
+          whiteboards: { where: { archivedAt: null } },
         },
       },
       ownerUserId: true,
@@ -444,10 +469,16 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
+    const wikiPagesByWs = await wikiPageCountsByWorkspaceIds(visibleIds);
+
     const workspaces = rows.map((row: any) => {
       const { memberships, ...w } = row;
       return {
         ...w,
+        _count: {
+          ...w._count,
+          wikiPages: wikiPagesByWs.get(w.id) ?? 0,
+        },
         owner: memberships[0]?.user ?? null,
       };
     });
