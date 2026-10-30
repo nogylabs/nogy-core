@@ -1,11 +1,20 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../persistence/prisma.js';
 import { getEffectiveDatabaseUrl } from './application-config.js';
-import { getCurrentBootstrapPhase } from './bootstrap-runner.js';
-import type { SetupLifecycleState, SetupStatusPayload } from './setup-lifecycle.js';
+import {
+  getBootstrapFailedMessage,
+  getBootstrapOperations,
+  getCurrentBootstrapPhase,
+  isBootstrapRunning,
+} from './bootstrap-runner.js';
+import {
+  SETUP_UNAVAILABLE_ERROR_CODE,
+  type SetupStatusPayload,
+} from './setup-lifecycle.js';
 import { testDatabaseConnection } from './prisma-for-url.js';
 import { isDatabaseSchemaMigrated } from './schema-ready.js';
 import { invalidateSetupStatusCache, setSteadyHealthSnapshot } from './setup-status-cache.js';
+import { isInstanceInitializedMarkerPresent } from './instance-initialized-marker.js';
 
 let lastDbError: string | null = null;
 let recoveryMode = false;
@@ -21,29 +30,63 @@ export function clearRecoveryMode(): void {
   setRecoveryMode(false);
 }
 
+function withProgressFlags(payload: SetupStatusPayload): SetupStatusPayload {
+  const setupInProgress = isBootstrapRunning() || payload.state === 'BOOTSTRAPPING';
+  const instanceInitialized =
+    payload.instanceInitialized === true ||
+    payload.setupCompleted === true ||
+    (payload.loginEnabled === true && payload.state === 'INITIALIZED');
+  return {
+    ...payload,
+    setupInProgress,
+    instanceInitialized,
+    errorCode: payload.errorCode ?? null,
+  };
+}
+
+function databaseUnavailablePayload(message: string): SetupStatusPayload {
+  const initialized = isInstanceInitializedMarkerPresent();
+  return withProgressFlags({
+    state: 'DB_INVALID',
+    setupCompleted: initialized,
+    databaseConfigured: Boolean(getEffectiveDatabaseUrl()),
+    bootstrapPhase: null,
+    message: initialized
+      ? 'The application cannot reach PostgreSQL. NoGira Core is running, but the database is unavailable.'
+      : message,
+    loginEnabled: false,
+    instanceInitialized: initialized,
+    errorCode: initialized ? SETUP_UNAVAILABLE_ERROR_CODE : null,
+    setupInProgress: false,
+  });
+}
+
 /** NG-510 — shared resolver; never selects full InstanceSettings row (no logoData). */
 export async function resolveSetupStatus(): Promise<SetupStatusPayload> {
   if (recoveryMode) {
-    return {
+    return withProgressFlags({
       state: 'RECOVERY_MODE',
       setupCompleted: false,
       databaseConfigured: Boolean(getEffectiveDatabaseUrl()),
       bootstrapPhase: getCurrentBootstrapPhase(),
-      message: lastDbError || 'Setup requires operator attention',
+      message: lastDbError || getBootstrapFailedMessage() || 'Setup requires operator attention',
       loginEnabled: false,
-    };
+    });
   }
 
   const databaseUrl = getEffectiveDatabaseUrl();
   if (!databaseUrl) {
-    return {
+    if (isInstanceInitializedMarkerPresent()) {
+      return databaseUnavailablePayload('Database connection is not configured');
+    }
+    return withProgressFlags({
       state: 'DB_REQUIRED',
       setupCompleted: false,
       databaseConfigured: false,
       bootstrapPhase: null,
       message: 'Database connection is not configured',
       loginEnabled: false,
-    };
+    });
   }
 
   try {
@@ -51,26 +94,19 @@ export async function resolveSetupStatus(): Promise<SetupStatusPayload> {
     lastDbError = null;
   } catch (e) {
     lastDbError = e instanceof Error ? e.message : 'Database connection failed';
-    return {
-      state: 'DB_INVALID',
-      setupCompleted: false,
-      databaseConfigured: true,
-      bootstrapPhase: null,
-      message: lastDbError,
-      loginEnabled: false,
-    };
+    return databaseUnavailablePayload(lastDbError);
   }
 
   const schemaReady = await isDatabaseSchemaMigrated(databaseUrl);
   if (!schemaReady) {
-    return {
+    return withProgressFlags({
       state: 'BOOTSTRAPPING',
       setupCompleted: false,
       databaseConfigured: true,
       bootstrapPhase: 'building_system',
       message: 'Database schema is not ready; run migrations',
       loginEnabled: false,
-    };
+    });
   }
 
   try {
@@ -79,6 +115,8 @@ export async function resolveSetupStatus(): Promise<SetupStatusPayload> {
       select: { setupCompleted: true },
     });
     if (settings?.setupCompleted) {
+      const { markInstanceInitializedOnDisk } = await import('./instance-initialized-marker.js');
+      markInstanceInitializedOnDisk();
       const payload: SetupStatusPayload = {
         state: 'INITIALIZED',
         setupCompleted: true,
@@ -86,64 +124,93 @@ export async function resolveSetupStatus(): Promise<SetupStatusPayload> {
         bootstrapPhase: null,
         message: null,
         loginEnabled: true,
+        setupInProgress: false,
+        instanceInitialized: true,
+        errorCode: null,
       };
       setSteadyHealthSnapshot(payload.state, payload.loginEnabled);
       return payload;
     }
 
+    const failMsg = getBootstrapFailedMessage();
+    if (failMsg && !isBootstrapRunning()) {
+      return withProgressFlags({
+        state: 'RECOVERY_MODE',
+        setupCompleted: false,
+        databaseConfigured: true,
+        bootstrapPhase: getCurrentBootstrapPhase(),
+        message: failMsg,
+        loginEnabled: false,
+      });
+    }
+
     const phase = getCurrentBootstrapPhase();
-    if (phase) {
-      return {
+    if (phase || isBootstrapRunning()) {
+      return withProgressFlags({
         state: 'BOOTSTRAPPING',
         setupCompleted: false,
         databaseConfigured: true,
         bootstrapPhase: phase,
         message: null,
         loginEnabled: false,
-      };
+      });
     }
 
     if (settings && !settings.setupCompleted) {
-      return {
+      return withProgressFlags({
         state: 'ADMIN_REQUIRED',
         setupCompleted: false,
         databaseConfigured: true,
         bootstrapPhase: null,
         message: 'Create the first system administrator account',
         loginEnabled: false,
-      };
+      });
     }
 
-    return {
+    return withProgressFlags({
       state: 'ADMIN_REQUIRED',
       setupCompleted: false,
       databaseConfigured: true,
       bootstrapPhase: null,
       message: 'Complete setup by creating the first administrator',
       loginEnabled: false,
-    };
+    });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2021') {
-      return {
+      return withProgressFlags({
         state: 'BOOTSTRAPPING',
         setupCompleted: false,
         databaseConfigured: true,
         bootstrapPhase: 'building_system',
         message: 'Database schema is not ready; run migrations',
         loginEnabled: false,
-      };
+      });
     }
     lastDbError = e instanceof Error ? e.message : 'Unknown error';
     setRecoveryMode(true, lastDbError);
-    return {
+    return withProgressFlags({
       state: 'RECOVERY_MODE',
       setupCompleted: false,
       databaseConfigured: true,
       bootstrapPhase: null,
       message: lastDbError,
       loginEnabled: false,
-    };
+    });
   }
+}
+
+/** Attach authorised operation rows when the caller has a valid setup session. */
+export function attachAuthorisedOperations(payload: SetupStatusPayload): SetupStatusPayload {
+  if (!payload.setupInProgress && payload.state !== 'BOOTSTRAPPING' && payload.state !== 'RECOVERY_MODE') {
+    if (payload.state === 'INITIALIZED') {
+      return {
+        ...payload,
+        operations: getBootstrapOperations().map((op) => ({ ...op, status: 'done' as const })),
+      };
+    }
+    return payload;
+  }
+  return { ...payload, operations: getBootstrapOperations() };
 }
 
 /** Setup wizard — same lite resolver as gate (NG-510). */

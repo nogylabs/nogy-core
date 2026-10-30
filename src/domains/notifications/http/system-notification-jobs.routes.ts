@@ -35,7 +35,7 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
 
     const where = statusFilter ? { status: statusFilter } : {};
 
-    const [total, pendingEventCount, rows] = await Promise.all([
+    const [total, pendingEventCount, rows, grouped] = await Promise.all([
       prisma.notificationJob.count({ where }),
       prisma.domainEvent.count({ where: { dispatchStatus: 'PENDING' } }),
       prisma.notificationJob.findMany({
@@ -47,7 +47,27 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
           domainEvent: { select: { id: true, type: true } },
         },
       }),
+      prisma.notificationJob.groupBy({
+        by: ['status'],
+        _count: { _all: true },
+      }),
     ]);
+
+    const statusCounts = {
+      ALL: 0,
+      PENDING: 0,
+      PROCESSING: 0,
+      DONE: 0,
+      FAILED: 0,
+    };
+    for (const row of grouped) {
+      const n = row._count._all;
+      statusCounts.ALL += n;
+      if (row.status === 'PENDING') statusCounts.PENDING = n;
+      else if (row.status === 'PROCESSING') statusCounts.PROCESSING = n;
+      else if (row.status === 'DONE') statusCounts.DONE = n;
+      else if (row.status === 'FAILED') statusCounts.FAILED = n;
+    }
 
     const jobs = rows.map((j) => {
       const payload = j.payload as { to?: string; subject?: string; smtpMessageId?: string };
@@ -67,7 +87,7 @@ router.get('/jobs', authenticateToken, requireAdminOrSystemAdmin, async (req, re
       };
     });
 
-    return res.json({ jobs, page, pageSize, total, pendingEventCount });
+    return res.json({ jobs, page, pageSize, total, pendingEventCount, statusCounts });
   } catch (e) {
     console.error('[system-notification-jobs] list failed', e);
     return res.status(500).json({ success: false, error: 'Failed to list notification jobs' });

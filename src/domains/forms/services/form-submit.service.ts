@@ -1,7 +1,10 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { emitPendingDomainEvent } from '../../notifications/domain-event.service.js';
-import { createActivityRecord, type ActivityCustomFieldInput } from '../../activities/services/activity-create.service.js';
+import {
+  createActivityRecord,
+  type ActivityCustomFieldInput,
+} from '../../activities/services/activity-create.service.js';
 import { getHighestRank } from '../../activities/lib/rank.js';
 import { isDoneStatus } from '../../activities/services/activity-events.service.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';

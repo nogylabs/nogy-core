@@ -112,6 +112,119 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
   }
 });
 
+// GET /api/system/users/:id/account — NG-736 / NGB-076 readonly public profile for admins
+router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const current = (req as any).user as { email: string; globalRole: string };
+
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        timezone: true,
+        emailVerified: true,
+        globalRole: true,
+        lifecycleStatus: true,
+        origin: true,
+        createdAt: true,
+        updatedAt: true,
+        directoryAccounts: {
+          take: 1,
+          select: { directory: { select: { type: true } } },
+        },
+        memberships: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            role: true,
+            createdAt: true,
+            workspace: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                ownerUserId: true,
+                owner: { select: { id: true, email: true, fullName: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    // ADMIN: same-domain only (mirror list users)
+    if (current.globalRole !== 'SYSTEM_ADMIN') {
+      const domain = current.email.split('@')[1]?.toLowerCase();
+      const theirDomain = user.email?.split('@')[1]?.toLowerCase();
+      const isSelf = user.email === current.email;
+      const sameDomain = Boolean(domain && theirDomain && domain === theirDomain);
+      if (!isSelf && !sameDomain) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+    }
+
+    const avatarBy = await loadAvatarMetaByUserIds([user.id]);
+    const lite = toUserLiteDto(
+      {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        lifecycleStatus: user.lifecycleStatus,
+      },
+      avatarBy,
+    );
+
+    const directoryType = user.directoryAccounts[0]?.directory?.type || 'INTERNAL';
+
+    function ownerLabel(owner: { email: string | null; fullName: string | null }): string {
+      const n = owner.fullName?.trim();
+      return n || owner.email || 'User';
+    }
+
+    function roleLabel(ws: { ownerUserId: string }, membershipRole: string, memberUserId: string): string {
+      if (ws.ownerUserId === memberUserId) return 'Owner';
+      if (membershipRole === 'MANAGER') return 'Manager';
+      if (membershipRole === 'GUEST') return 'Guest';
+      return 'Member';
+    }
+
+    return res.json({
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      timezone: user.timezone,
+      emailVerified: user.emailVerified,
+      globalRole: user.globalRole,
+      isAccountEnabled: user.lifecycleStatus === 'ACTIVE',
+      lifecycleStatus: user.lifecycleStatus,
+      origin: user.origin,
+      directoryType,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+      avatarFileId: lite.avatarFileId,
+      avatarUrl: lite.avatarUrl,
+      canDeleteAccount: false,
+      workspaces: user.memberships.map((m) => ({
+        workspaceId: m.workspace.id,
+        key: m.workspace.slug,
+        name: m.workspace.name,
+        ownerLabel: ownerLabel(m.workspace.owner),
+        roleLabel: roleLabel(m.workspace, m.role, user.id),
+        joinedAt: m.createdAt.toISOString(),
+      })),
+    });
+  } catch (error) {
+    console.error('Get user account error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // GET /api/system/users/:id/usage - Usage counts for delete warnings
 router.get('/users/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {

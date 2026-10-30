@@ -28,8 +28,29 @@ import {
   listDevelopmentChildWorkspaceIds,
   recalcGuestsOnChildReparent,
 } from '../services/workspace-membership-sync.service.js';
+import {
+  createWorkspaceActivityCounter,
+  resyncCounterAfterSlugChange,
+} from '../../activities/services/activity-key-allocation.service.js';
 
 const router = Router();
+
+/** NG-736 / NGB-075 — active wiki page totals per workspace (via WikiSpace). */
+async function wikiPageCountsByWorkspaceIds(ids: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (ids.length === 0) return map;
+  const spaces = await prisma.wikiSpace.findMany({
+    where: { workspaceId: { in: ids }, deletedAt: null },
+    select: {
+      workspaceId: true,
+      _count: { select: { pages: { where: { archivedAt: null } } } },
+    },
+  });
+  for (const s of spaces) {
+    map.set(s.workspaceId, (map.get(s.workspaceId) ?? 0) + s._count.pages);
+  }
+  return map;
+}
 
 function sendAuthzError(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {
@@ -89,6 +110,7 @@ router.get('/', async (req: any, res) => {
           activities: true,
           memberships: true,
           boards: true,
+          whiteboards: { where: { archivedAt: null } },
         },
       },
       ownerUserId: true,
@@ -118,10 +140,16 @@ router.get('/', async (req: any, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
+    const wikiPagesByWs = await wikiPageCountsByWorkspaceIds(ids);
+
     const workspaces = rows.map((row: any) => {
       const { memberships, activityTypeScheme, screenScheme, activityFlowSchema, ...w } = row;
       return {
         ...w,
+        _count: {
+          ...w._count,
+          wikiPages: wikiPagesByWs.get(w.id) ?? 0,
+        },
         owner: memberships[0]?.user ?? null,
         ...(isGovernanceList
           ? {
@@ -258,20 +286,24 @@ router.post('/', async (req: any, res) => {
     const visibilityEnum =
       visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
 
-    // Create workspace
-    const workspace = await prisma.workspace.create({
-      data: {
-        name,
-        slug: key,
-        type: workspaceType,
-        parentId: parentId || null,
-        rootId,
-        path,
-        description: description?.trim() || null,
-        ownerUserId,
-        ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
-        ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
-      },
+    // Create workspace + activity key counter (NG-734-P9)
+    const workspace = await prisma.$transaction(async (tx) => {
+      const created = await tx.workspace.create({
+        data: {
+          name,
+          slug: key,
+          type: workspaceType,
+          parentId: parentId || null,
+          rootId,
+          path,
+          description: description?.trim() || null,
+          ownerUserId,
+          ...(visibilityEnum ? { visibility: visibilityEnum } : {}),
+          ...(portfolioTemplateValue ? { portfolioTemplate: portfolioTemplateValue } : {}),
+        },
+      });
+      await createWorkspaceActivityCounter(tx, created.id);
+      return created;
     });
     createdWorkspaceId = workspace.id;
 
@@ -414,6 +446,7 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
           activities: true,
           memberships: true,
           boards: true,
+          whiteboards: { where: { archivedAt: null } },
         },
       },
       ownerUserId: true,
@@ -436,10 +469,16 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
+    const wikiPagesByWs = await wikiPageCountsByWorkspaceIds(visibleIds);
+
     const workspaces = rows.map((row: any) => {
       const { memberships, ...w } = row;
       return {
         ...w,
+        _count: {
+          ...w._count,
+          wikiPages: wikiPagesByWs.get(w.id) ?? 0,
+        },
         owner: memberships[0]?.user ?? null,
       };
     });
@@ -664,11 +703,18 @@ router.patch('/:id', async (req: any, res) => {
     }
 
     const prevLifecycle = existing.lifecycleStatus;
+    const slugChanging = key !== undefined && finalSlug !== existing.slug;
     const workspace =
       Object.keys(updateData).length > 0
-        ? await prisma.workspace.update({
-            where: { id },
-            data: updateData,
+        ? await prisma.$transaction(async (tx) => {
+            const updated = await tx.workspace.update({
+              where: { id },
+              data: updateData,
+            });
+            if (slugChanging) {
+              await resyncCounterAfterSlugChange(tx, id, finalSlug);
+            }
+            return updated;
           })
         : existing;
 

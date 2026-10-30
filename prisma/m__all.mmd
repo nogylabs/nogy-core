@@ -80,6 +80,7 @@ erDiagram
 
   %% --- Activity core & ownership ---
   WORKSPACE ||--o{ ACTIVITY : "owns activities"
+  WORKSPACE ||--|| WORKSPACE_ACTIVITY_COUNTER : "activity key counter (NG-734-P9)"
   ACTIVITY_TYPE ||--o{ ACTIVITY : "typed by"
   ACTIVITY_STATUS ||--o{ ACTIVITY : "current status"
   ACTIVITY_STATUS ||--o{ BOARD_COLUMN_STATUS_MAPPING : "kanban column map (unique per board)"
@@ -357,6 +358,13 @@ erDiagram
     %% Json optional — NG-401 activityTypeUsage
     json metadata
     datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NG-734-P9 — atomic activity key counter (one row per workspace)
+  WORKSPACE_ACTIVITY_COUNTER {
+    string workspaceId PK_FK
+    bigint lastNumber
     datetime updatedAt
   }
 

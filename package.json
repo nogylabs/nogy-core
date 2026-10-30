@@ -8,9 +8,10 @@
     "build": "tsc -p .",
     "start": "node dist/server.js",
     "start:notification-worker": "node dist/notification-worker.js",
-    "test": "npm run build && node --test dist/domains/wiki/utils/wiki-export-filename.test.js dist/domains/wiki/services/wiki-export-markdown-html.test.js dist/platform/storage/storage-keys.test.js dist/domains/search/shared/strip-plain-text-for-search.test.js dist/domains/relationships/mention-markdown-guard.test.js dist/domains/activities/core/parent-status-propagation.test.js dist/domains/notifications/worker-event-disposition.test.js dist/domains/notifications/sprint-notification.resolver.test.js dist/domains/notifications/worker-health-status.test.js dist/platform/email/smtp-env.test.js",
+    "test": "npm run build && node --test dist/domains/wiki/utils/wiki-export-filename.test.js dist/domains/wiki/services/wiki-export-markdown-html.test.js dist/platform/storage/storage-keys.test.js dist/domains/search/shared/strip-plain-text-for-search.test.js dist/domains/relationships/mention-markdown-guard.test.js dist/domains/activities/core/parent-status-propagation.test.js dist/domains/activities/services/activity-key-allocation.format.test.js dist/domains/notifications/worker-event-disposition.test.js dist/domains/notifications/sprint-notification.resolver.test.js dist/domains/notifications/worker-health-status.test.js dist/platform/email/smtp-env.test.js",
     "audit:prisma": "bash scripts/audit-prisma-clients.sh",
-    "emergency-admin": "node dist/emergency-admin.js"
+    "emergency-admin": "node dist/emergency-admin.js",
+    "install-bootstrap-token": "node dist/install-bootstrap-token.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

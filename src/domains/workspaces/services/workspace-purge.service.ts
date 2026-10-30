@@ -120,6 +120,33 @@ export async function executeWorkspacePurge(
       boardCount.count ? `Removed ${boardCount.count} board(s)` : 'No boards'
     );
 
+    // NG-735 / NGB-072 — explicit wiki + whiteboard removal before workspace cascade.
+    // WikiPage rows cascade from WikiSpace; delete spaces (and pages) first for a clear progress step.
+    const wikiPageCount = await tx.wikiPage.count({
+      where: { wikiSpace: { workspaceId } },
+    });
+    const wikiSpaceCount = await tx.wikiSpace.deleteMany({ where: { workspaceId } });
+    pushStep(
+      steps,
+      'wiki',
+      'Remove wiki pages',
+      'completed',
+      wikiSpaceCount.count
+        ? `Removed ${wikiPageCount} page(s) across ${wikiSpaceCount.count} space(s)`
+        : 'No wiki spaces'
+    );
+
+    const whiteboardCount = await tx.whiteboard.deleteMany({ where: { workspaceId } });
+    pushStep(
+      steps,
+      'whiteboards',
+      'Remove whiteboards',
+      'completed',
+      whiteboardCount.count
+        ? `Removed ${whiteboardCount.count} whiteboard(s)`
+        : 'No whiteboards'
+    );
+
     const screenId = w.screenSchemeId;
     if (!screenId || !w.screenScheme) {
       pushStep(steps, 'screen_scheme', 'Activity screen scheme', 'skipped', 'None linked');
@@ -250,7 +277,7 @@ export async function executeWorkspacePurge(
           'catalog_orphans',
           'Remove orphan catalog rows',
           'completed',
-          `NG-026: ${removedOrphanSs} screen scheme(s), ${removedOrphanAfs} flow schema(s) with no workspace`
+          `${removedOrphanSs} screen scheme(s), ${removedOrphanAfs} flow schema(s) with no workspace`
         );
       }
 
@@ -290,7 +317,7 @@ export async function executeWorkspacePurge(
         'orphan_screens',
         'Remove orphaned cloned screens',
         'completed',
-        `NG-026: removed ${orphanScreensRemoved} unassigned screen(s) named “${w.slug}:…”`
+        `removed ${orphanScreensRemoved} unassigned screen(s) named “${w.slug}:…”`
       );
     }
 

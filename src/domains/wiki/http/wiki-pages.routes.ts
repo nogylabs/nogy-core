@@ -27,6 +27,10 @@ import {
   WikiVersionConflictError,
 } from '../services/wiki-page.service.js';
 import {
+  getWikiPageAncestors,
+  listWikiBranch,
+} from '../services/wiki-navigation.service.js';
+import {
   archiveWikiPageSubtree,
   purgeArchivedWikiPage,
   restoreWikiPage,
@@ -90,8 +94,36 @@ router.get('/tree/:workspaceId', authenticateToken, async (req, res) => {
     const a = actor(req);
     await assertWikiView(a, workspaceId);
     await ensureWikiHomePage(workspaceId, a.userId);
+
+    // NG-734-P17: branch mode when parentId is present; legacy full tree otherwise.
+    const parentId = typeof req.query.parentId === 'string' ? req.query.parentId : undefined;
+    if (parentId) {
+      const branch = await listWikiBranch({
+        workspaceId,
+        parentId,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        aroundPageId: req.query.aroundPageId,
+      });
+      return res.json(branch);
+    }
+
     const tree = await getWikiTreeForWorkspace(workspaceId);
     return res.json({ tree });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+router.get('/pages/:id/ancestors', authenticateToken, async (req, res) => {
+  try {
+    const workspaceId = await getWorkspaceIdForPage(req.params.id);
+    if (!workspaceId) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    await assertWikiView(actor(req), workspaceId);
+    const ancestors = await getWikiPageAncestors(req.params.id);
+    return res.json(ancestors);
   } catch (error) {
     return handleError(res, error);
   }

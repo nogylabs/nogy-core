@@ -13,7 +13,11 @@ import {
   emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
-import { createActivityRecord } from '../services/activity-create.service.js';
+import {
+  createActivityRecord,
+  timedPrismaTransaction,
+} from '../services/activity-create.service.js';
+import { allocateNextActivityKey } from '../services/activity-key-allocation.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import { touchActivityRecency } from '../services/activity-recency.service.js';
 import {
@@ -221,12 +225,11 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
       const existingRanks = existingActivities.map((a) => a.rank).filter((r) => r !== null) as string[];
       let nextRank = getHighestRank(existingRanks);
 
-      let seq = source.workspace._count.activities + 1;
       const idMap = new Map<string, string>();
 
       for (const item of toClone) {
         const isRoot = item.srcId === source.id;
-        const newKey = `${source.workspace.slug}-${seq++}`;
+        const newKey = await allocateNextActivityKey(tx, source.workspace.slug, source.workspaceId);
         const newSummary = isRoot
           ? (summary && summary.trim() ? summary.trim() : `${item.summary} (clone)`)
           : `${item.summary} (clone)`;
@@ -455,9 +458,6 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
       return res.status(500).json({ error: 'Default status not found. Please seed activity statuses.' });
     }
 
-    const sequence = parent.workspace._count.activities + 1;
-    const activityKey = `${parent.workspace.slug}-${sequence}`;
-
     const existingActivities = await prisma.activity.findMany({
       where: { workspaceId: parent.workspaceId },
       select: { rank: true },
@@ -469,6 +469,11 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
     const created = await prisma.$transaction(async (tx) => {
+      const activityKey = await allocateNextActivityKey(
+        tx,
+        parent.workspace.slug,
+        parent.workspaceId,
+      );
       const row = await tx.activity.create({
         data: {
           key: activityKey,
@@ -830,8 +835,10 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Due date must be on or after start date' });
     }
 
-    const activity = await prisma.$transaction(async (tx) => {
-      return createActivityRecord(tx, {
+    const assigneeIdNorm = assigneeId || null;
+
+    const activity = await timedPrismaTransaction(prisma, async (tx) =>
+      createActivityRecord(tx, {
         workspaceId,
         workspaceSlug: workspace.slug,
         activityTypeId,
@@ -839,7 +846,7 @@ router.post('/', authenticateToken, async (req, res) => {
         description: description || null,
         creatorId: currentUserId,
         reporterId,
-        assigneeId: assigneeId || null,
+        assigneeId: assigneeIdNorm,
         parentId: normalizedParentId,
         rank: newRank,
         startDate: coercedStart,
@@ -866,8 +873,8 @@ router.post('/', authenticateToken, async (req, res) => {
               multiUserIds: cf.multiUserIds,
             }))
           : [],
-      });
-    });
+      }),
+    );
 
     await enrichActivityShallowUsers(activity);
     if (activity.activityType?.key) {
@@ -879,6 +886,9 @@ router.post('/', authenticateToken, async (req, res) => {
     });
   } catch (error: any) {
     console.error('Create activity error:', error);
+    if (error?.name === 'ActivityKeyAllocationError') {
+      return res.status(error.statusCode || 503).json({ error: error.message });
+    }
     if (error.code === 'P2002') {
       res.status(400).json({ error: 'Activity key already exists' });
     } else {

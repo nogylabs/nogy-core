@@ -5,6 +5,7 @@ import { createActivityEvent, isDoneStatus } from '../../activities/services/act
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
+import { allocateNextActivityKey } from '../../activities/services/activity-key-allocation.service.js';
 
 export type OnboardingDeskActivityTypeKey = 'TASK' | 'SUB_TASK';
 
@@ -85,9 +86,6 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
     (await prisma.activityStatus.findUnique({ where: { id: preferredStatusId } })) ?? todoStatus;
   if (!initialStatusRow) throw new Error('Default activity status not found');
 
-  const sequence = workspace._count.activities + 1;
-  const activityKey = `${workspace.slug}-${sequence}`;
-
   const existingActivities = await prisma.activity.findMany({
     where: { workspaceId },
     select: { rank: true },
@@ -99,6 +97,7 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
   const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
   const created = await prisma.$transaction(async (tx) => {
+    const activityKey = await allocateNextActivityKey(tx, workspace.slug, workspaceId);
     const row = await tx.activity.create({
       data: {
         key: activityKey,

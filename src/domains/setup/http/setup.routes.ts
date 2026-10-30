@@ -1,27 +1,67 @@
 import { Router } from 'express';
 import { persistDatabaseConfig, type PersistedDatabaseConfig } from '../../../platform/setup/application-config.js';
-import { bootstrapColdInstance } from '../../../platform/setup/bootstrap-runner.js';
+import {
+  isBootstrapRunning,
+  startBootstrapColdInstanceAsync,
+} from '../../../platform/setup/bootstrap-runner.js';
 import { testDatabaseConnection } from '../../../platform/setup/prisma-for-url.js';
 import {
   runPrismaMigrateDeployWithRetry,
 } from '../../../platform/setup/run-migrations.js';
 import { resetPrismaClient } from '../../../platform/persistence/prisma.js';
 import {
+  attachAuthorisedOperations,
   clearRecoveryMode,
   getSetupStatus,
   setRecoveryMode,
 } from '../../../platform/setup/setup-status.service.js';
 import { getSetupStatusLite } from '../../../platform/setup/setup-status-lite.js';
 import { SETUP_BOOTSTRAP_PHASE_LABELS } from '../../../platform/setup/setup-lifecycle.js';
+import { verifyInstallBootstrapToken } from '../../../platform/setup/install-bootstrap-token-store.js';
+import {
+  createSetupSession,
+  isValidSetupSession,
+  readSetupSessionFromRequest,
+} from '../../../platform/setup/setup-session.js';
 
 const router = Router();
 
-/** NG-510 — bootstrap gate only (SetupGate); lite DB read. */
+function requireSetupSession(req: { header(name: string): string | undefined }, res: {
+  status(code: number): { json(body: unknown): void };
+}): boolean {
+  const sessionId = readSetupSessionFromRequest(req);
+  if (!isValidSetupSession(sessionId)) {
+    res.status(401).json({
+      success: false,
+      message: 'Installation authorization required. Enter a valid installation token.',
+    });
+    return false;
+  }
+  return true;
+}
+
+function statusBody(status: Awaited<ReturnType<typeof getSetupStatus>>, authorised: boolean) {
+  const base = authorised ? attachAuthorisedOperations(status) : status;
+  return {
+    ...base,
+    phaseLabels: SETUP_BOOTSTRAP_PHASE_LABELS,
+  };
+}
+
+/** NG-510 — bootstrap gate only (SetupGate); lite DB read. No detailed operations. */
 router.get('/status-lite', async (_req, res) => {
   try {
     const status = await getSetupStatusLite();
     res.json({
-      ...status,
+      state: status.state,
+      setupCompleted: status.setupCompleted,
+      databaseConfigured: status.databaseConfigured,
+      bootstrapPhase: null,
+      message: status.message,
+      loginEnabled: status.loginEnabled,
+      setupInProgress: status.setupInProgress === true,
+      instanceInitialized: status.instanceInitialized === true,
+      errorCode: status.errorCode ?? null,
       phaseLabels: SETUP_BOOTSTRAP_PHASE_LABELS,
     });
   } catch (e) {
@@ -29,23 +69,61 @@ router.get('/status-lite', async (_req, res) => {
       state: 'RECOVERY_MODE',
       message: e instanceof Error ? e.message : 'Failed to read setup status',
       loginEnabled: false,
+      setupInProgress: false,
+      instanceInitialized: false,
+      errorCode: null,
     });
   }
 });
 
-/** Setup wizard — full lifecycle (still lite InstanceSettings select). */
-router.get('/status', async (_req, res) => {
+/** Setup wizard — full lifecycle; operations[] only with valid setup session. */
+router.get('/status', async (req, res) => {
   try {
     const status = await getSetupStatus();
-    res.json({
-      ...status,
-      phaseLabels: SETUP_BOOTSTRAP_PHASE_LABELS,
-    });
+    const authorised = isValidSetupSession(readSetupSessionFromRequest(req));
+    res.json(statusBody(status, authorised));
   } catch (e) {
     res.status(500).json({
       state: 'RECOVERY_MODE',
       message: e instanceof Error ? e.message : 'Failed to read setup status',
       loginEnabled: false,
+      setupInProgress: false,
+    });
+  }
+});
+
+/** Validate installation token → short-lived setup session (NG-734). */
+router.post('/authorize', async (req, res) => {
+  try {
+    const token = (req.body as { token?: string })?.token?.trim();
+    if (!token) {
+      return res.status(400).json({ success: false, message: 'Installation token is required' });
+    }
+
+    const status = await getSetupStatus();
+    if (status.setupCompleted || status.loginEnabled) {
+      return res.status(400).json({ success: false, message: 'Instance is already initialized' });
+    }
+
+    const ok = await verifyInstallBootstrapToken(token);
+    if (!ok) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or expired installation token',
+      });
+    }
+
+    const session = createSetupSession();
+    return res.json({
+      success: true,
+      sessionId: session.sessionId,
+      expiresAt: session.expiresAt,
+      status: statusBody(status, true),
+    });
+  } catch (e) {
+    return res.status(500).json({
+      success: false,
+      message: e instanceof Error ? e.message : 'Authorization failed',
     });
   }
 });
@@ -87,6 +165,7 @@ router.post('/test-database', async (req, res) => {
 });
 
 router.post('/database', async (req, res) => {
+  if (!requireSetupSession(req, res)) return;
   try {
     const body = req.body as {
       databaseUrl?: string;
@@ -123,10 +202,14 @@ router.post('/database', async (req, res) => {
       return res.status(500).json({
         success: false,
         message: status.message || 'Database configured but setup status is not ready',
-        status,
+        status: statusBody(status, true),
       });
     }
-    return res.json({ success: true, databaseUrlConfigured: true, status });
+    return res.json({
+      success: true,
+      databaseUrlConfigured: true,
+      status: statusBody(status, true),
+    });
   } catch (e) {
     setRecoveryMode(true, e instanceof Error ? e.message : 'Database setup failed');
     return res.status(500).json({
@@ -136,14 +219,19 @@ router.post('/database', async (req, res) => {
   }
 });
 
-router.post('/bootstrap', async (_req, res) => {
+router.post('/bootstrap', async (req, res) => {
+  if (!requireSetupSession(req, res)) return;
   try {
     const status = await getSetupStatus();
     if (status.setupCompleted) {
-      return res.json({ success: true, status });
+      return res.json({ success: true, status: statusBody(status, true) });
     }
     if (status.state === 'DB_REQUIRED' || status.state === 'DB_INVALID') {
-      return res.status(400).json({ success: false, message: 'Configure database first', status });
+      return res.status(400).json({
+        success: false,
+        message: 'Configure database first',
+        status: statusBody(status, true),
+      });
     }
 
     const url = (await import('../../../platform/setup/application-config.js')).getEffectiveDatabaseUrl();
@@ -152,7 +240,7 @@ router.post('/bootstrap', async (_req, res) => {
     }
     await runPrismaMigrateDeployWithRetry(url);
     const after = await getSetupStatus();
-    return res.json({ success: true, status: after });
+    return res.json({ success: true, status: statusBody(after, true) });
   } catch (e) {
     setRecoveryMode(true, e instanceof Error ? e.message : 'Bootstrap failed');
     return res.status(500).json({
@@ -163,6 +251,7 @@ router.post('/bootstrap', async (_req, res) => {
 });
 
 router.post('/admin', async (req, res) => {
+  if (!requireSetupSession(req, res)) return;
   try {
     const { email, password, fullName } = req.body as {
       email?: string;
@@ -173,6 +262,10 @@ router.post('/admin', async (req, res) => {
     if (!email?.trim() || !password || !fullName?.trim()) {
       return res.status(400).json({ success: false, message: 'fullName, email, and password are required' });
     }
+    const emailNormalized = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalized)) {
+      return res.status(400).json({ success: false, message: 'A valid email address is required' });
+    }
     if (password.length < 8) {
       return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
     }
@@ -182,13 +275,25 @@ router.post('/admin', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Instance is already initialized' });
     }
     if (status.state === 'DB_REQUIRED' || status.state === 'DB_INVALID') {
-      return res.status(400).json({ success: false, message: 'Configure database first', status });
+      return res.status(400).json({
+        success: false,
+        message: 'Configure database first',
+        status: statusBody(status, true),
+      });
     }
-    if (status.state === 'RECOVERY_MODE') {
+    if (status.state === 'RECOVERY_MODE' && !isBootstrapRunning()) {
       return res.status(400).json({
         success: false,
         message: status.message || 'Resolve setup recovery before creating administrator',
-        status,
+        status: statusBody(status, true),
+      });
+    }
+
+    if (isBootstrapRunning() || status.state === 'BOOTSTRAPPING') {
+      return res.status(202).json({
+        success: true,
+        alreadyRunning: true,
+        status: statusBody(await getSetupStatus(), true),
       });
     }
 
@@ -199,15 +304,23 @@ router.post('/admin', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Configure database first' });
     }
     await runPrismaMigrateDeployWithRetry(databaseUrl);
-    await bootstrapColdInstance({
-      email: email.trim(),
+
+    const { started, alreadyRunning } = startBootstrapColdInstanceAsync({
+      email: emailNormalized,
       password,
       fullName: fullName.trim(),
     });
 
-    clearRecoveryMode();
-    const finalStatus = await getSetupStatus();
-    return res.json({ success: true, status: finalStatus });
+    // Let the background task set BOOTSTRAPPING before first poll
+    await new Promise((r) => setTimeout(r, 50));
+    const runningStatus = await getSetupStatus();
+
+    return res.status(202).json({
+      success: true,
+      started,
+      alreadyRunning,
+      status: statusBody(runningStatus, true),
+    });
   } catch (e) {
     setRecoveryMode(true, e instanceof Error ? e.message : 'Admin setup failed');
     return res.status(500).json({

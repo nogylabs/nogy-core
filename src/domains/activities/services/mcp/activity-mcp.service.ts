@@ -3,7 +3,10 @@ import prisma from '../../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable, can } from '../../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../../platform/authz/workspace-authz.errors.js';
 import { getHighestRank } from '../../lib/rank.js';
-import { createActivityRecord } from '../activity-create.service.js';
+import {
+  createActivityRecord,
+  timedPrismaTransaction,
+} from '../activity-create.service.js';
 import { emitActivityStatusChange } from '../../../notifications/activity-notification-emitters.js';
 import { incrementActivityTypeUsage } from '../../../workspaces/services/workspace-metadata.js';
 import {
@@ -273,8 +276,8 @@ export async function mcpCreateActivity(params: {
   const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
   const patch = fieldValidation.patch;
 
-  const created = await prisma.$transaction(async (tx) => {
-    return createActivityRecord(tx, {
+  const created = await timedPrismaTransaction(prisma, async (tx) =>
+    createActivityRecord(tx, {
       workspaceId,
       workspaceSlug: workspace.slug,
       activityTypeId: activityType.id,
@@ -295,11 +298,12 @@ export async function mcpCreateActivity(params: {
       externalSource,
       externalRequestId,
       actorUserId: params.actor.userId,
-    });
-  });
+    }),
+  );
 
   await incrementActivityTypeUsage(workspaceId, activityType.key);
-  return { ok: true, data: { activity: toActivityCompactSummary(created) } };
+
+  return { ok: true, data: { activity: toActivityCompactSummary(created as any) } };
 }
 
 export async function mcpUpdateActivityDescription(params: {
