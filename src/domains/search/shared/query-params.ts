@@ -26,6 +26,15 @@ export function parseCsv(raw: unknown): string[] {
     .filter(Boolean);
 }
 
+/** Pipe-separated list (NG-740 labels — commas may appear in tag text). */
+export function parsePipeList(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  return raw
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function parseStatusCategories(raw: unknown): { values: ActivityStatusCategoryName[]; invalid: string[] } {
   const values: ActivityStatusCategoryName[] = [];
   const invalid: string[] = [];

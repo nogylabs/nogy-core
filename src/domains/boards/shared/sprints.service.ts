@@ -24,6 +24,7 @@ import {
   type SprintListPageQuery,
 } from './sprint-list-pagination.js';
 import { searchActivityIdsInWorkspace } from '../../search/services/activity-fts-engine.service.js';
+import { resolveBoardDataSourceActivityWhere } from './board-data-source.js';
 
 export class SprintServiceError extends Error {
   constructor(
@@ -224,6 +225,7 @@ function buildActivityListFilterAnd(
 export async function listBacklogActivitiesPage(
   boardId: string,
   query: SprintListPageQuery,
+  viewer?: { viewerUserId: string; globalRole?: string },
 ): Promise<PaginatedListResult<Awaited<ReturnType<typeof enrichActivities>>[number]>> {
   const board = await loadBoardOrThrow(boardId);
   const reserved = await backlogExcludedActivityIdsForBoard(boardId);
@@ -234,6 +236,16 @@ export async function listBacklogActivitiesPage(
     { archivedAt: null },
     ...(reservedIds.length > 0 ? [{ id: { notIn: reservedIds } }] : []),
   ];
+
+  if (viewer?.viewerUserId) {
+    const dataSourceWhere = await resolveBoardDataSourceActivityWhere({
+      workspaceId: board.workspaceId,
+      configuration: board.configuration,
+      viewerUserId: viewer.viewerUserId,
+      globalRole: viewer.globalRole,
+    });
+    andClauses.push(dataSourceWhere);
+  }
 
   if (query.search?.trim()) {
     const ftsIds = await searchActivityIdsInWorkspace({
@@ -421,15 +433,33 @@ function isActivityDoneForMetrics(activity: {
 
 async function listSprintActivityDtos(
   sprintId: string,
-  options: { includeRemovedMemberships: boolean },
+  options: {
+    includeRemovedMemberships: boolean;
+    /** When set, hide members outside board dataSource (membership rows unchanged). */
+    viewer?: { viewerUserId: string; globalRole?: string };
+  },
 ) {
   const sprint = await loadSprintWithBoardOrThrow(sprintId);
 
+  const activityAnd: Prisma.ActivityWhereInput[] = [];
+  if (options.viewer?.viewerUserId) {
+    activityAnd.push(
+      await resolveBoardDataSourceActivityWhere({
+        workspaceId: sprint.board.workspaceId,
+        configuration: sprint.board.configuration,
+        viewerUserId: options.viewer.viewerUserId,
+        globalRole: options.viewer.globalRole,
+      }),
+    );
+  }
+
   const memberships = await prisma.sprintActivity.findMany({
-    where:
-      options.includeRemovedMemberships && sprint.status === SprintStatus.COMPLETED
+    where: {
+      ...(options.includeRemovedMemberships && sprint.status === SprintStatus.COMPLETED
         ? { sprintId }
-        : { sprintId, removedAt: null },
+        : { sprintId, removedAt: null }),
+      ...(activityAnd.length > 0 ? { activity: { AND: activityAnd } } : {}),
+    },
     orderBy: { addedAt: 'asc' },
     include: {
       activity: { select: SPRINT_ACTIVITY_LIST_SELECT },
@@ -453,15 +483,30 @@ async function listSprintActivityDtos(
   });
 }
 
-export async function listSprintActivities(sprintId: string) {
-  return listSprintActivityDtos(sprintId, { includeRemovedMemberships: false });
+export async function listSprintActivities(
+  sprintId: string,
+  viewer?: { viewerUserId: string; globalRole?: string },
+) {
+  return listSprintActivityDtos(sprintId, { includeRemovedMemberships: false, viewer });
 }
 
 export async function listSprintActivitiesPage(
   sprintId: string,
   query: SprintListPageQuery,
+  viewer?: { viewerUserId: string; globalRole?: string },
 ): Promise<PaginatedListResult<Awaited<ReturnType<typeof enrichActivities>>[number]>> {
-  const activityFilters = buildActivityListFilterAnd(query);
+  const activityFilters = [...buildActivityListFilterAnd(query)];
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (viewer?.viewerUserId) {
+    activityFilters.push(
+      await resolveBoardDataSourceActivityWhere({
+        workspaceId: sprint.board.workspaceId,
+        configuration: sprint.board.configuration,
+        viewerUserId: viewer.viewerUserId,
+        globalRole: viewer.globalRole,
+      }),
+    );
+  }
   const membershipWhere: Prisma.SprintActivityWhereInput = {
     sprintId,
     removedAt: null,

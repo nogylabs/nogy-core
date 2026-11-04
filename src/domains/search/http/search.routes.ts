@@ -4,7 +4,15 @@ import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable, listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { decodeCursor } from '../shared/cursor.js';
 import { enrichActivityCardMetadata } from '../shared/activity-card-metadata.js';
-import { clampPageSize, parseCsv, parseDuePreset, parseOpenOnly, parseSort, parseStatusCategories } from '../shared/query-params.js';
+import {
+  clampPageSize,
+  parseCsv,
+  parseDuePreset,
+  parseOpenOnly,
+  parsePipeList,
+  parseSort,
+  parseStatusCategories,
+} from '../shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
@@ -26,6 +34,12 @@ import {
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
 import { withColumnFieldDisplays } from '../../activities/services/column-field-displays.js';
+import {
+  isSearchFilterableFieldType,
+  parseFieldFilterParam,
+  SEARCH_FILTERABLE_FIELD_TYPES,
+  type CustomFieldFilter,
+} from '../shared/field-filters.js';
 
 const router = Router();
 
@@ -42,7 +56,7 @@ router.get('/options', authenticateToken, async (req, res) => {
     const workspaceScope =
       scopeIds.length > 0 ? scopeIds.filter((id) => allowed.has(id)) : discoverable;
 
-    const [workspaces, users, statuses, allTypes] = await Promise.all([
+    const [workspaces, users, statuses, allTypes, priorities, filterFields, labelRows] = await Promise.all([
       workspaceScope.length
         ? prisma.workspace.findMany({
             where: { id: { in: workspaceScope } },
@@ -59,6 +73,52 @@ router.get('/options', authenticateToken, async (req, res) => {
         select: { key: true, name: true, icon: true, color: true },
         orderBy: { name: 'asc' },
       }),
+      prisma.priorityOption.findMany({
+        where: {
+          scheme: {
+            isActive: true,
+            OR: [{ workspaceId: null }, ...(workspaceScope.length ? [{ workspaceId: { in: workspaceScope } }] : [])],
+          },
+        },
+        select: { id: true, key: true, name: true, color: true, weight: true },
+        orderBy: [{ weight: 'asc' }, { name: 'asc' }],
+        take: 100,
+      }),
+      prisma.fieldDefinition.findMany({
+        where: { type: { in: [...SEARCH_FILTERABLE_FIELD_TYPES] } },
+        select: {
+          id: true,
+          key: true,
+          name: true,
+          type: true,
+          isSystem: true,
+          options: {
+            orderBy: { orderIndex: 'asc' },
+            select: { id: true, key: true, label: true, color: true },
+          },
+        },
+        orderBy: [{ name: 'asc' }],
+        take: 100,
+      }),
+      workspaceScope.length
+        ? prisma.$queryRawUnsafe<{ label: string }[]>(
+            `SELECT DISTINCT elem AS label
+             FROM "Activity" a,
+                  LATERAL jsonb_array_elements_text(
+                    CASE
+                      WHEN a.tags IS NULL THEN '[]'::jsonb
+                      WHEN jsonb_typeof(a.tags::jsonb) = 'array' THEN a.tags::jsonb
+                      ELSE '[]'::jsonb
+                    END
+                  ) AS elem
+             WHERE a."archivedAt" IS NULL
+               AND a."workspaceId"::text = ANY($1::text[])
+               AND length(elem) > 0
+             ORDER BY 1
+             LIMIT 200`,
+            workspaceScope,
+          )
+        : Promise.resolve([] as { label: string }[]),
     ]);
 
     const typePriority = ['STORY', 'BUG', 'SUB_TASK', 'FEATURE', 'INITIATIVE', 'EPIC', 'THEME'];
@@ -78,11 +138,16 @@ router.get('/options', authenticateToken, async (req, res) => {
       return a.name.localeCompare(b.name);
     });
 
+    const labels = labelRows.map((r) => r.label).filter(Boolean);
+
     return res.json({
       workspaces,
       users,
       types: typesSorted.slice(0, 20),
       statuses: statusesSorted.slice(0, 20),
+      priorities,
+      labels,
+      filterFields,
       meta: {
         visibility: {
           kind: 'discoverable-workspaces',
@@ -90,6 +155,7 @@ router.get('/options', authenticateToken, async (req, res) => {
         },
         users: { bounded: true, take: 250, policy: 'NG-095-B2: MEMBER|MANAGER+Owner+ADMIN|SYSTEM_ADMIN, tier sort' },
         typesSource: { kind: 'catalogue' },
+        moreFields: { kinds: ['labels', 'priority', ...SEARCH_FILTERABLE_FIELD_TYPES], note: 'NG-740' },
       },
     });
   } catch (error) {
@@ -164,7 +230,10 @@ router.get('/', authenticateToken, async (req, res) => {
     const typeKeys = parseCsv(req.query.typeKeys);
     const duePreset = parseDuePreset(req.query.duePreset);
     const openOnly = parseOpenOnly(req.query.openOnly);
+    const priorityIds = parseCsv(req.query.priorityIds);
+    const labels = parsePipeList(req.query.labels);
     const { assigneeIds, reporterIds } = resolveAssigneeReporterFiltersFromRequest(req, userId);
+    const parsedFf = parseFieldFilterParam(req.query.ff);
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
     const allowed = new Set(discoverable);
@@ -178,6 +247,22 @@ router.get('/', authenticateToken, async (req, res) => {
         pageSize,
         totalCount: 0,
       });
+    }
+
+    let customFieldFilters: CustomFieldFilter[] = [];
+    if (parsedFf.length > 0) {
+      const defs = await prisma.fieldDefinition.findMany({
+        where: { id: { in: parsedFf.map((f) => f.fieldId) } },
+        select: { id: true, type: true },
+      });
+      const typeById = new Map(defs.map((d) => [d.id, d.type]));
+      customFieldFilters = parsedFf
+        .map((token) => {
+          const type = typeById.get(token.fieldId);
+          if (!type || !isSearchFilterableFieldType(type)) return null;
+          return { fieldId: token.fieldId, type, values: token.values };
+        })
+        .filter((f): f is CustomFieldFilter => Boolean(f));
     }
 
     const instanceSettings = await prisma.instanceSettings.findUnique({
@@ -198,6 +283,9 @@ router.get('/', authenticateToken, async (req, res) => {
       statusCategories: statusCategoryQuery.values,
       duePreset,
       openOnly,
+      priorityIds,
+      labels,
+      customFieldFilters,
       instanceTimezone,
       pageSize,
       sortBy,

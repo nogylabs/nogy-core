@@ -4,6 +4,11 @@ import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import {
+  BoardActivitiesError,
+  listBoardActivitiesPage,
+} from '../shared/board-activities.service.js';
+import { BoardDataSourceError } from '../shared/board-data-source.js';
+import {
   SprintServiceError,
   createPlannedSprint,
   listBacklogActivitiesPage,
@@ -113,12 +118,46 @@ router.get('/:id/backlog-activities', authenticateToken, async (req: any, res) =
     if (!gate.ok) return res.status(gate.status).json(gate.body);
 
     const query = parseSprintListPageQuery(req.query, BACKLOG_DEFAULT_LIMIT);
-    const page = await listBacklogActivitiesPage(req.params.id, query);
+    const page = await listBacklogActivitiesPage(req.params.id, query, {
+      viewerUserId: req.user.userId,
+      globalRole: req.user.globalRole,
+    });
     return res.json(page);
   } catch (err) {
+    if (err instanceof BoardDataSourceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
     if (sendSprintError(res, err)) return;
     console.error('List backlog activities error:', err);
     res.status(500).json({ error: 'Failed to list backlog activities' });
+  }
+});
+
+// GET /api/boards/:id/activities — Kanban/board flat list with dataSource filter (NG-739)
+router.get('/:id/activities', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertBoardReadable(req, req.params.id);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const rawLimit = parseInt(String(req.query.limit ?? ''), 10);
+    const rawOffset = parseInt(String(req.query.offset ?? '0'), 10);
+    const page = await listBoardActivitiesPage({
+      boardId: req.params.id,
+      viewerUserId: req.user.userId,
+      globalRole: req.user.globalRole,
+      limit: Number.isFinite(rawLimit) ? rawLimit : undefined,
+      offset: Number.isFinite(rawOffset) ? rawOffset : 0,
+    });
+    return res.json(page);
+  } catch (err) {
+    if (err instanceof BoardDataSourceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    if (err instanceof BoardActivitiesError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    console.error('List board activities error:', err);
+    res.status(500).json({ error: 'Failed to list board activities' });
   }
 });
 

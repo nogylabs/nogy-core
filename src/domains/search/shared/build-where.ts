@@ -1,6 +1,11 @@
 import type { ActivityStatusCategory } from '@prisma/client';
 import type { DuePreset, SortBy, SortOrder } from './query-params.js';
 import { buildDuePresetWhere } from './due-date-presets.js';
+import {
+  buildCustomFieldWhereClauses,
+  buildLabelsWhereClause,
+  type CustomFieldFilter,
+} from './field-filters.js';
 
 // MVP0 visibility model:
 //
@@ -29,6 +34,9 @@ export function buildActivitySearchWhere(args: {
   statusCategories?: ActivityStatusCategory[];
   duePreset?: DuePreset | null;
   openOnly?: boolean;
+  priorityIds?: string[];
+  labels?: string[];
+  customFieldFilters?: CustomFieldFilter[];
   instanceTimezone?: string;
   refDate?: Date;
 }): any {
@@ -42,6 +50,9 @@ export function buildActivitySearchWhere(args: {
     statusCategories = [],
     duePreset = null,
     openOnly = false,
+    priorityIds = [],
+    labels = [],
+    customFieldFilters = [],
     instanceTimezone = 'UTC',
     refDate = new Date(),
   } = args;
@@ -52,14 +63,23 @@ export function buildActivitySearchWhere(args: {
   if (statusKeys.length > 0) statusClauses.push({ currentStatus: { key: { in: statusKeys } } });
   if (statusCategories.length > 0) statusClauses.push({ currentStatus: { category: { in: statusCategories } } });
 
+  const andExtra: any[] = [];
+  if (statusClauses.length > 1) andExtra.push(...statusClauses);
+
+  const labelsClause = buildLabelsWhereClause(labels);
+  if (labelsClause) andExtra.push(labelsClause);
+  andExtra.push(...buildCustomFieldWhereClauses(customFieldFilters));
+
   const base: any = {
     archivedAt: null,
     ...(effectiveWorkspaceIds && effectiveWorkspaceIds.length > 0 ? { workspaceId: { in: effectiveWorkspaceIds } } : {}),
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
     ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
+    ...(priorityIds.length > 0 ? { priorityOptionId: { in: priorityIds } } : {}),
     ...(openOnly ? { completedAt: null } : {}),
     ...dueWhere,
+    ...(statusClauses.length === 1 ? statusClauses[0] : {}),
     ...(q
       ? {
           OR: [
@@ -72,13 +92,8 @@ export function buildActivitySearchWhere(args: {
       : {}),
   };
 
-  if (statusClauses.length === 1) {
-    return { ...base, ...statusClauses[0] };
-  }
-  if (statusClauses.length > 1) {
-    return { ...base, AND: statusClauses };
-  }
-  return base;
+  if (andExtra.length === 0) return base;
+  return { ...base, AND: [...(base.AND || []), ...andExtra] };
 }
 
 export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder): any[] {
@@ -112,4 +127,3 @@ export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder)
       return [{ updatedAt: ord }, { id: ord }];
   }
 }
-
