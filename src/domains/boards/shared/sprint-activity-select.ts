@@ -26,6 +26,16 @@ export const SPRINT_ACTIVITY_LIST_SELECT = {
       category: true,
     },
   },
+  priorityOptionId: true,
+  priorityOption: {
+    select: {
+      id: true,
+      key: true,
+      name: true,
+      color: true,
+      weight: true,
+    },
+  },
   reporter: {
     select: {
       id: true,
@@ -65,6 +75,14 @@ export type SprintActivityListRow = {
     color: string | null;
     category: string;
   };
+  priorityOptionId: string | null;
+  priorityOption: {
+    id: string;
+    key: string;
+    name: string;
+    color: string | null;
+    weight: number;
+  } | null;
   reporter: { id: string; email: string; fullName: string | null };
   assignee: { id: string; email: string; fullName: string | null } | null;
 };
@@ -88,6 +106,8 @@ export function activityToSprintDto(
     parentId: row.parentId,
     activityType: row.activityType,
     currentStatus: row.currentStatus,
+    priorityOptionId: row.priorityOptionId,
+    priorityOption: row.priorityOption,
     reporter: row.reporter,
     assignee: row.assignee,
     storyPoints,
