@@ -12,6 +12,12 @@ import {
   ensurePlaceholderKanbanColumnsIfEmpty,
 } from '../shared/board-default-kanban-columns.js';
 import {
+  assertActivityTypeIdsInWorkspace,
+  BoardDataSourceError,
+  mergeConfigurationWithDataSource,
+  validateBoardDataSourceInput,
+} from '../shared/board-data-source.js';
+import {
   defaultKanbanConfigurationForNewBoard,
   mergeKanbanBoardConfiguration,
   type KanbanBoardConfiguration,
@@ -205,7 +211,7 @@ router.post(
 // POST /api/boards - Create board (Workspace Admin or System Admin only)
 router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async (req: any, res) => {
   try {
-    const { name, type, workspaceId } = req.body;
+    const { name, type, workspaceId, dataSource: dataSourceBody } = req.body;
 
     if (!name || !type || !workspaceId) {
       return res.status(400).json({ error: 'name, type, and workspaceId are required' });
@@ -219,14 +225,29 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
       return res.status(404).json({ error: 'Workspace not found' });
     }
 
+    let dataSource;
+    try {
+      dataSource = validateBoardDataSourceInput(dataSourceBody ?? { mode: 'ALL' });
+    } catch (err) {
+      if (err instanceof BoardDataSourceError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.code });
+      }
+      throw err;
+    }
+    if (dataSource.mode === 'TYPES') {
+      await assertActivityTypeIdsInWorkspace(workspaceId, dataSource.activityTypeIds);
+    }
+
     const ownerUserId = req.user?.userId;
+    const baseConfig =
+      type === 'KANBAN' ? defaultKanbanConfigurationForNewBoard(false, dataSource) : mergeConfigurationWithDataSource({}, dataSource);
 
     const board = await prisma.board.create({
       data: {
         name,
         type,
         workspaceId,
-        configuration: type === 'KANBAN' ? defaultKanbanConfigurationForNewBoard(false) : {},
+        configuration: baseConfig,
         ...(ownerUserId ? { ownerUserId } : {}),
       },
     });
@@ -251,6 +272,9 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
 
     res.status(201).json(boardToApiJson(boardWithColumns as BoardWithColumnsForApi));
   } catch (error: any) {
+    if (error instanceof BoardDataSourceError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     console.error('Create board error:', error);
     res.status(500).json({ error: 'Failed to create board' });
   }
@@ -273,10 +297,14 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
     const updateData: { name?: string; configuration?: ReturnType<typeof mergeKanbanBoardConfiguration> } = {};
     if (name) updateData.name = name;
     if (configuration !== undefined && typeof configuration === 'object' && configuration !== null) {
-      updateData.configuration = mergeKanbanBoardConfiguration(
-        board.configuration,
-        configuration as Partial<KanbanBoardConfiguration>
-      );
+      const patch = configuration as Partial<KanbanBoardConfiguration>;
+      if (patch.dataSource !== undefined) {
+        const ds = validateBoardDataSourceInput(patch.dataSource);
+        if (ds.mode === 'TYPES') {
+          await assertActivityTypeIdsInWorkspace(board.workspaceId, ds.activityTypeIds);
+        }
+      }
+      updateData.configuration = mergeKanbanBoardConfiguration(board.configuration, patch);
     }
 
     await prisma.board.update({
@@ -300,6 +328,9 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
 
     res.json(boardToApiJson(withColumns as BoardWithColumnsForApi));
   } catch (error: any) {
+    if (error instanceof BoardDataSourceError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
     console.error('Update board error:', error);
     res.status(500).json({ error: 'Failed to update board' });
   }

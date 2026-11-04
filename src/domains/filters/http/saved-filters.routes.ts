@@ -9,6 +9,26 @@ import { buildWhereFromSavedFilterQuery } from '../shared/build-saved-filter-whe
 
 const router = Router();
 
+function parseFfIntoFieldFilters(raw: unknown): Record<string, string[]> | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const chunk of raw.split(';')) {
+    const trimmed = chunk.trim();
+    if (!trimmed) continue;
+    const colon = trimmed.indexOf(':');
+    if (colon <= 0) continue;
+    const fieldId = trimmed.slice(0, colon).trim();
+    const values = trimmed
+      .slice(colon + 1)
+      .split('|')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!fieldId || values.length === 0) continue;
+    out[fieldId] = values;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function ensureQueryV1(value: unknown): SavedFilterQueryV1 {
   if (!value || typeof value !== 'object') {
     const err: any = new Error('Invalid queryJson');
@@ -22,6 +42,11 @@ function ensureQueryV1(value: unknown): SavedFilterQueryV1 {
     err.code = 'UNSUPPORTED_VERSION';
     err.version = version;
     throw err;
+  }
+  // NG-741: accept URL-shaped `ff` string and normalize into fieldFilters
+  if (!v.fieldFilters && typeof v.ff === 'string') {
+    const mapped = parseFfIntoFieldFilters(v.ff);
+    if (mapped) v.fieldFilters = mapped;
   }
   return v as SavedFilterQueryV1;
 }
@@ -106,60 +131,41 @@ router.get('/', authenticateToken, async (req, res) => {
     const userId = (req as any).user.userId as string;
     const globalRole = (req as any).user.globalRole as string | undefined;
 
+    const listSelect = {
+      id: true,
+      ownerUserId: true,
+      name: true,
+      slug: true,
+      description: true,
+      visibility: true,
+      canonicalUrl: true,
+      queryJson: true,
+      columnsJson: true,
+      selectedFields: true,
+      createdAt: true,
+      updatedAt: true,
+    } as const;
+
     const [owned, sharedWithMe, allUsers] = await Promise.all([
       prisma.savedFilter.findMany({
         where: { ownerUserId: userId },
-        select: {
-          id: true,
-          ownerUserId: true,
-          name: true,
-          slug: true,
-          description: true,
-          visibility: true,
-          canonicalUrl: true,
-          queryJson: true,
-          columnsJson: true,
-          selectedFields: true,
-          updatedAt: true,
-        },
-        orderBy: { updatedAt: 'desc' },
+        select: listSelect,
+        orderBy: { createdAt: 'desc' },
         take: 50,
       }),
       prisma.savedFilter.findMany({
         where: { shares: { some: { sharedWithUserId: userId } } },
         select: {
-          id: true,
-          ownerUserId: true,
-          name: true,
-          slug: true,
-          description: true,
-          visibility: true,
-          canonicalUrl: true,
-          queryJson: true,
-          columnsJson: true,
-          selectedFields: true,
-          updatedAt: true,
+          ...listSelect,
           shares: { select: { sharedWithUserId: true } },
         },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: { createdAt: 'desc' },
         take: 50,
       }),
       prisma.savedFilter.findMany({
         where: { visibility: 'ALL_USERS' },
-        select: {
-          id: true,
-          ownerUserId: true,
-          name: true,
-          slug: true,
-          description: true,
-          visibility: true,
-          canonicalUrl: true,
-          queryJson: true,
-          columnsJson: true,
-          selectedFields: true,
-          updatedAt: true,
-        },
-        orderBy: { updatedAt: 'desc' },
+        select: listSelect,
+        orderBy: { createdAt: 'desc' },
         take: 50,
       }),
     ]);
@@ -169,18 +175,21 @@ router.get('/', authenticateToken, async (req, res) => {
     const withCounts = async (rows: any[]) => {
       const limited = rows.slice(0, 20);
       const rest = rows.slice(20);
+      const serialize = (sf: any, resultCount: number | null) => ({
+        ...sf,
+        createdAt: sf.createdAt instanceof Date ? sf.createdAt.toISOString() : sf.createdAt,
+        updatedAt: sf.updatedAt instanceof Date ? sf.updatedAt.toISOString() : sf.updatedAt,
+        resultCount,
+      });
       const counts = await Promise.all(
         limited.map(async (sf) => {
           const query = ensureQueryV1(sf.queryJson);
           const where = await buildWhereFromSavedFilterQuery(query, userId, globalRole);
           const count = await prisma.activity.count({ where });
-          return { ...sf, updatedAt: sf.updatedAt.toISOString(), resultCount: count };
+          return serialize(sf, count);
         }),
       );
-      return [
-        ...counts,
-        ...rest.map((sf) => ({ ...sf, updatedAt: sf.updatedAt.toISOString(), resultCount: null })),
-      ];
+      return [...counts, ...rest.map((sf) => serialize(sf, null))];
     };
 
     return res.json({

@@ -3,8 +3,9 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { activityRowSelect } from '../shared/activity-row-select.js';
 import type { DuePreset, SortBy, SortOrder } from '../shared/query-params.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
+import type { CustomFieldFilter } from '../shared/field-filters.js';
 import { searchActivityIds, MIN_TEXT_QUERY_LEN } from './activity-fts-engine.service.js';
-import { cursorWhere, decodeCursor, encodeCursor, type CursorValue } from '../shared/cursor.js';
+import { cursorWhere, encodeCursor, type CursorValue } from '../shared/cursor.js';
 
 export type RunActivitySearchQueryArgs = {
   effectiveWorkspaceIds: string[];
@@ -16,6 +17,9 @@ export type RunActivitySearchQueryArgs = {
   statusCategories: ActivityStatusCategory[];
   duePreset: DuePreset | null;
   openOnly: boolean;
+  priorityIds: string[];
+  labels: string[];
+  customFieldFilters: CustomFieldFilter[];
   instanceTimezone: string;
   pageSize: number;
   sortBy: SortBy;
@@ -74,6 +78,9 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
       statusCategories: args.statusCategories,
       duePreset: args.duePreset,
       openOnly: args.openOnly,
+      priorityIds: args.priorityIds,
+      labels: args.labels,
+      customFieldFilters: args.customFieldFilters,
       instanceTimezone: args.instanceTimezone,
     });
     const allowed = await prisma.activity.findMany({
@@ -108,6 +115,9 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
     statusCategories: args.statusCategories,
     duePreset: args.duePreset,
     openOnly: args.openOnly,
+    priorityIds: args.priorityIds,
+    labels: args.labels,
+    customFieldFilters: args.customFieldFilters,
     instanceTimezone: args.instanceTimezone,
   });
 

@@ -2,6 +2,10 @@ import type { ActivityStatusCategory } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
+import {
+  isSearchFilterableFieldType,
+  type CustomFieldFilter,
+} from '../../search/shared/field-filters.js';
 import { parseDuePreset, parseStatusCategories } from '../../search/shared/query-params.js';
 import { VIEWER_USER_FILTER_TOKEN } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import type { SavedFilterQueryV1 } from './saved-filter-query-v1.js';
@@ -16,6 +20,28 @@ async function loadInstanceTimezone(): Promise<string> {
     select: { defaultTimezone: true },
   });
   return row?.defaultTimezone || 'UTC';
+}
+
+async function resolveCustomFieldFilters(
+  fieldFilters: Record<string, string[]> | undefined,
+): Promise<CustomFieldFilter[]> {
+  if (!fieldFilters || typeof fieldFilters !== 'object') return [];
+  const entries = Object.entries(fieldFilters).filter(
+    ([, values]) => Array.isArray(values) && values.length > 0,
+  );
+  if (entries.length === 0) return [];
+  const defs = await prisma.fieldDefinition.findMany({
+    where: { id: { in: entries.map(([id]) => id) } },
+    select: { id: true, type: true },
+  });
+  const typeById = new Map(defs.map((d) => [d.id, d.type]));
+  return entries
+    .map(([fieldId, values]) => {
+      const type = typeById.get(fieldId);
+      if (!type || !isSearchFilterableFieldType(type)) return null;
+      return { fieldId, type, values };
+    })
+    .filter((f): f is CustomFieldFilter => Boolean(f));
 }
 
 export async function buildWhereFromSavedFilterQuery(
@@ -34,6 +60,7 @@ export async function buildWhereFromSavedFilterQuery(
   }
 
   const instanceTimezone = await loadInstanceTimezone();
+  const customFieldFilters = await resolveCustomFieldFilters(query.fieldFilters);
 
   return buildActivitySearchWhere({
     effectiveWorkspaceIds,
@@ -47,6 +74,9 @@ export async function buildWhereFromSavedFilterQuery(
     ).values as ActivityStatusCategory[],
     duePreset: query.duePreset ? parseDuePreset(query.duePreset) : null,
     openOnly: query.openOnly === true,
+    priorityIds: Array.isArray(query.priorityIds) ? query.priorityIds : [],
+    labels: Array.isArray(query.labels) ? query.labels : [],
+    customFieldFilters,
     instanceTimezone,
   });
 }

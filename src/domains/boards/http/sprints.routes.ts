@@ -10,6 +10,7 @@ import {
   updateRetroCard,
 } from '../shared/sprint-retro.service.js';
 import { getSprintMetrics } from '../shared/sprint-metrics.service.js';
+import { BoardDataSourceError } from '../shared/board-data-source.js';
 import {
   SprintServiceError,
   addActivitiesToSprint,
@@ -271,14 +272,18 @@ router.get('/:sprintId/activities', authenticateToken, async (req: any, res) => 
       const items = await listSprintActivitiesHistorical(req.params.sprintId);
       return res.json({ items, total: items.length, limit: items.length, offset: 0, hasMore: false });
     }
+    const viewer = { viewerUserId: req.user.userId as string, globalRole: req.user.globalRole as string | undefined };
     if (wantsPaginatedSprintActivitiesQuery(req.query)) {
       const query = parseSprintListPageQuery(req.query, SPRINT_COLUMN_DEFAULT_LIMIT);
-      const page = await listSprintActivitiesPage(req.params.sprintId, query);
+      const page = await listSprintActivitiesPage(req.params.sprintId, query, viewer);
       return res.json(page);
     }
-    const items = await listSprintActivities(req.params.sprintId);
+    const items = await listSprintActivities(req.params.sprintId, viewer);
     return res.json({ items, total: items.length, limit: items.length, offset: 0, hasMore: false });
   } catch (err) {
+    if (err instanceof BoardDataSourceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
     if (sendSprintError(res, err)) return;
     console.error('List sprint activities error:', err);
     res.status(500).json({ error: 'Failed to list sprint activities' });
