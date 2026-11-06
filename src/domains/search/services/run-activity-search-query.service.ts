@@ -154,7 +154,9 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
                   ? last.key
                   : args.sortBy === 'summary'
                     ? last.summary
-                    : last.updatedAt.toISOString(),
+                    : args.sortBy === 'priority'
+                      ? String(last.priorityOption?.weight ?? -1)
+                      : last.updatedAt.toISOString(),
           id: last.id,
         })
       : null;

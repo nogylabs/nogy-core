@@ -8,6 +8,16 @@ export const SPRINT_ACTIVITY_LIST_SELECT = {
   createdAt: true,
   updatedAt: true,
   parentId: true,
+  startDate: true,
+  dueDate: true,
+  tags: true,
+  parent: {
+    select: {
+      id: true,
+      key: true,
+      summary: true,
+    },
+  },
   activityType: {
     select: {
       id: true,
@@ -61,6 +71,10 @@ export type SprintActivityListRow = {
   createdAt: Date;
   updatedAt: Date;
   parentId: string | null;
+  startDate: Date | null;
+  dueDate: Date | null;
+  tags: unknown;
+  parent: { id: string; key: string; summary: string } | null;
   activityType: {
     id: string;
     key: string;
@@ -104,6 +118,10 @@ export function activityToSprintDto(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     parentId: row.parentId,
+    startDate: row.startDate?.toISOString() ?? null,
+    dueDate: row.dueDate?.toISOString() ?? null,
+    parent: row.parent,
+    tags: row.tags,
     activityType: row.activityType,
     currentStatus: row.currentStatus,
     priorityOptionId: row.priorityOptionId,

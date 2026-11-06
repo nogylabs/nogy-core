@@ -18,6 +18,6 @@ export const activityRowSelect = {
   currentStatus: { select: { key: true, name: true, color: true, category: true } },
   reporter: { select: { id: true, email: true, fullName: true } },
   assignee: { select: { id: true, email: true, fullName: true } },
-  priorityOption: { select: { id: true, key: true, name: true, color: true } },
+  priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
 } as const;
 

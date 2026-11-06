@@ -11,6 +11,7 @@ export type SortBy =
   | 'startDate'
   | 'completedAt'
   | 'lastActivity'
+  | 'priority'
   | 'relevance';
 export type SortOrder = 'asc' | 'desc';
 export type DuePreset = 'today' | 'overdue';
@@ -70,6 +71,7 @@ export function parseSort(raw: unknown): { sortBy: SortBy; sortOrder: SortOrder 
     by === 'startDate' ||
     by === 'completedAt' ||
     by === 'lastActivity' ||
+    by === 'priority' ||
     by === 'relevance'
       ? (by as SortBy)
       : 'updatedAt';

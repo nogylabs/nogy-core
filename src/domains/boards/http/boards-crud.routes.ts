@@ -12,6 +12,10 @@ import {
   ensurePlaceholderKanbanColumnsIfEmpty,
 } from '../shared/board-default-kanban-columns.js';
 import {
+  BoardCardExtraFieldsError,
+  validateBoardCardExtraFieldsInput,
+} from '../shared/board-card-extra-fields.js';
+import {
   assertActivityTypeIdsInWorkspace,
   BoardDataSourceError,
   mergeConfigurationWithDataSource,
@@ -304,6 +308,9 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
           await assertActivityTypeIdsInWorkspace(board.workspaceId, ds.activityTypeIds);
         }
       }
+      if (patch.cardExtraFields !== undefined) {
+        validateBoardCardExtraFieldsInput(patch.cardExtraFields);
+      }
       updateData.configuration = mergeKanbanBoardConfiguration(board.configuration, patch);
     }
 
@@ -328,7 +335,7 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
 
     res.json(boardToApiJson(withColumns as BoardWithColumnsForApi));
   } catch (error: any) {
-    if (error instanceof BoardDataSourceError) {
+    if (error instanceof BoardDataSourceError || error instanceof BoardCardExtraFieldsError) {
       return res.status(error.statusCode).json({ error: error.message, code: error.code });
     }
     console.error('Update board error:', error);

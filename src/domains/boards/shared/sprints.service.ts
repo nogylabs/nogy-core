@@ -24,6 +24,7 @@ import {
   type SprintListPageQuery,
 } from './sprint-list-pagination.js';
 import { searchActivityIdsInWorkspace } from '../../search/services/activity-fts-engine.service.js';
+import { enrichActivitiesWithCardFields } from './board-card-extra-fields.js';
 import { resolveBoardDataSourceActivityWhere } from './board-data-source.js';
 
 export class SprintServiceError extends Error {
@@ -186,9 +187,14 @@ async function assertNotInOtherOpenSprint(
   }
 }
 
-async function enrichActivities(rows: SprintActivityListRow[]) {
+async function enrichActivities(
+  rows: SprintActivityListRow[],
+  boardConfiguration?: unknown,
+) {
   const points = await getStoryPointsForActivities(rows.map((r) => r.id));
-  return rows.map((r) => activityToSprintDto(r, points.get(r.id) ?? 0));
+  const dtos = rows.map((r) => activityToSprintDto(r, points.get(r.id) ?? 0));
+  if (boardConfiguration === undefined) return dtos;
+  return enrichActivitiesWithCardFields(dtos, boardConfiguration);
 }
 
 const BACKLOG_ORDER_BY = [
@@ -278,7 +284,7 @@ export async function listBacklogActivitiesPage(
     }),
   ]);
 
-  const items = await enrichActivities(rows as SprintActivityListRow[]);
+  const items = await enrichActivities(rows as SprintActivityListRow[], board.configuration);
   return buildPaginatedListResult(items, total, query.limit, query.offset);
 }
 
@@ -468,7 +474,7 @@ async function listSprintActivityDtos(
 
   const points = await getStoryPointsForActivities(memberships.map((m) => m.activityId));
 
-  return memberships.map((m) => {
+  const base = memberships.map((m) => {
     const row = m.activity as SprintActivityListRow;
     const livePoints = points.get(row.id) ?? 0;
     const dto = activityToSprintDto(row, livePoints, {
@@ -481,6 +487,10 @@ async function listSprintActivityDtos(
       m.completedAt?.toISOString() ?? dto.completedAt ?? null;
     return { ...dto, doneInSprint, completedAt };
   });
+
+  // Historical metrics keep full membership visibility; skip card-field enrich when includeRemoved.
+  if (options.includeRemovedMemberships) return base;
+  return enrichActivitiesWithCardFields(base, sprint.board.configuration);
 }
 
 export async function listSprintActivities(
@@ -527,7 +537,7 @@ export async function listSprintActivitiesPage(
   ]);
 
   const points = await getStoryPointsForActivities(memberships.map((m) => m.activityId));
-  const items = memberships.map((m) => {
+  const dtos = memberships.map((m) => {
     const row = m.activity as SprintActivityListRow;
     const livePoints = points.get(row.id) ?? 0;
     return activityToSprintDto(row, livePoints, {
@@ -536,6 +546,7 @@ export async function listSprintActivitiesPage(
       storyPointsSnapshot: m.storyPointsSnapshot,
     });
   });
+  const items = await enrichActivitiesWithCardFields(dtos, sprint.board.configuration);
 
   return buildPaginatedListResult(items, total, query.limit, query.offset);
 }

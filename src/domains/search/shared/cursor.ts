@@ -58,6 +58,13 @@ export function cursorWhere(sortBy: SortBy, sortOrder: SortOrder, cursor: Cursor
       return compound((cmp: string, value: string) => ({ completedAt: { [cmp]: new Date(value) } }));
     case 'lastActivity':
       return compound((cmp: string, value: string) => ({ lastActivityAt: { [cmp]: new Date(value) } }));
+    case 'priority': {
+      const weight = Number(v);
+      if (!Number.isFinite(weight)) return null;
+      return compound((_cmp: string, value: string) => ({
+        priorityOption: { weight: { [_cmp]: Number(value) } },
+      }));
+    }
     default:
       return null;
   }

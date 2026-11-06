@@ -123,6 +123,9 @@ export function buildActivitySearchOrderBy(sortBy: SortBy, sortOrder: SortOrder)
       return [{ completedAt: ord }, { id: ord }];
     case 'lastActivity':
       return [{ lastActivityAt: ord }, { id: ord }];
+    case 'priority':
+      // PriorityOption.weight: higher = more urgent (NG-744 / NGB-094).
+      return [{ priorityOption: { weight: ord } }, { id: ord }];
     default:
       return [{ updatedAt: ord }, { id: ord }];
   }
