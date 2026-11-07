@@ -10,6 +10,7 @@ import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.
 import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-scheme.service.js';
 import { getActivitySprintFieldContext } from '../services/activity-sprint-field.service.js';
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
+import { activityTextQWhereForWorkspace } from '../../search/services/activity-fts-engine.service.js';
 
 const router = Router();
 
@@ -327,17 +328,6 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
     const parentLevel = childLevel + 1;
     const allowedParentTypeIds = assignments.filter((a) => a.schemeLevel.level === parentLevel).map((a) => a.typeId);
 
-    const textFilter =
-      q.length > 0
-        ? {
-            OR: [
-              { key: { startsWith: q, mode: 'insensitive' as const } },
-              { key: { contains: q, mode: 'insensitive' as const } },
-              { summary: { contains: q, mode: 'insensitive' as const } },
-            ],
-          }
-        : {};
-
     const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
 
     if (allowedParentTypeIds.length === 0) {
@@ -362,11 +352,12 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
             });
             const crossTypeIds = portfolioTypeRows.map((t) => t.typeId);
             if (crossTypeIds.length) {
+              const crossText = await activityTextQWhereForWorkspace(bridge.portfolioId, q);
               const crossItems = await prisma.activity.findMany({
                 where: {
                   workspaceId: bridge.portfolioId,
                   activityTypeId: { in: crossTypeIds },
-                  ...textFilter,
+                  ...(crossText || {}),
                 },
                 select: {
                   id: true,
@@ -388,10 +379,11 @@ router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
       return res.json({ items: [] });
     }
 
+    const textFilter = await activityTextQWhereForWorkspace(activity.workspaceId, q);
     const baseWhere: any = {
       workspaceId: activity.workspaceId,
       activityTypeId: { in: allowedParentTypeIds },
-      ...textFilter,
+      ...(textFilter || {}),
     };
 
     const relevant = await prisma.activity.findMany({

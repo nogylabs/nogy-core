@@ -1,14 +1,14 @@
 import prisma from '../../../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../../../platform/authz/workspace-authz.service.js';
+import {
+  MATCH_IDS_DEFAULT_LIMIT,
+  MIN_TEXT_QUERY_LEN,
+  searchActivityIds,
+} from '../../../search/services/activity-fts-engine.service.js';
 
 /**
- * NG-724-P9-B — generic, query-driven activity search for the MCP surface.
- *
- * This is the runtime-facing counterpart of the UI `/api/activities/query`
- * endpoint, but returns LEAN API DTOs (keys + ids only — no colors/icons/display
- * objects) and includes `description` so agent runtimes never need an N+1
- * `getActivity` fan-out. Permission scope is the PAT actor's discoverable
- * workspaces, exactly like the UI search.
+ * NG-724-P9-B / NG-746 PR1 — MCP activity search.
+ * Text `q` (≥2) uses Activity FTS engine (same membership as UI/Home/boards).
  */
 
 const ALLOWED_FIELDS = [
@@ -87,7 +87,7 @@ function cleanStringArray(input?: string[]): string[] {
 
 function selectFields(params: ActivitySearchParams): AllowedField[] | null {
   const requested = cleanStringArray(params.fields);
-  if (requested.length === 0) return null; // null = all lean fields
+  if (requested.length === 0) return null;
   return requested.filter((f): f is AllowedField =>
     (ALLOWED_FIELDS as readonly string[]).includes(f),
   );
@@ -126,20 +126,41 @@ export async function mcpSearchActivities(params: ActivitySearchParams): Promise
     updatedAt.lte = new Date(params.updatedBefore);
   }
 
+  let ftsIds: string[] | null = null;
+  let ftsTotalHint: number | null = null;
+  if (q.length >= MIN_TEXT_QUERY_LEN) {
+    const fts = await searchActivityIds({
+      workspaceIds: effectiveWorkspaceIds,
+      q,
+      assigneeIds: assigneeIds.length ? assigneeIds : undefined,
+      reporterIds: reporterIds.length ? reporterIds : undefined,
+      typeKeys: typeKeys.length ? typeKeys : undefined,
+      statusKeys: statusKeys.length ? statusKeys : undefined,
+      skip: 0,
+      take: MATCH_IDS_DEFAULT_LIMIT,
+    });
+    ftsIds = fts.ids;
+    ftsTotalHint = fts.totalCount;
+    if (ftsIds.length === 0) {
+      return { items: [], nextCursor: null, totalCount: 0, pageSize };
+    }
+  }
+
   const whereBase: any = {
     workspaceId: { in: effectiveWorkspaceIds },
+    archivedAt: null,
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
     ...(parentIds.length > 0 ? { parentId: { in: parentIds } } : {}),
     ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
     ...(statusKeys.length > 0 ? { currentStatus: { key: { in: statusKeys } } } : {}),
     ...(Object.keys(updatedAt).length > 0 ? { updatedAt } : {}),
-    ...(q
+    ...(ftsIds ? { id: { in: ftsIds } } : {}),
+    ...(!ftsIds && q
       ? {
           OR: [
+            { key: { startsWith: q, mode: 'insensitive' } },
             { key: { contains: q, mode: 'insensitive' } },
-            { summary: { contains: q, mode: 'insensitive' } },
-            { description: { contains: q, mode: 'insensitive' } },
           ],
         }
       : {}),
@@ -160,7 +181,9 @@ export async function mcpSearchActivities(params: ActivitySearchParams): Promise
   }
 
   const [totalCount, rows] = await Promise.all([
-    prisma.activity.count({ where: whereBase }),
+    ftsTotalHint != null && !parentIds.length && !Object.keys(updatedAt).length
+      ? Promise.resolve(ftsTotalHint)
+      : prisma.activity.count({ where: whereBase }),
     prisma.activity.findMany({
       where,
       select: {

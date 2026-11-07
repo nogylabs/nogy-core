@@ -9,6 +9,11 @@ import {
 } from '../../identity/user-avatar-enrichment.service.js';
 import { parseCsv } from '../../search/shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
+import {
+  MATCH_IDS_DEFAULT_LIMIT,
+  MIN_TEXT_QUERY_LEN,
+  searchActivityIds,
+} from '../../search/services/activity-fts-engine.service.js';
 
 const router = Router();
 
@@ -191,18 +196,38 @@ router.get('/query', authenticateToken, async (req, res) => {
       return res.json({ items: [], nextCursor: null, pageSize, totalCount: 0 });
     }
 
+    // NG-746 PR1: text q via Activity FTS (same membership as /api/search).
+    let ftsIdFilter: { id: { in: string[] } } | undefined;
+    if (q.length >= MIN_TEXT_QUERY_LEN) {
+      const { ids } = await searchActivityIds({
+        workspaceIds: effectiveWorkspaceIds,
+        q,
+        assigneeIds: assigneeIds.length ? assigneeIds : undefined,
+        reporterIds: reporterIds.length ? reporterIds : undefined,
+        typeKeys: typeKeys.length ? typeKeys : undefined,
+        statusKeys: statusKeys.length ? statusKeys : undefined,
+        skip: 0,
+        take: MATCH_IDS_DEFAULT_LIMIT,
+      });
+      if (ids.length === 0) {
+        return res.json({ items: [], nextCursor: null, pageSize, totalCount: 0 });
+      }
+      ftsIdFilter = { id: { in: ids } };
+    }
+
     const whereBase: any = {
       workspaceId: { in: effectiveWorkspaceIds },
+      archivedAt: null,
       ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
       ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
       ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
       ...(statusKeys.length > 0 ? { currentStatus: { key: { in: statusKeys } } } : {}),
-      ...(q
+      ...(ftsIdFilter || {}),
+      ...(!ftsIdFilter && q
         ? {
             OR: [
+              { key: { startsWith: q, mode: 'insensitive' } },
               { key: { contains: q, mode: 'insensitive' } },
-              { summary: { contains: q, mode: 'insensitive' } },
-              { description: { contains: q, mode: 'insensitive' } },
             ],
           }
         : {}),
