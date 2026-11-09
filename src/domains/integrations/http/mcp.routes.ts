@@ -92,7 +92,8 @@ router.get('/search', authenticateToken, async (req, res) => {
         entityId: h.pageId,
         title: h.title,
         summary: h.snippet ?? '',
-        urlPath: `/workspaces/${h.workspace.id}/wiki/pages/${h.pageId}`,
+        // Canonical UI path (NG-749-P0 / NGB-099) — not /wiki/pages/ (REST API shape)
+        urlPath: `/workspaces/${h.workspace.id}/wiki/${h.pageId}`,
       })),
     ]
       .map((h) => ({ ...h, summary: stripPlainTextForSearch(h.summary || '').slice(0, 800) }))
