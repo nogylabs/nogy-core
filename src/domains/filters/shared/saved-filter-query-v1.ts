@@ -17,6 +17,8 @@ export type SavedFilterQueryV1 = {
   moreFields?: string[];
   /** NG-741 / NG-740 — custom field filters map fieldId → option/user ids */
   fieldFilters?: Record<string, string[]>;
+  /** NG-755 — Configure columns labels restored via `cols` URL param */
+  visibleColumns?: string[];
   sort?: { field?: string; direction?: string };
   pageSize?: number;
 };
@@ -78,6 +80,10 @@ export function canonicalUrlFromQueryJson(query: SavedFilterQueryV1): string {
   if (query.openOnly === true) params.set('openOnly', 'true');
   params.set('sort', `${sortField}:${sortDirection}`);
   params.set('pageSize', String(pageSize));
+  const cols = Array.isArray(query.visibleColumns)
+    ? query.visibleColumns.map((c) => String(c).trim()).filter(Boolean)
+    : [];
+  if (cols.length) params.set('cols', cols.join('|'));
 
   const qs = params.toString();
   return qs ? `/home/search?${qs}` : '/home/search';

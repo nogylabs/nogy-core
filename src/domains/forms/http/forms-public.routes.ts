@@ -55,7 +55,7 @@ router.get('/:code', optionalAuth, async (req: any, res) => {
     status: form.status,
     configVersion: form.configVersion,
     requiresAuth: false,
-    privacyRequired: form.access === 'PUBLIC',
+    privacyRequired: false,
     allowRegistration: form.access === 'PUBLIC' && form.allowRegistration,
     thirdPartySharing:
       form.access === 'PUBLIC' &&

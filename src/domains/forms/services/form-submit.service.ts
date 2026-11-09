@@ -105,10 +105,6 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
       if (form.configVersion !== input.configVersion) {
         throw new FormSubmitError(409, 'This form changed. Refresh and try again.');
       }
-      if (form.access === 'PUBLIC' && input.privacyAccepted !== true) {
-        throw new FormSubmitError(400, 'Privacy acceptance is required');
-      }
-
       const existing = await tx.activityFormSubmission.findUnique({
         where: { formId_idempotencyKey: { formId: form.id, idempotencyKey: input.idempotencyKey } },
         select: { id: true },
@@ -192,17 +188,15 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         'Form submission metadata',
         `External Email: ${email}`,
       ];
-      if (form.access === 'PUBLIC') descriptionLines.push('Privacy Policy: Accepted');
-      const sharingConfigured =
-        form.access === 'PUBLIC' &&
-        form.thirdPartySharingEnabled === true &&
-        Boolean(form.thirdPartySharingParties?.trim()) &&
-        Boolean(form.thirdPartySharingPurpose?.trim());
-      const sharingAccepted = sharingConfigured && input.thirdPartySharingAccepted === true;
-      if (sharingConfigured) {
+      const sharingAccepted = form.access === 'PUBLIC' && input.thirdPartySharingAccepted === true;
+      if (form.access === 'PUBLIC') {
+        const parties = form.thirdPartySharingParties?.trim();
+        const purpose = form.thirdPartySharingPurpose?.trim();
         descriptionLines.push(
           sharingAccepted
-            ? `Third-party sharing consent: Accepted (${form.thirdPartySharingParties!.trim()}; ${form.thirdPartySharingPurpose!.trim()})`
+            ? parties && purpose
+              ? `Third-party sharing consent: Accepted (${parties}; ${purpose})`
+              : 'Third-party sharing consent: Accepted'
             : 'Third-party sharing consent: Not accepted',
         );
       }
@@ -245,7 +239,7 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         customFields,
         formCode: form.code,
         externalEmail: email,
-        privacyAcceptedAt: form.access === 'PUBLIC' ? new Date() : null,
+        privacyAcceptedAt: null,
         thirdPartySharingAcceptedAt: sharingAccepted ? new Date() : null,
       });
 
