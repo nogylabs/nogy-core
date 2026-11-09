@@ -5,6 +5,7 @@ import {
   enrichActivityListRows,
   loadAvatarMetaByUserIds,
 } from '../../identity/user-avatar-enrichment.service.js';
+import { enrichActivitiesWithCardFields } from './board-card-extra-fields.js';
 import { BoardDataSourceError, resolveBoardDataSourceActivityWhere } from './board-data-source.js';
 import { SPRINT_ACTIVITY_LIST_SELECT } from './sprint-activity-select.js';
 
@@ -86,6 +87,7 @@ export async function listBoardActivitiesPage(args: {
   ]);
 
   const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(rows));
-  const items = enrichActivityListRows(rows, avatarMap);
+  const enriched = enrichActivityListRows(rows, avatarMap);
+  const items = await enrichActivitiesWithCardFields(enriched, board.configuration);
   return { items, activities: items, total, limit: take, offset: skip };
 }

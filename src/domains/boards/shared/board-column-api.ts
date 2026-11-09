@@ -1,5 +1,6 @@
 import type { Board, BoardColumn, BoardColumnStatusMapping } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { parseBoardCardExtraFields } from './board-card-extra-fields.js';
 import { parseBoardDataSource } from './board-data-source.js';
 import { isDefaultAssigneeFilterCurrentUser } from './kanban-board-configuration.js';
 
@@ -43,6 +44,7 @@ export function boardToApiJson(board: BoardWithColumnsForApi) {
     configuration: board.configuration,
     defaultAssigneeFilterCurrentUser: isDefaultAssigneeFilterCurrentUser(board.configuration),
     dataSource: parseBoardDataSource(board.configuration),
+    cardExtraFields: parseBoardCardExtraFields(board.configuration),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
     columns: cols.map(columnToApiJson),

@@ -21,7 +21,7 @@ Local Docker and env vars: **`nogira-handbook/.env.example`** + `./scripts/cicd-
 #### Database / Prisma (NG-508)
 
 - **One** `PrismaClient` per process via `src/platform/persistence/prisma.ts` (lazy singleton).
-- Hosted pool caps: Ansible composes `DATABASE_URL` with `connection_limit`, `pool_timeout`, `application_name` per role (core **5**, worker **2**).
+- Hosted pool caps: Ansible composes `DATABASE_URL` with `connection_limit`, `pool_timeout`, `application_name` per role (core **15**, worker **2**, `pool_timeout` **10**).
 - Local handbook stack: `NOGIRA_DATABASE_URL` + `NOGIRA_DATABASE_URL_ARGS_CORE` / `_WORKER` in `nogira-handbook/.env.example` (compose builds `DATABASE_URL` like hosted Ansible).
 - **Query logging:** off by default. Enable with `PRISMA_LOG_QUERY=1` or local CI/CD `./scripts/cicd-pipeline-local.sh --log`.
 - Pool URL helper: `src/platform/persistence/database-url.ts` (`appendPrismaPoolParams`).

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { FTS_TEXT_CONFIG } from '../shared/search-fts-config.js';
+import { buildPrefixTsQueryInput } from '../shared/build-prefix-tsquery.js';
 import {
   encodeKnowledgeCursor,
   ilikeContainsPattern,
@@ -60,6 +61,15 @@ function orderSql(sortBy: KnowledgeSortBy, sortOrder: KnowledgeSortOrder) {
 
 function textMatch(q: string) {
   if (!q) return Prisma.empty;
+  // NG-746 PR2: prefix tsquery on indexed wiki fields (+ title ILIKE).
+  const prefixQ = buildPrefixTsQueryInput(q);
+  if (prefixQ) {
+    return Prisma.sql`AND (
+      ${vectorExpr} @@ plainto_tsquery(${FTS_TEXT_CONFIG}::regconfig, ${q})
+      OR ${vectorExpr} @@ to_tsquery(${FTS_TEXT_CONFIG}::regconfig, ${prefixQ})
+      OR wp."title" ILIKE ${ilikeContainsPattern(q)} ESCAPE '\\'
+    )`;
+  }
   return Prisma.sql`AND (
     ${vectorExpr} @@ plainto_tsquery(${FTS_TEXT_CONFIG}::regconfig, ${q})
     OR wp."title" ILIKE ${ilikeContainsPattern(q)} ESCAPE '\\'

@@ -34,6 +34,11 @@ function keysetWhere(
   };
 }
 
+/**
+ * NG-746 Q746.1 A — Whiteboard text matching stays Prisma `contains` (temporary exception).
+ * Shares the knowledge search HTTP contract (workspace scope, cursor, pageSize) with wiki/activity feeds.
+ * Do not invent a parallel whiteboard FTS path here until a dedicated plan replaces this adapter.
+ */
 export async function runWhiteboardSearchQuery(args: {
   workspaceIds: string[];
   q: string;
@@ -44,6 +49,7 @@ export async function runWhiteboardSearchQuery(args: {
 }): Promise<{ items: WhiteboardSearchFeedItem[]; totalCount: number; nextCursor: string | null }> {
   if (args.workspaceIds.length === 0) return { items: [], totalCount: 0, nextCursor: null };
 
+  // Temporary matcher exception (not Activity/Wiki FTS).
   const text: Prisma.WhiteboardWhereInput | undefined = args.q
     ? {
         OR: [

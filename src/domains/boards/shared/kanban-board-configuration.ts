@@ -5,6 +5,12 @@ import {
   validateBoardDataSourceInput,
   type BoardDataSourceV1,
 } from './board-data-source.js';
+import {
+  mergeConfigurationWithCardExtraFields,
+  parseBoardCardExtraFields,
+  validateBoardCardExtraFieldsInput,
+  type BoardCardExtraFieldsV1,
+} from './board-card-extra-fields.js';
 
 /** Kanban-specific keys in `Board.configuration` (NG-115 Ph5). */
 export const KANBAN_CONFIG_DEFAULT_ASSIGNEE_FILTER = 'defaultAssigneeFilterCurrentUser';
@@ -12,6 +18,7 @@ export const KANBAN_CONFIG_DEFAULT_ASSIGNEE_FILTER = 'defaultAssigneeFilterCurre
 export type KanbanBoardConfiguration = {
   defaultAssigneeFilterCurrentUser?: boolean;
   dataSource?: BoardDataSourceV1 | Record<string, unknown>;
+  cardExtraFields?: BoardCardExtraFieldsV1 | Record<string, unknown>;
 };
 
 export function parseKanbanBoardConfiguration(raw: unknown): KanbanBoardConfiguration {
@@ -22,6 +29,7 @@ export function parseKanbanBoardConfiguration(raw: unknown): KanbanBoardConfigur
   return {
     defaultAssigneeFilterCurrentUser: record[KANBAN_CONFIG_DEFAULT_ASSIGNEE_FILTER] === true,
     dataSource: parseBoardDataSource(raw),
+    cardExtraFields: parseBoardCardExtraFields(raw),
   };
 }
 
@@ -43,6 +51,11 @@ export function mergeKanbanBoardConfiguration(
   if (patch.dataSource !== undefined) {
     const validated = validateBoardDataSourceInput(patch.dataSource);
     out = mergeConfigurationWithDataSource(out, validated) as Record<string, unknown>;
+  }
+
+  if (patch.cardExtraFields !== undefined) {
+    const validated = validateBoardCardExtraFieldsInput(patch.cardExtraFields);
+    out = mergeConfigurationWithCardExtraFields(out, validated) as Record<string, unknown>;
   }
 
   return out as Prisma.InputJsonValue;

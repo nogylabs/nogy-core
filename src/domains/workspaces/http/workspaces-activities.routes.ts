@@ -10,6 +10,7 @@ import {
   runWorkspaceActivityListSearch,
   orderRowsByIds,
   MIN_TEXT_QUERY_LEN,
+  activityTextQWhereForWorkspace,
 } from '../../search/services/activity-fts-engine.service.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../../search/shared/resolve-viewer-user-filter-ids.js';
 import { activitiesToCsv, normalizeExportIds } from '../../search/shared/export-csv.js';
@@ -862,17 +863,6 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
       .filter((a) => a.schemeLevel.level === parentLevel)
       .map((a) => a.typeId);
 
-    const textFilter =
-      q.length > 0
-        ? {
-            OR: [
-              { key: { startsWith: q, mode: 'insensitive' as const } },
-              { key: { contains: q, mode: 'insensitive' as const } },
-              { summary: { contains: q, mode: 'insensitive' as const } },
-            ],
-          }
-        : {};
-
     const take = Number.isFinite(limit) ? Math.max(1, Math.min(20, limit)) : 8;
 
     const activitySelect = {
@@ -901,11 +891,12 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
           });
           const crossTypeIds = portfolioTypeRows.map((t) => t.typeId);
           if (crossTypeIds.length) {
+            const crossText = await activityTextQWhereForWorkspace(bridge.portfolioId, q);
             const crossItems = await prisma.activity.findMany({
               where: {
                 workspaceId: bridge.portfolioId,
                 activityTypeId: { in: crossTypeIds },
-                ...textFilter,
+                ...(crossText || {}),
               },
               select: activitySelect,
               orderBy: { updatedAt: 'desc' },
@@ -930,11 +921,12 @@ router.get('/:id/parent-candidates', async (req: any, res) => {
 
     if (allowedParentTypeIds.length === 0) return res.json({ items: [] });
 
+    const textFilter = await activityTextQWhereForWorkspace(workspaceId, q);
     const baseWhere: any = {
       workspaceId,
       activityTypeId: { in: allowedParentTypeIds },
       archivedAt: null,
-      ...textFilter,
+      ...(textFilter || {}),
     };
 
     const relevant = await prisma.activity.findMany({

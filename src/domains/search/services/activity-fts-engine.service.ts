@@ -95,4 +95,30 @@ export async function runWorkspaceActivityListSearch(
   });
 }
 
+/**
+ * NG-746 PR1 — Prisma where fragment for Activity text `q` via FTS (intersect with other filters).
+ * Short q (below MIN_TEXT_QUERY_LEN): key-only ILIKE (no summary contains).
+ */
+export async function activityTextQWhereForWorkspace(
+  workspaceId: string,
+  q: string,
+): Promise<{ id: { in: string[] } } | { OR: Array<Record<string, unknown>> } | undefined> {
+  const trimmed = q.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length < MIN_TEXT_QUERY_LEN) {
+    return {
+      OR: [
+        { key: { startsWith: trimmed, mode: 'insensitive' } },
+        { key: { contains: trimmed, mode: 'insensitive' } },
+      ],
+    };
+  }
+  const ids = await searchActivityIdsInWorkspace({
+    workspaceId,
+    q: trimmed,
+    limit: MATCH_IDS_DEFAULT_LIMIT,
+  });
+  return { id: { in: ids } };
+}
+
 export { orderRowsByIds };

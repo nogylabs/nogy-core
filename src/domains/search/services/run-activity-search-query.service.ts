@@ -4,7 +4,11 @@ import { activityRowSelect } from '../shared/activity-row-select.js';
 import type { DuePreset, SortBy, SortOrder } from '../shared/query-params.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
 import type { CustomFieldFilter } from '../shared/field-filters.js';
-import { searchActivityIds, MIN_TEXT_QUERY_LEN } from './activity-fts-engine.service.js';
+import {
+  searchActivityIds,
+  MIN_TEXT_QUERY_LEN,
+  MATCH_IDS_DEFAULT_LIMIT,
+} from './activity-fts-engine.service.js';
 import { cursorWhere, encodeCursor, type CursorValue } from '../shared/cursor.js';
 
 export type RunActivitySearchQueryArgs = {
@@ -41,12 +45,26 @@ function activityRecencyIso(row: {
   return stamp instanceof Date ? stamp.toISOString() : new Date(stamp).toISOString();
 }
 
+function cursorValueForSort(sortBy: SortBy, last: any): string {
+  if (sortBy === 'lastActivity') return activityRecencyIso(last);
+  if (sortBy === 'updatedAt') return last.updatedAt.toISOString();
+  if (sortBy === 'key') return last.key;
+  if (sortBy === 'summary') return last.summary;
+  if (sortBy === 'priority') return String(last.priorityOption?.weight ?? -1);
+  return last.updatedAt.toISOString();
+}
+
+/**
+ * NG-746 PR1: text membership always via Activity FTS when q ≥ 2.
+ * Sort only changes order/pagination — never the matcher (no lastActivity bypass).
+ */
 export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
-  const useFts = args.q.trim().length >= MIN_TEXT_QUERY_LEN && args.sortBy !== 'lastActivity';
+  const q = args.q.trim();
+  const useFts = q.length >= MIN_TEXT_QUERY_LEN;
   const relevanceSkip =
     args.cursor?.sortBy === 'relevance' ? Math.max(0, parseInt(args.cursor.value, 10) || 0) : 0;
 
-  if (useFts) {
+  if (useFts && args.sortBy === 'relevance') {
     const { ids, totalCount } = await searchActivityIds({
       workspaceIds: args.effectiveWorkspaceIds,
       q: args.q,
@@ -105,6 +123,66 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
     return { items, totalCount, nextCursor };
   }
 
+  if (useFts) {
+    // FTS membership + Prisma sort/cursor (e.g. lastActivity, updatedAt).
+    const { ids, totalCount } = await searchActivityIds({
+      workspaceIds: args.effectiveWorkspaceIds,
+      q: args.q,
+      assigneeIds: args.assigneeIds,
+      reporterIds: args.reporterIds,
+      typeKeys: args.typeKeys,
+      statusKeys: args.statusKeys,
+      skip: 0,
+      take: MATCH_IDS_DEFAULT_LIMIT,
+    });
+
+    if (ids.length === 0) {
+      return { items: [], totalCount: 0, nextCursor: null as string | null };
+    }
+
+    const extraWhere = buildActivitySearchWhere({
+      effectiveWorkspaceIds: args.effectiveWorkspaceIds,
+      q: '',
+      assigneeIds: args.assigneeIds,
+      reporterIds: args.reporterIds,
+      typeKeys: args.typeKeys,
+      statusKeys: args.statusKeys,
+      statusCategories: args.statusCategories,
+      duePreset: args.duePreset,
+      openOnly: args.openOnly,
+      priorityIds: args.priorityIds,
+      labels: args.labels,
+      customFieldFilters: args.customFieldFilters,
+      instanceTimezone: args.instanceTimezone,
+    });
+
+    const where: any = { AND: [extraWhere, { id: { in: ids } }] };
+    const cursorClause = args.cursor ? cursorWhere(args.sortBy, args.sortOrder, args.cursor) : null;
+    if (cursorClause) where.AND.push(cursorClause);
+
+    const orderBy = buildActivitySearchOrderBy(args.sortBy, args.sortOrder);
+    const rows = (await prisma.activity.findMany({
+      where,
+      select: activityRowSelect as any,
+      orderBy,
+      take: args.pageSize + 1,
+    })) as any[];
+
+    const hasMore = rows.length > args.pageSize;
+    const items = hasMore ? rows.slice(0, args.pageSize) : rows;
+    const last = items[items.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? encodeCursor({
+            sortBy: args.sortBy,
+            value: cursorValueForSort(args.sortBy, last),
+            id: last.id,
+          })
+        : null;
+
+    return { items, totalCount, nextCursor };
+  }
+
   const whereBase = buildActivitySearchWhere({
     effectiveWorkspaceIds: args.effectiveWorkspaceIds,
     q: args.q,
@@ -145,16 +223,7 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
     hasMore && last
       ? encodeCursor({
           sortBy: args.sortBy,
-          value:
-            args.sortBy === 'lastActivity'
-              ? activityRecencyIso(last)
-              : args.sortBy === 'updatedAt'
-                ? last.updatedAt.toISOString()
-                : args.sortBy === 'key'
-                  ? last.key
-                  : args.sortBy === 'summary'
-                    ? last.summary
-                    : last.updatedAt.toISOString(),
+          value: cursorValueForSort(args.sortBy, last),
           id: last.id,
         })
       : null;
