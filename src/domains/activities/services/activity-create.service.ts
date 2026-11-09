@@ -51,6 +51,7 @@ export type CreateActivityRecordInput = {
   formCode?: string | null;
   externalEmail?: string | null;
   privacyAcceptedAt?: Date | null;
+  thirdPartySharingAcceptedAt?: Date | null;
   actorUserId: string;
   customFields?: ActivityCustomFieldInput[];
 };
@@ -100,6 +101,7 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
       formCode: input.formCode ?? undefined,
       externalEmail: input.externalEmail ?? undefined,
       privacyAcceptedAt: input.privacyAcceptedAt ?? undefined,
+      thirdPartySharingAcceptedAt: input.thirdPartySharingAcceptedAt ?? undefined,
     },
     include: activityCreateInclude,
   });

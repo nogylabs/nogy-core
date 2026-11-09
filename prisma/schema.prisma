@@ -824,6 +824,8 @@ model Activity {
   formCode                 String?
   externalEmail            String?
   privacyAcceptedAt        DateTime?
+  /// NG-754 — set only when submitter opted into configured third-party sharing.
+  thirdPartySharingAcceptedAt DateTime?
   formSubmissions          ActivityFormSubmission[]
   formEmailGuards          ActivityFormSubmissionEmailGuard[]
 
@@ -866,6 +868,10 @@ model ActivityForm {
   defaultCreatorUserId   String?
   allowRepeatSubmissions Boolean                            @default(true)
   allowRegistration      Boolean                            @default(false)
+  /// NG-754 — when true on a Public form, show optional unchecked third-party sharing consent.
+  thirdPartySharingEnabled Boolean                          @default(false)
+  thirdPartySharingParties String?                          @db.Text
+  thirdPartySharingPurpose String?                          @db.Text
   successMessage         String?
   unavailableMessage     String?                            @db.Text
   confirmationBody       String?                            @db.Text

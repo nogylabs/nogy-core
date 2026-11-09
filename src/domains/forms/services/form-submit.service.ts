@@ -34,6 +34,7 @@ type SubmitInput = {
   summary: string;
   externalEmail?: string;
   privacyAccepted?: boolean;
+  thirdPartySharingAccepted?: boolean;
   registerAccount?: boolean;
   values?: Record<string, unknown>;
   submitter: Submitter;
@@ -192,6 +193,19 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         `External Email: ${email}`,
       ];
       if (form.access === 'PUBLIC') descriptionLines.push('Privacy Policy: Accepted');
+      const sharingConfigured =
+        form.access === 'PUBLIC' &&
+        form.thirdPartySharingEnabled === true &&
+        Boolean(form.thirdPartySharingParties?.trim()) &&
+        Boolean(form.thirdPartySharingPurpose?.trim());
+      const sharingAccepted = sharingConfigured && input.thirdPartySharingAccepted === true;
+      if (sharingConfigured) {
+        descriptionLines.push(
+          sharingAccepted
+            ? `Third-party sharing consent: Accepted (${form.thirdPartySharingParties!.trim()}; ${form.thirdPartySharingPurpose!.trim()})`
+            : 'Third-party sharing consent: Not accepted',
+        );
+      }
       const description = descriptionLines.join('\n');
 
       const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
@@ -232,6 +246,7 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         formCode: form.code,
         externalEmail: email,
         privacyAcceptedAt: form.access === 'PUBLIC' ? new Date() : null,
+        thirdPartySharingAcceptedAt: sharingAccepted ? new Date() : null,
       });
 
       await tx.activityFormSubmission.create({
