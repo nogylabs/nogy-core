@@ -14,6 +14,9 @@ type PublishForm = {
   workspaceId: string;
   activityTypeId: string;
   defaultCreatorUserId: string | null;
+  thirdPartySharingEnabled?: boolean;
+  thirdPartySharingParties?: string | null;
+  thirdPartySharingPurpose?: string | null;
   fields: Array<{
     fieldId: string;
     required: boolean;
@@ -29,6 +32,13 @@ export async function assertPublishable(
   if (!form.name.trim()) throw new FormPublishError('Form name is required');
   const keys = new Set(form.fields.map((row) => row.field.key));
   if (!keys.has('SUMMARY')) throw new FormPublishError('Summary is required');
+  if (
+    form.access === 'PUBLIC' &&
+    form.thirdPartySharingEnabled &&
+    (!form.thirdPartySharingParties?.trim() || !form.thirdPartySharingPurpose?.trim())
+  ) {
+    throw new FormPublishError('Third-party sharing requires parties and purpose');
+  }
   try {
     await assertFormDependencies(tx, form);
   } catch (error) {

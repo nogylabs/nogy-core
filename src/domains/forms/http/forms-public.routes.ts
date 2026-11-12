@@ -55,8 +55,18 @@ router.get('/:code', optionalAuth, async (req: any, res) => {
     status: form.status,
     configVersion: form.configVersion,
     requiresAuth: false,
-    privacyRequired: form.access === 'PUBLIC',
+    privacyRequired: false,
     allowRegistration: form.access === 'PUBLIC' && form.allowRegistration,
+    thirdPartySharing:
+      form.access === 'PUBLIC' &&
+      form.thirdPartySharingEnabled &&
+      Boolean(form.thirdPartySharingParties?.trim()) &&
+      Boolean(form.thirdPartySharingPurpose?.trim())
+        ? {
+            parties: form.thirdPartySharingParties!.trim(),
+            purpose: form.thirdPartySharingPurpose!.trim(),
+          }
+        : null,
     successMessage: form.successMessage,
     viewerEmail: req.user?.email ?? null,
     fields: form.fields.map((row) => ({
@@ -101,6 +111,7 @@ router.post('/:code/submissions', optionalAuth, async (req: any, res) => {
       summary: String(req.body?.summary || ''),
       externalEmail: typeof req.body?.externalEmail === 'string' ? req.body.externalEmail : undefined,
       privacyAccepted: req.body?.privacyAccepted === true,
+      thirdPartySharingAccepted: req.body?.thirdPartySharingAccepted === true,
       registerAccount: req.body?.registerAccount === true,
       values: req.body?.values && typeof req.body.values === 'object' ? req.body.values : {},
       submitter: req.user

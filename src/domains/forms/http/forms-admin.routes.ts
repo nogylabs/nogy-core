@@ -188,6 +188,20 @@ router.put('/:id', async (req: any, res) => {
       }
       activityTypeId = type.id;
     }
+    const access = body.access === 'PUBLIC' ? 'PUBLIC' : 'INTERNAL';
+    const thirdPartySharingEnabled = access === 'PUBLIC' && Boolean(body.thirdPartySharingEnabled);
+    const thirdPartySharingParties = thirdPartySharingEnabled
+      ? String(body.thirdPartySharingParties ?? '').trim() || null
+      : null;
+    const thirdPartySharingPurpose = thirdPartySharingEnabled
+      ? String(body.thirdPartySharingPurpose ?? '').trim() || null
+      : null;
+    if (thirdPartySharingEnabled && (!thirdPartySharingParties || !thirdPartySharingPurpose)) {
+      res.status(400).json({
+        error: 'Third-party sharing requires parties and purpose before it can be enabled',
+      });
+      return;
+    }
     const updated = await prisma.$transaction(async (tx) => {
       const changed = await tx.activityForm.updateMany({
         where: { id: existing.id, configVersion: expected },
@@ -196,10 +210,13 @@ router.put('/:id', async (req: any, res) => {
           description: body.description ?? null,
           ...(bannerColor !== undefined ? { bannerColor } : {}),
           activityTypeId,
-          access: body.access === 'PUBLIC' ? 'PUBLIC' : 'INTERNAL',
+          access,
           defaultCreatorUserId: body.defaultCreatorUserId ?? null,
           allowRepeatSubmissions: Boolean(body.allowRepeatSubmissions),
           allowRegistration: actor(req).globalRole === 'SYSTEM_ADMIN' ? Boolean(body.allowRegistration) : existing.allowRegistration,
+          thirdPartySharingEnabled,
+          thirdPartySharingParties,
+          thirdPartySharingPurpose,
           successMessage: body.successMessage ?? null,
           unavailableMessage: body.unavailableMessage ?? null,
           confirmationBody: body.confirmationBody ?? null,
@@ -401,6 +418,9 @@ router.post('/:id/duplicate', async (req: any, res) => {
           defaultCreatorUserId: existing.defaultCreatorUserId,
           allowRepeatSubmissions: existing.allowRepeatSubmissions,
           allowRegistration: false,
+          thirdPartySharingEnabled: existing.thirdPartySharingEnabled,
+          thirdPartySharingParties: existing.thirdPartySharingParties,
+          thirdPartySharingPurpose: existing.thirdPartySharingPurpose,
           successMessage: existing.successMessage,
           unavailableMessage: existing.unavailableMessage,
           confirmationBody: existing.confirmationBody,

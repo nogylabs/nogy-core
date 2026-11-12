@@ -609,6 +609,7 @@ erDiagram
     string formCode
     string externalEmail
     datetime privacyAcceptedAt
+    datetime thirdPartySharingAcceptedAt
     %% NG-099: nullable markers for catalog-generated onboarding TASK rows
     string onboardingCatalogKey
     int onboardingCatalogVersion
@@ -1071,6 +1072,9 @@ erDiagram
     string defaultCreatorUserId
     boolean allowRepeatSubmissions
     boolean allowRegistration
+    boolean thirdPartySharingEnabled
+    string thirdPartySharingParties
+    string thirdPartySharingPurpose
     datetime createdAt
     datetime updatedAt
   }

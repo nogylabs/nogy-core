@@ -14,7 +14,8 @@ import {
   parseStatusCategories,
 } from '../shared/query-params.js';
 import { resolveAssigneeReporterFiltersFromRequest } from '../shared/resolve-viewer-user-filter-ids.js';
-import { activitiesToCsv, normalizeExportIds } from '../shared/export-csv.js';
+import { activitiesToCsv, normalizeExportColumns, normalizeExportIds } from '../shared/export-csv.js';
+import { activityRowSelect } from '../shared/activity-row-select.js';
 import { fetchSearchOptionsUsersForWorkspaces } from '../shared/search-options-users.js';
 import { runActivitySearchQuery } from '../services/run-activity-search-query.service.js';
 import { resolveViewableWorkspaceIds } from '../services/resolve-viewable-workspace-ids.js';
@@ -341,7 +342,7 @@ router.post('/reindex', authenticateToken, async (req, res) => {
   }
 });
 
-// NG-095: POST /api/search/export — selection-only CSV (`{ "ids": string[] }` activity UUIDs).
+// NG-095 / NG-755: POST /api/search/export — `{ "ids": string[], "columns"?: string[] }`.
 // GET /api/search/export removed (avoid unbounded exports + URL length limits).
 router.post('/export', authenticateToken, async (req, res) => {
   try {
@@ -351,6 +352,7 @@ router.post('/export', authenticateToken, async (req, res) => {
     if (!uniqueIds) {
       return res.status(400).json({ error: 'Request body must include a non-empty "ids" array of activity UUIDs' });
     }
+    const columns = normalizeExportColumns(req.body);
 
     const discoverable = await listDiscoverableWorkspaceIds(userId, globalRole);
     const allowed = new Set(discoverable);
@@ -358,16 +360,8 @@ router.post('/export', authenticateToken, async (req, res) => {
     const rows = await prisma.activity.findMany({
       where: { id: { in: uniqueIds } },
       select: {
-        id: true,
+        ...activityRowSelect,
         workspaceId: true,
-        key: true,
-        summary: true,
-        updatedAt: true,
-        workspace: { select: { slug: true, name: true } },
-        activityType: { select: { name: true } },
-        currentStatus: { select: { name: true } },
-        reporter: { select: { email: true, fullName: true } },
-        assignee: { select: { email: true, fullName: true } },
       },
     });
 
@@ -388,8 +382,9 @@ router.post('/export', authenticateToken, async (req, res) => {
 
     const byId = new Map(rows.map((r) => [r.id, r]));
     const ordered = uniqueIds.map((id) => byId.get(id)).filter(Boolean) as typeof rows;
+    const enriched = await withColumnFieldDisplays(ordered as any);
 
-    const csv = activitiesToCsv(ordered, true);
+    const csv = activitiesToCsv(enriched as any, true, columns);
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="search-export.csv"');
     return res.send(csv);
