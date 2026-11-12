@@ -349,4 +349,212 @@ router.patch('/workspace-creation', authenticateToken, requireSystemAdmin, async
   }
 });
 
+const APPEARANCE_PRESETS = new Set(['LIGHT', 'STANDARD', 'CUSTOM']);
+const HEX6 = /^#[0-9A-Fa-f]{6}$/;
+
+function appearanceSelect() {
+  return {
+    appearancePreset: true,
+    appearanceCustomSidebar: true,
+    appearanceCustomHeader: true,
+    appearanceCustomBackground: true,
+    appearanceCustomSidebarFg: true,
+    appearanceCustomSelected: true,
+    appearanceCustomSelectedFg: true,
+    appearanceCustomPrimary: true,
+    appearanceCustomPrimaryFg: true,
+    appearanceDensity: true,
+    updatedAt: true,
+  } as const;
+}
+
+const APPEARANCE_DENSITIES = new Set(['comfortable', 'compact']);
+
+// GET /api/system/settings/appearance — any authenticated user (Follow-org refresh)
+router.get('/appearance', authenticateToken, async (_req, res) => {
+  try {
+    const settings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: appearanceSelect(),
+    });
+    res.json({
+      success: true,
+      appearancePreset: settings?.appearancePreset || 'LIGHT',
+      appearanceCustomSidebar: settings?.appearanceCustomSidebar || null,
+      appearanceCustomHeader: settings?.appearanceCustomHeader || null,
+      appearanceCustomBackground: settings?.appearanceCustomBackground || null,
+      appearanceCustomSidebarFg: settings?.appearanceCustomSidebarFg || null,
+      appearanceCustomSelected: settings?.appearanceCustomSelected || null,
+      appearanceCustomSelectedFg: settings?.appearanceCustomSelectedFg || null,
+      appearanceCustomPrimary: settings?.appearanceCustomPrimary || null,
+      appearanceCustomPrimaryFg: settings?.appearanceCustomPrimaryFg || null,
+      appearanceDensity: settings?.appearanceDensity || null,
+      updatedAt: settings?.updatedAt?.toISOString() || null,
+    });
+  } catch (error) {
+    console.error('Get appearance error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
+// PATCH /api/system/settings/appearance — System Admin (same class as logo write)
+router.patch('/appearance', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const body = req.body as {
+      appearancePreset?: unknown;
+      appearanceCustomSidebar?: unknown;
+      appearanceCustomHeader?: unknown;
+      appearanceCustomBackground?: unknown;
+      appearanceCustomSidebarFg?: unknown;
+      appearanceCustomSelected?: unknown;
+      appearanceCustomSelectedFg?: unknown;
+      appearanceCustomPrimary?: unknown;
+      appearanceCustomPrimaryFg?: unknown;
+      appearanceDensity?: unknown;
+      expectedUpdatedAt?: unknown;
+    };
+
+    const current = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: appearanceSelect(),
+    });
+    if (!current) {
+      return res.status(404).json({ success: false, message: 'Instance settings not found' });
+    }
+
+    if (typeof body.expectedUpdatedAt === 'string' && body.expectedUpdatedAt) {
+      const expected = new Date(body.expectedUpdatedAt).getTime();
+      const actual = current.updatedAt.getTime();
+      if (Number.isFinite(expected) && expected !== actual) {
+        return res.status(409).json({
+          success: false,
+          message: 'Appearance was updated by another administrator. Reload and try again.',
+          updatedAt: current.updatedAt.toISOString(),
+        });
+      }
+    }
+
+    const updateData: {
+      appearancePreset?: string;
+      appearanceCustomSidebar?: string | null;
+      appearanceCustomHeader?: string | null;
+      appearanceCustomBackground?: string | null;
+      appearanceCustomSidebarFg?: string | null;
+      appearanceCustomSelected?: string | null;
+      appearanceCustomSelectedFg?: string | null;
+      appearanceCustomPrimary?: string | null;
+      appearanceCustomPrimaryFg?: string | null;
+      appearanceDensity?: string | null;
+    } = {};
+
+    if (typeof body.appearancePreset === 'string') {
+      const preset = body.appearancePreset.toUpperCase();
+      if (!APPEARANCE_PRESETS.has(preset)) {
+        return res.status(400).json({ success: false, message: 'appearancePreset must be LIGHT, STANDARD, or CUSTOM' });
+      }
+      updateData.appearancePreset = preset;
+    }
+
+    const assignHex = (
+      key:
+        | 'appearanceCustomSidebar'
+        | 'appearanceCustomHeader'
+        | 'appearanceCustomBackground'
+        | 'appearanceCustomSidebarFg'
+        | 'appearanceCustomSelected'
+        | 'appearanceCustomSelectedFg'
+        | 'appearanceCustomPrimary'
+        | 'appearanceCustomPrimaryFg',
+      value: unknown,
+    ) => {
+      if (value === null) {
+        updateData[key] = null;
+        return true;
+      }
+      if (value === undefined) return true;
+      if (typeof value !== 'string' || !HEX6.test(value)) {
+        return false;
+      }
+      updateData[key] = value;
+      return true;
+    };
+
+    if (!assignHex('appearanceCustomSidebar', body.appearanceCustomSidebar)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomSidebar must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomHeader', body.appearanceCustomHeader)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomHeader must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomBackground', body.appearanceCustomBackground)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomBackground must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomSidebarFg', body.appearanceCustomSidebarFg)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomSidebarFg must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomSelected', body.appearanceCustomSelected)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomSelected must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomSelectedFg', body.appearanceCustomSelectedFg)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomSelectedFg must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomPrimary', body.appearanceCustomPrimary)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomPrimary must be #RRGGBB' });
+    }
+    if (!assignHex('appearanceCustomPrimaryFg', body.appearanceCustomPrimaryFg)) {
+      return res.status(400).json({ success: false, message: 'appearanceCustomPrimaryFg must be #RRGGBB' });
+    }
+
+    if (body.appearanceDensity === null) {
+      updateData.appearanceDensity = null;
+    } else if (typeof body.appearanceDensity === 'string') {
+      if (!APPEARANCE_DENSITIES.has(body.appearanceDensity)) {
+        return res.status(400).json({ success: false, message: 'appearanceDensity must be comfortable or compact' });
+      }
+      updateData.appearanceDensity = body.appearanceDensity;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid appearance fields to update' });
+    }
+
+    const nextPreset = updateData.appearancePreset || current.appearancePreset || 'LIGHT';
+    if (nextPreset === 'CUSTOM') {
+      const side = updateData.appearanceCustomSidebar ?? current.appearanceCustomSidebar;
+      const head = updateData.appearanceCustomHeader ?? current.appearanceCustomHeader;
+      const bg = updateData.appearanceCustomBackground ?? current.appearanceCustomBackground;
+      if (!side || !head || !bg) {
+        return res.status(400).json({
+          success: false,
+          message: 'CUSTOM requires sidebar, header, and background colours',
+        });
+      }
+    }
+
+    const saved = await prisma.instanceSettings.update({
+      where: { id: 'INSTANCE' },
+      data: updateData,
+      select: appearanceSelect(),
+    });
+
+    res.json({
+      success: true,
+      message: 'Appearance updated',
+      appearancePreset: saved.appearancePreset,
+      appearanceCustomSidebar: saved.appearanceCustomSidebar,
+      appearanceCustomHeader: saved.appearanceCustomHeader,
+      appearanceCustomBackground: saved.appearanceCustomBackground,
+      appearanceCustomSidebarFg: saved.appearanceCustomSidebarFg,
+      appearanceCustomSelected: saved.appearanceCustomSelected,
+      appearanceCustomSelectedFg: saved.appearanceCustomSelectedFg,
+      appearanceCustomPrimary: saved.appearanceCustomPrimary,
+      appearanceCustomPrimaryFg: saved.appearanceCustomPrimaryFg,
+      appearanceDensity: saved.appearanceDensity,
+      updatedAt: saved.updatedAt.toISOString(),
+    });
+  } catch (error) {
+    console.error('Update appearance error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 export default router;

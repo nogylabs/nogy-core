@@ -210,6 +210,20 @@ model InstanceSettings {
   logoData                                    String?
   logoMimeType                                String?
   logoFileName                                String?
+  /// NG-756 / NGF-093: LIGHT | STANDARD | CUSTOM
+  appearancePreset                            String    @default("LIGHT")
+  appearanceCustomSidebar                     String?
+  appearanceCustomHeader                      String?
+  appearanceCustomBackground                  String?
+  /// NG-756-PX4 sample Custom panel extras
+  appearanceCustomSidebarFg                   String?
+  appearanceCustomSelected                    String?
+  appearanceCustomSelectedFg                  String?
+  /// NG-756-PX5 primary CTA colours
+  appearanceCustomPrimary                     String?
+  appearanceCustomPrimaryFg                   String?
+  /// comfortable | compact (nullable = comfortable)
+  appearanceDensity                           String?
   selfRegistrationEnabled                     Boolean   @default(false)
   /// NGB-046: when true, normal USERs may create DEVELOPMENT workspaces from Home (admins unaffected)
   allowLoggedInUserDevelopmentWorkspaceCreate Boolean   @default(true)

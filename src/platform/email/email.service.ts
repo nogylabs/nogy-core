@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import prisma from '../persistence/prisma.js';
-import { buildEmailBranding } from './branding/build-email-branding.js';
+import { assertAtomicBranding, buildEmailBranding } from './branding/build-email-branding.js';
+import type { EmailCidAttachment } from './branding/branding.types.js';
 import { getFrontendBaseUrl } from './frontend-url.js';
 import { composeActivationEmail } from './templates/activation.js';
 import {
@@ -170,7 +171,20 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
   }
 }
 
-async function deliverInstanceEmail(to: string, result: EmailTemplateResult): Promise<boolean> {
+function nodemailerAttachments(attachments: EmailCidAttachment[]) {
+  return attachments.map((a) => ({
+    filename: a.filename,
+    content: a.content,
+    contentType: a.contentType,
+    cid: a.cid,
+  }));
+}
+
+async function deliverInstanceEmail(
+  to: string,
+  result: EmailTemplateResult,
+  attachments: EmailCidAttachment[] = [],
+): Promise<boolean> {
   try {
     const smtp = await resolveEffectiveSmtp();
     if (!smtp?.fromEmail) {
@@ -191,6 +205,10 @@ async function deliverInstanceEmail(to: string, result: EmailTemplateResult): Pr
       html: result.html,
     };
 
+    if (attachments.length > 0) {
+      mailOptions.attachments = nodemailerAttachments(attachments);
+    }
+
     if (smtp.replyToEmail) {
       mailOptions.replyTo = smtp.replyToEmail;
     }
@@ -204,8 +222,12 @@ async function deliverInstanceEmail(to: string, result: EmailTemplateResult): Pr
   }
 }
 
-async function deliverInstanceEmailOrThrow(to: string, result: EmailTemplateResult): Promise<void> {
-  const ok = await deliverInstanceEmail(to, result);
+async function deliverInstanceEmailOrThrow(
+  to: string,
+  result: EmailTemplateResult,
+  attachments: EmailCidAttachment[] = [],
+): Promise<void> {
+  const ok = await deliverInstanceEmail(to, result, attachments);
   if (!ok) {
     throw new Error('Failed to send email');
   }
@@ -214,6 +236,7 @@ async function deliverInstanceEmailOrThrow(to: string, result: EmailTemplateResu
 export async function sendActivationEmail(email: string, token: string, tokenTTLHours: number): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const result = composeActivationEmail(
     {
       activationUrl: `${getFrontendBaseUrl()}/activate/${token}`,
@@ -221,12 +244,13 @@ export async function sendActivationEmail(email: string, token: string, tokenTTL
     },
     branding,
   );
-  return deliverInstanceEmail(email, result);
+  return deliverInstanceEmail(email, result, branding.attachments);
 }
 
 export async function sendUserActivatedEmail(toEmail: string, fullName: string): Promise<void> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const displayName = (fullName && fullName.trim()) || toEmail;
   const result = composeUserActivatedEmail(
     {
@@ -235,12 +259,13 @@ export async function sendUserActivatedEmail(toEmail: string, fullName: string):
     },
     branding,
   );
-  await deliverInstanceEmailOrThrow(toEmail, result);
+  await deliverInstanceEmailOrThrow(toEmail, result, branding.attachments);
 }
 
 export async function sendPasswordResetEmail(email: string, token: string, tokenTTLHours: number): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const result = composePasswordResetEmail(
     {
       resetUrl: `${getFrontendBaseUrl()}/reset-password/${token}`,
@@ -248,7 +273,7 @@ export async function sendPasswordResetEmail(email: string, token: string, token
     },
     branding,
   );
-  return deliverInstanceEmail(email, result);
+  return deliverInstanceEmail(email, result, branding.attachments);
 }
 
 export async function sendTestEmail(
@@ -277,7 +302,9 @@ export async function sendTestEmail(
     await transporter.verify();
 
     const brandingRow = await loadInstanceBrandingRow();
-    const result = composeSmtpTestEmail(buildEmailBranding(brandingRow, getFrontendBaseUrl()));
+    const branding = buildEmailBranding(brandingRow, getFrontendBaseUrl());
+    assertAtomicBranding(branding);
+    const result = composeSmtpTestEmail(branding);
 
     const mailOptions: Record<string, unknown> = {
       from: smtpConfig.fromName ? `"${smtpConfig.fromName}" <${smtpConfig.fromEmail}>` : smtpConfig.fromEmail,
@@ -285,6 +312,7 @@ export async function sendTestEmail(
       subject: result.subject,
       text: result.text,
       html: result.html,
+      attachments: nodemailerAttachments(branding.attachments),
     };
 
     const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
@@ -319,6 +347,7 @@ export async function sendTestEmail(
 export async function sendAccessRequestConfirmation(email: string, fullName: string): Promise<void> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const result = composeAccessRequestSubmittedEmail(
     {
       email,
@@ -327,7 +356,7 @@ export async function sendAccessRequestConfirmation(email: string, fullName: str
     },
     branding,
   );
-  await deliverInstanceEmailOrThrow(email, result);
+  await deliverInstanceEmailOrThrow(email, result, branding.attachments);
 }
 
 export async function sendAccessRequestNotification(
@@ -338,6 +367,7 @@ export async function sendAccessRequestNotification(
 ): Promise<void> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const result = composeAccessRequestAdminEmail(
     {
       requesterName,
@@ -346,7 +376,7 @@ export async function sendAccessRequestNotification(
     },
     branding,
   );
-  await deliverInstanceEmailOrThrow(adminEmail, result);
+  await deliverInstanceEmailOrThrow(adminEmail, result, branding.attachments);
 }
 
 export async function sendAccessRequestDecision(
@@ -357,6 +387,7 @@ export async function sendAccessRequestDecision(
 ): Promise<void> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
   const result = composeAccessRequestDecisionEmail(
     {
       email,
@@ -367,5 +398,5 @@ export async function sendAccessRequestDecision(
     },
     branding,
   );
-  await deliverInstanceEmailOrThrow(email, result);
+  await deliverInstanceEmailOrThrow(email, result, branding.attachments);
 }

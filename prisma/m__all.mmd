@@ -16,6 +16,20 @@ erDiagram
     int accessRequestExpirationDays
     json notificationPolicy
     json workspaceNotificationDefaults
+    %% NG-756 / NGF-093 appearance (LIGHT|STANDARD|CUSTOM)
+    string appearancePreset
+    string appearanceCustomSidebar
+    string appearanceCustomHeader
+    string appearanceCustomBackground
+    %% NG-756-PX4 Custom panel extras
+    string appearanceCustomSidebarFg
+    string appearanceCustomSelected
+    string appearanceCustomSelectedFg
+    %% NG-756-PX5 primary CTA
+    string appearanceCustomPrimary
+    string appearanceCustomPrimaryFg
+    %% comfortable | compact (nullable)
+    string appearanceDensity
     datetime createdAt
     datetime updatedAt
   }
