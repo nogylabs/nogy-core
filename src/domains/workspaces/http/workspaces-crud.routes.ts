@@ -22,16 +22,23 @@ import {
   resolveWorkspaceCreationPolicy,
 } from '../core/workspace-creation-policy.js';
 import { resolvePortfolioTemplateForCreate } from '../core/portfolio-template-policy.js';
-import { listDevelopmentParentCandidates } from '../core/workspace-parent-candidates.policy.js';
+import {
+  allowedParentTypesForChild,
+  listCustomParentCandidates,
+  listDevelopmentParentCandidates,
+} from '../core/workspace-parent-candidates.policy.js';
 import {
   backfillGuestsOnNewChild,
   listDevelopmentChildWorkspaceIds,
   recalcGuestsOnChildReparent,
 } from '../services/workspace-membership-sync.service.js';
 import {
+  ActivityKeyAllocationError,
   createWorkspaceActivityCounter,
   resyncCounterAfterSlugChange,
+  rewriteActivityKeysForSlugChange,
 } from '../../activities/services/activity-key-allocation.service.js';
+import { findSchemeTypeKeyOverlap } from '../services/workspace-scheme-type-overlap.js';
 
 const router = Router();
 
@@ -174,16 +181,22 @@ router.get('/', async (req: any, res) => {
   }
 });
 
-// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT → PORTFOLIO parent picker
+// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT; NG-761 CUSTOM
 router.get('/parent-candidates', async (req: any, res) => {
   try {
     const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'DEVELOPMENT';
-    if (type !== 'DEVELOPMENT') {
-      return res.status(400).json({ success: false, message: 'Only type=DEVELOPMENT is supported' });
+    if (type !== 'DEVELOPMENT' && type !== 'CUSTOM') {
+      return res.status(400).json({
+        success: false,
+        message: 'Only type=DEVELOPMENT or type=CUSTOM is supported',
+      });
     }
     const userId = req.user.userId as string;
     const globalRole = req.user.globalRole as string | undefined;
-    const items = await listDevelopmentParentCandidates(userId, globalRole);
+    const items =
+      type === 'CUSTOM'
+        ? await listCustomParentCandidates(userId, globalRole)
+        : await listDevelopmentParentCandidates(userId, globalRole);
     return res.json(items);
   } catch (error) {
     console.error('Get parent candidates error:', error);
@@ -252,10 +265,30 @@ router.post('/', async (req: any, res) => {
     let path = `/${key.toLowerCase()}`;
     let rootId: string | null = null;
 
+    const typeError = assertWorkspaceTypeAllowed(policy, type);
+    if (typeError) {
+      return res.status(400).json({ success: false, message: typeError });
+    }
+
+    const workspaceType = (type as any) || 'DEVELOPMENT';
+
     if (parentId) {
       const parent = await prisma.workspace.findUnique({ where: { id: parentId } });
       if (!parent) {
         return res.status(404).json({ success: false, message: 'Parent workspace not found' });
+      }
+      const allowedParents = allowedParentTypesForChild(workspaceType);
+      if (!allowedParents) {
+        return res.status(400).json({
+          success: false,
+          message: `${workspaceType} workspaces cannot have a parent`,
+        });
+      }
+      if (!allowedParents.includes(parent.type)) {
+        return res.status(400).json({
+          success: false,
+          message: `${workspaceType} parent must be one of: ${allowedParents.join(', ')}`,
+        });
       }
       try {
         await assertWorkspaceReadable(userId, globalRole, parentId);
@@ -266,13 +299,6 @@ router.post('/', async (req: any, res) => {
       path = `${parent.path}/${key.toLowerCase()}`;
       rootId = parent.rootId || parent.id;
     }
-
-    const typeError = assertWorkspaceTypeAllowed(policy, type);
-    if (typeError) {
-      return res.status(400).json({ success: false, message: typeError });
-    }
-
-    const workspaceType = (type as any) || 'DEVELOPMENT';
 
     const portfolioResolved = resolvePortfolioTemplateForCreate(workspaceType, portfolioTemplate);
     if (!portfolioResolved.ok) {
@@ -638,6 +664,36 @@ router.patch('/:id', async (req: any, res) => {
       if (finalParentId === id) {
         return res.status(400).json({ success: false, message: 'Workspace cannot be its own parent' });
       }
+      const parentWsCheck = await prisma.workspace.findUnique({
+        where: { id: finalParentId },
+        select: { id: true, type: true, parentId: true },
+      });
+      if (!parentWsCheck) {
+        return res.status(404).json({ success: false, message: 'Parent workspace not found' });
+      }
+      const allowedParents = allowedParentTypesForChild(existing.type);
+      if (!allowedParents) {
+        return res.status(400).json({
+          success: false,
+          message: `${existing.type} workspaces cannot have a parent`,
+        });
+      }
+      if (!allowedParents.includes(parentWsCheck.type)) {
+        return res.status(400).json({
+          success: false,
+          message: `${existing.type} parent must be one of: ${allowedParents.join(', ')}`,
+        });
+      }
+      if (finalParentId !== existing.parentId) {
+        const overlap = await findSchemeTypeKeyOverlap(id, finalParentId);
+        if (overlap.length > 0) {
+          return res.status(400).json({
+            success: false,
+            message: `Cannot attach: activity type hierarchy overlaps with parent (${overlap.join(', ')})`,
+            overlappingTypeKeys: overlap,
+          });
+        }
+      }
       let walk: string | null = finalParentId;
       while (walk) {
         if (walk === id) {
@@ -704,19 +760,33 @@ router.patch('/:id', async (req: any, res) => {
 
     const prevLifecycle = existing.lifecycleStatus;
     const slugChanging = key !== undefined && finalSlug !== existing.slug;
-    const workspace =
-      Object.keys(updateData).length > 0
-        ? await prisma.$transaction(async (tx) => {
-            const updated = await tx.workspace.update({
-              where: { id },
-              data: updateData,
-            });
-            if (slugChanging) {
-              await resyncCounterAfterSlugChange(tx, id, finalSlug);
-            }
-            return updated;
-          })
-        : existing;
+    let activityKeysRewritten = 0;
+    let workspace = existing;
+    try {
+      if (Object.keys(updateData).length > 0) {
+        workspace = await prisma.$transaction(async (tx) => {
+          const updated = await tx.workspace.update({
+            where: { id },
+            data: updateData,
+          });
+          if (slugChanging) {
+            activityKeysRewritten = await rewriteActivityKeysForSlugChange(
+              tx,
+              id,
+              existing.slug,
+              finalSlug,
+            );
+            await resyncCounterAfterSlugChange(tx, id, finalSlug);
+          }
+          return updated;
+        });
+      }
+    } catch (err) {
+      if (err instanceof ActivityKeyAllocationError) {
+        return res.status(err.statusCode).json({ success: false, message: err.message });
+      }
+      throw err;
+    }
 
     if (
       existing.type === 'DEVELOPMENT' &&
@@ -779,6 +849,7 @@ router.patch('/:id', async (req: any, res) => {
       success: true,
       message: 'Workspace updated successfully',
       workspace,
+      ...(slugChanging ? { activityKeysRewritten } : {}),
     });
   } catch (error) {
     console.error('Update workspace error:', error);

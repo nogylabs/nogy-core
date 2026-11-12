@@ -106,6 +106,65 @@ export async function resyncCounterAfterSlugChange(
 }
 
 /**
+ * NG-761 — rewrite `Activity.key` prefixes when workspace slug changes.
+ * Two-phase (temp → final) so unique constraints never collide mid-batch.
+ * Returns number of rows rewritten.
+ */
+export async function rewriteActivityKeysForSlugChange(
+  tx: Tx,
+  workspaceId: string,
+  oldSlug: string,
+  newSlug: string,
+): Promise<number> {
+  if (oldSlug === newSlug) return 0;
+
+  const pattern = `^${oldSlug}-[0-9]+$`;
+  const rows = await tx.$queryRaw<Array<{ id: string; key: string }>>`
+    SELECT a."id", a."key"
+    FROM "Activity" a
+    WHERE a."workspaceId" = ${workspaceId}
+      AND a."key" ~ ${pattern}
+  `;
+
+  if (rows.length === 0) return 0;
+
+  const prefixLen = oldSlug.length + 1; // "SEA-"
+  const mapped = rows.map((row) => ({
+    id: row.id,
+    finalKey: `${newSlug}-${row.key.slice(prefixLen)}`,
+  }));
+
+  for (const row of mapped) {
+    const conflict = await tx.activity.findFirst({
+      where: { key: row.finalKey, NOT: { id: row.id } },
+      select: { id: true },
+    });
+    if (conflict) {
+      throw new ActivityKeyAllocationError(
+        `Cannot rename key: activity key ${row.finalKey} already exists`,
+        409,
+      );
+    }
+  }
+
+  for (const row of mapped) {
+    await tx.activity.update({
+      where: { id: row.id },
+      data: { key: `__REKEY__${row.id.replace(/-/g, '')}` },
+    });
+  }
+
+  for (const row of mapped) {
+    await tx.activity.update({
+      where: { id: row.id },
+      data: { key: row.finalKey },
+    });
+  }
+
+  return mapped.length;
+}
+
+/**
  * Atomically reserve the next activity key for a workspace (NG-734-P9).
  * Must run inside a Prisma interactive transaction that also inserts the activity.
  * Fail-closed if the counter row is missing after ensure (do not init to 0 for populated workspaces).

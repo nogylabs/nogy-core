@@ -650,6 +650,129 @@ export async function duplicateWikiPage(params: {
   })).page;
 }
 
+/**
+ * NG-726-P19 — move a wiki page (and descendants) to a parent in the same or another workspace.
+ */
+export async function moveWikiPage(params: {
+  pageId: string;
+  userId: string;
+  targetWorkspaceId: string;
+  parentPageId?: string | null;
+}): Promise<WikiPageDto> {
+  await assertPageIsNotWikiHome(params.pageId);
+
+  const existing = await prisma.wikiPage.findFirst({
+    where: { id: params.pageId, archivedAt: null },
+    select: {
+      id: true,
+      title: true,
+      wikiSpaceId: true,
+      parentPageId: true,
+      versionNumber: true,
+      wikiSpace: { select: { workspaceId: true } },
+    },
+  });
+  if (!existing) throw new WikiValidationError('Page not found', 404);
+
+  const sourceWorkspaceId = existing.wikiSpace.workspaceId;
+  const targetSpace = await getOrCreateDefaultWikiSpace(params.targetWorkspaceId);
+  const resolvedParentId = await resolveWikiParentId(
+    params.targetWorkspaceId,
+    params.parentPageId === undefined ? existing.parentPageId : params.parentPageId,
+  );
+
+  if (resolvedParentId) {
+    const parent = await prisma.wikiPage.findFirst({
+      where: { id: resolvedParentId, wikiSpaceId: targetSpace.id, archivedAt: null },
+      select: { id: true },
+    });
+    if (!parent) {
+      throw new WikiValidationError('Parent page not found in destination workspace', 400);
+    }
+  }
+
+  const descendantIds = await collectWikiPageDescendantIds(existing.wikiSpaceId, existing.id);
+  if (resolvedParentId && (resolvedParentId === existing.id || descendantIds.includes(resolvedParentId))) {
+    throw new WikiValidationError('Invalid parent: would create a cycle', 400);
+  }
+
+  const sameSpace = existing.wikiSpaceId === targetSpace.id;
+  const allIds = [existing.id, ...descendantIds];
+
+  if (sameSpace) {
+    await assertNoWikiPageCycle(existing.id, resolvedParentId);
+    const maxOrder = await prisma.wikiPage.aggregate({
+      where: { wikiSpaceId: existing.wikiSpaceId, parentPageId: resolvedParentId, archivedAt: null },
+      _max: { sortOrder: true },
+    });
+    await prisma.$transaction(async (tx) => {
+      await tx.wikiPage.update({
+        where: { id: existing.id },
+        data: {
+          parentPageId: resolvedParentId,
+          sortOrder: (maxOrder._max.sortOrder ?? -1) + 1,
+          versionNumber: existing.versionNumber + 1,
+          updatedByUserId: params.userId,
+        },
+      });
+      await createWikiPageEvent(tx, {
+        wikiPageId: existing.id,
+        type: WikiPageEventType.PARENT_CHANGED,
+        actorId: params.userId,
+        fromValue: { parentPageId: existing.parentPageId },
+        toValue: { parentPageId: resolvedParentId },
+      });
+    });
+  } else {
+    const pages = await prisma.wikiPage.findMany({
+      where: { id: { in: allIds }, archivedAt: null },
+      select: { id: true, title: true, slug: true },
+    });
+    const maxOrder = await prisma.wikiPage.aggregate({
+      where: { wikiSpaceId: targetSpace.id, parentPageId: resolvedParentId, archivedAt: null },
+      _max: { sortOrder: true },
+    });
+
+    await prisma.$transaction(async (tx) => {
+      for (const page of pages) {
+        const slug = await allocateUniquePageSlug(targetSpace.id, page.title, page.id);
+        await tx.wikiPage.update({
+          where: { id: page.id },
+          data: {
+            wikiSpaceId: targetSpace.id,
+            slug,
+            ...(page.id === existing.id
+              ? {
+                  parentPageId: resolvedParentId,
+                  sortOrder: (maxOrder._max.sortOrder ?? -1) + 1,
+                  versionNumber: existing.versionNumber + 1,
+                  updatedByUserId: params.userId,
+                }
+              : { updatedByUserId: params.userId }),
+          },
+        });
+      }
+      await createWikiPageEvent(tx, {
+        wikiPageId: existing.id,
+        type: WikiPageEventType.PARENT_CHANGED,
+        actorId: params.userId,
+        fromValue: {
+          workspaceId: sourceWorkspaceId,
+          parentPageId: existing.parentPageId,
+        },
+        toValue: {
+          workspaceId: params.targetWorkspaceId,
+          parentPageId: resolvedParentId,
+        },
+      });
+    });
+  }
+
+  const moved = await getWikiPageById(existing.id);
+  if (!moved) throw new WikiValidationError('Page not found after move', 404);
+  return moved;
+}
+
 export async function getWorkspaceIdForPage(pageId: string): Promise<string | null> {
   const row = await prisma.wikiPage.findFirst({
     where: { id: pageId, archivedAt: null },

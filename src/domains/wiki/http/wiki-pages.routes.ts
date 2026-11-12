@@ -19,6 +19,7 @@ import {
   getWikiPageByIdIncludingArchived,
   getWikiTreeForWorkspace,
   getWorkspaceIdForPage,
+  moveWikiPage,
   reorderWikiPages,
   restoreWikiAttachmentsForPages,
   updateWikiPage,
@@ -139,6 +140,41 @@ router.post('/pages/:id/duplicate', authenticateToken, async (req, res) => {
     await assertWikiEdit(a, workspaceId);
     const page = await duplicateWikiPage({ pageId: req.params.id, userId: a.userId });
     return res.status(201).json({ page });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+/** NG-726-P19 — move page (+ descendants) to parent in same or other workspace */
+router.post('/pages/:id/move', authenticateToken, async (req, res) => {
+  try {
+    const sourceWorkspaceId = await getWorkspaceIdForPage(req.params.id);
+    if (!sourceWorkspaceId) {
+      return res.status(404).json({ error: 'Page not found' });
+    }
+    const targetWorkspaceId =
+      typeof req.body?.targetWorkspaceId === 'string' ? req.body.targetWorkspaceId.trim() : '';
+    if (!targetWorkspaceId) {
+      return res.status(400).json({ error: 'targetWorkspaceId is required' });
+    }
+    const parentPageId =
+      req.body?.parentPageId === undefined
+        ? undefined
+        : req.body.parentPageId === null || req.body.parentPageId === ''
+          ? null
+          : String(req.body.parentPageId);
+
+    const a = actor(req);
+    await assertWikiManage(a, sourceWorkspaceId);
+    await assertWikiManage(a, targetWorkspaceId);
+
+    const page = await moveWikiPage({
+      pageId: req.params.id,
+      userId: a.userId,
+      targetWorkspaceId,
+      parentPageId,
+    });
+    return res.json({ page });
   } catch (error) {
     return handleError(res, error);
   }

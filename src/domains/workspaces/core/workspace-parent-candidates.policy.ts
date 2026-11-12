@@ -10,17 +10,17 @@ export type ParentCandidateDto = {
   type: WorkspaceType;
 };
 
-/** NG-606 — PORTFOLIO parents for DEVELOPMENT create (admins: all portfolios; others: Owner|Manager). */
-export async function listDevelopmentParentCandidates(
+async function filterReadableParents(
   userId: string,
-  globalRole: string | undefined
+  globalRole: string | undefined,
+  rows: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    type: WorkspaceType;
+    ownerUserId: string | null;
+  }>,
 ): Promise<ParentCandidateDto[]> {
-  const rows = await prisma.workspace.findMany({
-    where: { type: 'PORTFOLIO', lifecycleStatus: 'ACTIVE' },
-    select: { id: true, name: true, slug: true, type: true, ownerUserId: true },
-    orderBy: { name: 'asc' },
-  });
-
   if (isAdminOrSystemAdmin(globalRole)) {
     return rows.map(({ id, name, slug, type }) => ({ id, name, slug, type }));
   }
@@ -37,4 +37,44 @@ export async function listDevelopmentParentCandidates(
     }
   }
   return out;
+}
+
+/** NG-606 — PORTFOLIO parents for DEVELOPMENT create (admins: all portfolios; others: Owner|Manager). */
+export async function listDevelopmentParentCandidates(
+  userId: string,
+  globalRole: string | undefined
+): Promise<ParentCandidateDto[]> {
+  const rows = await prisma.workspace.findMany({
+    where: { type: 'PORTFOLIO', lifecycleStatus: 'ACTIVE' },
+    select: { id: true, name: true, slug: true, type: true, ownerUserId: true },
+    orderBy: { name: 'asc' },
+  });
+  return filterReadableParents(userId, globalRole, rows);
+}
+
+/** NG-761 — PORTFOLIO | PROGRAM parents for CUSTOM create/edit. */
+export async function listCustomParentCandidates(
+  userId: string,
+  globalRole: string | undefined
+): Promise<ParentCandidateDto[]> {
+  const rows = await prisma.workspace.findMany({
+    where: { type: { in: ['PORTFOLIO', 'PROGRAM'] }, lifecycleStatus: 'ACTIVE' },
+    select: { id: true, name: true, slug: true, type: true, ownerUserId: true },
+    orderBy: { name: 'asc' },
+  });
+  return filterReadableParents(userId, globalRole, rows);
+}
+
+/** Allowed parent workspace types for a child workspace type. */
+export function allowedParentTypesForChild(childType: string): WorkspaceType[] | null {
+  switch (childType) {
+    case 'DEVELOPMENT':
+      return ['PORTFOLIO'];
+    case 'PROGRAM':
+      return ['PORTFOLIO'];
+    case 'CUSTOM':
+      return ['PORTFOLIO', 'PROGRAM'];
+    default:
+      return null;
+  }
 }
