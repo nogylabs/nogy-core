@@ -1,0 +1,60 @@
+%% NG-759-P15 / NGF-045 — hybrid shared catalogue
+%% see also m__all.mmd
+erDiagram
+  CATALOGUE_ENTITY {
+    string id PK
+    string type
+    string name
+    string nameNormalized
+    string description
+    string seedKey UK
+    string ownerUserId FK
+    datetime archivedAt
+    string createdByUserId FK
+  }
+  CATALOGUE_RELATIONSHIP {
+    string id PK
+    string sourceEntityId FK
+    string targetEntityId FK
+    string relationshipType
+  }
+  CATALOGUE_WORKSPACE {
+    string workspaceId PK_FK
+    string entityId PK_FK
+  }
+  CATALOGUE_EDITOR {
+    string entityId PK_FK
+    string userId PK_FK
+  }
+  CATALOGUE_KIND_MANAGER {
+    string userId PK_FK
+    string kind PK
+  }
+  PRODUCT_VERSION {
+    string id PK
+    string productEntityId FK
+    string name
+    string nameNormalized
+    string status
+    datetime startDate
+    datetime plannedReleaseDate
+    datetime actualReleaseDate
+    datetime archivedAt
+  }
+  WORKSPACE {
+    string id PK
+  }
+  USER {
+    string id PK
+  }
+
+  CATALOGUE_ENTITY ||--o{ CATALOGUE_RELATIONSHIP : source
+  CATALOGUE_ENTITY ||--o{ CATALOGUE_RELATIONSHIP : target
+  CATALOGUE_ENTITY ||--o{ CATALOGUE_WORKSPACE : attaches
+  WORKSPACE ||--o{ CATALOGUE_WORKSPACE : attaches
+  CATALOGUE_ENTITY ||--o{ CATALOGUE_EDITOR : grants
+  USER ||--o{ CATALOGUE_EDITOR : is
+  USER ||--o{ CATALOGUE_KIND_MANAGER : kind_grants
+  CATALOGUE_ENTITY ||--o{ PRODUCT_VERSION : owns
+  USER ||--o{ CATALOGUE_ENTITY : owns
+  USER ||--o{ CATALOGUE_ENTITY : creates

@@ -3,6 +3,8 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { isDefaultAssigneeFilterCurrentUser } from '../../boards/shared/kanban-board-configuration.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { getWorkspaceSprintFieldContext } from '../../activities/services/activity-sprint-field.service.js';
+import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 
 const router = Router();
 
@@ -101,6 +103,27 @@ function statusIdsFromColumnMappings(columns: { statusMappings: { statusId: stri
   }
   return [...ids];
 }
+
+// GET /api/workspaces/:workspaceId/sprint-field-context — Create Activity SprintFieldSelector (NG-760)
+router.get('/:workspaceId/sprint-field-context', async (req: any, res) => {
+  try {
+    const { workspaceId } = req.params;
+    try {
+      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, workspaceId);
+    } catch (err) {
+      if (sendAuthz(res, err)) return;
+      throw err;
+    }
+    const value = await getWorkspaceSprintFieldContext(workspaceId);
+    return res.json({ value });
+  } catch (err) {
+    if (err instanceof SprintServiceError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
+    console.error('sprint-field-context error:', err);
+    return res.status(500).json({ error: 'Failed to load sprint field context' });
+  }
+});
 
 // GET /api/workspaces/:workspaceId/boards - Get all boards for a workspace
 router.get('/:workspaceId/boards', async (req: any, res) => {

@@ -70,6 +70,13 @@ model User {
   activityFormsDefaultCreator ActivityForm[]              @relation("ActivityFormDefaultCreator")
   activityFormsCreated        ActivityForm[]              @relation("ActivityFormCreatedBy")
   activityFormsUpdated        ActivityForm[]              @relation("ActivityFormUpdatedBy")
+  /// NG-759-P15 / NGF-045 — hybrid catalogue ownership + editor grants
+  catalogueEntitiesOwned   CatalogueEntity[]  @relation("CatalogueEntityOwner")
+  catalogueEntitiesCreated CatalogueEntity[]  @relation("CatalogueEntityCreatedBy")
+  productVersionsCreated   ProductVersion[]   @relation("ProductVersionCreatedBy")
+  catalogueEditors         CatalogueEditor[]
+  /// NG-759-P17 — kind-wide product/service manager grants (existing + future entities)
+  catalogueKindManagers    CatalogueKindManager[]
 }
 
 /// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
@@ -191,6 +198,9 @@ model InstanceSettings {
   /// NG-077: true when first-run setup (DB, seeds, first admin) finished
   setupCompleted                              Boolean   @default(false)
   setupCompletedAt                            DateTime?
+  /// NG-759-P14: starter catalogue seed completion (cold install only; never auto on upgrade)
+  starterCatalogueSeedVersion                 Int?
+  starterCatalogueSeededAt                    DateTime?
   auditRetentionDays                          Int?
   passwordTokenTTLHours                       Int       @default(48)
   defaultTimezone                             String    @default("UTC")
@@ -324,6 +334,8 @@ model Workspace {
   activityForms              ActivityForm[]
   /// NG-734-P9 — atomic per-workspace activity key sequence (not a PG SEQUENCE object).
   activityKeyCounter         WorkspaceActivityCounter?
+  /// NG-759 / NGF-045 — attached catalogue products/services
+  catalogueWorkspaces        CatalogueWorkspace[]
 
   @@index([parentId])
   @@index([rootId])
@@ -785,63 +797,63 @@ model ActivityFlowAssignment {
 }
 
 model Activity {
-  id                       String                             @id @default(uuid())
-  key                      String                             @unique
-  workspaceId              String
-  activityTypeId           String
-  currentStatusId          String
-  summary                  String
-  description              String?
+  id                          String                             @id @default(uuid())
+  key                         String                             @unique
+  workspaceId                 String
+  activityTypeId              String
+  currentStatusId             String
+  summary                     String
+  description                 String?
   /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
-  descriptionSearchExcerpt String?                            @db.Text
-  creatorId                String?
-  reporterId               String
-  assigneeId               String?
-  parentId                 String?
-  rank                     String?
-  startDate                DateTime?
-  dueDate                  DateTime?
-  completedAt              DateTime?
-  tags                     Json?
-  priorityOptionId         String?
+  descriptionSearchExcerpt    String?                            @db.Text
+  creatorId                   String?
+  reporterId                  String
+  assigneeId                  String?
+  parentId                    String?
+  rank                        String?
+  startDate                   DateTime?
+  dueDate                     DateTime?
+  completedAt                 DateTime?
+  tags                        Json?
+  priorityOptionId            String?
   /// NGF-044 / NG-715 — soft archive (null = active).
-  archivedAt               DateTime?
-  archivedByUserId         String?
-  createdAt                DateTime                           @default(now())
-  updatedAt                DateTime                           @updatedAt
+  archivedAt                  DateTime?
+  archivedByUserId            String?
+  createdAt                   DateTime                           @default(now())
+  updatedAt                   DateTime                           @updatedAt
   /// NG-726-P3 — shared chronological activity clock. Not @updatedAt.
-  lastActivityAt           DateTime                           @default(now())
-  lastActivityType         ActivityRecencyType                @default(CREATED)
-  archivedBy               User?                              @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
-  priorityOption           PriorityOption?                    @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
-  activityType             ActivityType                       @relation(fields: [activityTypeId], references: [id])
-  assignee                 User?                              @relation("ActivityAssignee", fields: [assigneeId], references: [id])
-  creator                  User?                              @relation("ActivityCreator", fields: [creatorId], references: [id])
-  currentStatus            ActivityStatus                     @relation(fields: [currentStatusId], references: [id])
-  parent                   Activity?                          @relation("ActivityParentChild", fields: [parentId], references: [id])
-  children                 Activity[]                         @relation("ActivityParentChild")
-  reporter                 User                               @relation("ActivityReporter", fields: [reporterId], references: [id])
-  workspace                Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  comments                 ActivityComment[]
-  events                   ActivityEvent[]
-  fieldValues              ActivityFieldValue[]
-  domainEvents             DomainEvent[]
-  sprintActivities         SprintActivity[]
+  lastActivityAt              DateTime                           @default(now())
+  lastActivityType            ActivityRecencyType                @default(CREATED)
+  archivedBy                  User?                              @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  priorityOption              PriorityOption?                    @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
+  activityType                ActivityType                       @relation(fields: [activityTypeId], references: [id])
+  assignee                    User?                              @relation("ActivityAssignee", fields: [assigneeId], references: [id])
+  creator                     User?                              @relation("ActivityCreator", fields: [creatorId], references: [id])
+  currentStatus               ActivityStatus                     @relation(fields: [currentStatusId], references: [id])
+  parent                      Activity?                          @relation("ActivityParentChild", fields: [parentId], references: [id])
+  children                    Activity[]                         @relation("ActivityParentChild")
+  reporter                    User                               @relation("ActivityReporter", fields: [reporterId], references: [id])
+  workspace                   Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  comments                    ActivityComment[]
+  events                      ActivityEvent[]
+  fieldValues                 ActivityFieldValue[]
+  domainEvents                DomainEvent[]
+  sprintActivities            SprintActivity[]
   /// NG-099: stable key from onboarding task catalog for dedupe / replay (nullable for non-onboarding rows).
-  onboardingCatalogKey     String?
-  onboardingCatalogVersion Int?
-  onboardingSource         String?
+  onboardingCatalogKey        String?
+  onboardingCatalogVersion    Int?
+  onboardingSource            String?
   /// NGF-079 — create-only external metadata for MCP/integration idempotency.
-  externalSource           String?
-  externalRequestId        String?
+  externalSource              String?
+  externalRequestId           String?
   /// NG-727 — form provenance. Text, not a foreign key, so deleting the form keeps the Activity.
-  formCode                 String?
-  externalEmail            String?
-  privacyAcceptedAt        DateTime?
+  formCode                    String?
+  externalEmail               String?
+  privacyAcceptedAt           DateTime?
   /// NG-754 — set only when submitter opted into configured third-party sharing.
   thirdPartySharingAcceptedAt DateTime?
-  formSubmissions          ActivityFormSubmission[]
-  formEmailGuards          ActivityFormSubmissionEmailGuard[]
+  formSubmissions             ActivityFormSubmission[]
+  formEmailGuards             ActivityFormSubmissionEmailGuard[]
 
   @@index([workspaceId, activityTypeId])
   @@index([workspaceId, externalSource, externalRequestId])
@@ -869,41 +881,41 @@ model ActivityFormCode {
 }
 
 model ActivityForm {
-  id                     String                             @id @default(uuid())
-  code                   String                             @unique
-  workspaceId            String
-  activityTypeId         String
-  name                   String
-  description            String?
-  bannerColor            String?
-  access                 ActivityFormAccess                 @default(INTERNAL)
-  status                 ActivityFormStatus                 @default(DRAFT)
-  configVersion          Int                                @default(1)
-  defaultCreatorUserId   String?
-  allowRepeatSubmissions Boolean                            @default(true)
-  allowRegistration      Boolean                            @default(false)
+  id                       String                             @id @default(uuid())
+  code                     String                             @unique
+  workspaceId              String
+  activityTypeId           String
+  name                     String
+  description              String?
+  bannerColor              String?
+  access                   ActivityFormAccess                 @default(INTERNAL)
+  status                   ActivityFormStatus                 @default(DRAFT)
+  configVersion            Int                                @default(1)
+  defaultCreatorUserId     String?
+  allowRepeatSubmissions   Boolean                            @default(true)
+  allowRegistration        Boolean                            @default(false)
   /// NG-754 — when true on a Public form, show optional unchecked third-party sharing consent.
-  thirdPartySharingEnabled Boolean                          @default(false)
-  thirdPartySharingParties String?                          @db.Text
-  thirdPartySharingPurpose String?                          @db.Text
-  successMessage         String?
-  unavailableMessage     String?                            @db.Text
-  confirmationBody       String?                            @db.Text
-  disabledReason         String?
-  createdByUserId        String?
-  updatedByUserId        String?
-  createdAt              DateTime                           @default(now())
-  updatedAt              DateTime                           @updatedAt
-  codeReservation        ActivityFormCode                   @relation(fields: [code], references: [code])
-  workspace              Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  activityType           ActivityType                       @relation(fields: [activityTypeId], references: [id])
-  defaultCreator         User?                              @relation("ActivityFormDefaultCreator", fields: [defaultCreatorUserId], references: [id], onDelete: SetNull)
-  createdBy              User?                              @relation("ActivityFormCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
-  updatedBy              User?                              @relation("ActivityFormUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
-  fields                 ActivityFormField[]
-  previewTokens          ActivityFormPreviewToken[]
-  submissions            ActivityFormSubmission[]
-  emailGuards            ActivityFormSubmissionEmailGuard[]
+  thirdPartySharingEnabled Boolean                            @default(false)
+  thirdPartySharingParties String?                            @db.Text
+  thirdPartySharingPurpose String?                            @db.Text
+  successMessage           String?
+  unavailableMessage       String?                            @db.Text
+  confirmationBody         String?                            @db.Text
+  disabledReason           String?
+  createdByUserId          String?
+  updatedByUserId          String?
+  createdAt                DateTime                           @default(now())
+  updatedAt                DateTime                           @updatedAt
+  codeReservation          ActivityFormCode                   @relation(fields: [code], references: [code])
+  workspace                Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  activityType             ActivityType                       @relation(fields: [activityTypeId], references: [id])
+  defaultCreator           User?                              @relation("ActivityFormDefaultCreator", fields: [defaultCreatorUserId], references: [id], onDelete: SetNull)
+  createdBy                User?                              @relation("ActivityFormCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedBy                User?                              @relation("ActivityFormUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  fields                   ActivityFormField[]
+  previewTokens            ActivityFormPreviewToken[]
+  submissions              ActivityFormSubmission[]
+  emailGuards              ActivityFormSubmissionEmailGuard[]
 
   @@index([workspaceId, updatedAt])
   @@index([status])
@@ -1315,19 +1327,19 @@ model StoredFileLink {
 
 // ========== NG-096: domain events & notification queue ==========
 model DomainEvent {
-  id                 String                    @id @default(uuid())
-  type               String
-  workspaceId        String?
-  workspace          Workspace?                @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
-  activityId         String?
-  activity           Activity?                 @relation(fields: [activityId], references: [id], onDelete: Cascade)
-  boardId            String?
-  board              Board?                    @relation(fields: [boardId], references: [id], onDelete: SetNull)
-  actorUserId        String?
-  actor              User?                     @relation("DomainEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
-  integrationEventId String
-  payload            Json
-  dedupeKey          String?                   @unique
+  id                     String                    @id @default(uuid())
+  type                   String
+  workspaceId            String?
+  workspace              Workspace?                @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  activityId             String?
+  activity               Activity?                 @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  boardId                String?
+  board                  Board?                    @relation(fields: [boardId], references: [id], onDelete: SetNull)
+  actorUserId            String?
+  actor                  User?                     @relation("DomainEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  integrationEventId     String
+  payload                Json
+  dedupeKey              String?                   @unique
   dispatchStatus         DomainEventDispatchStatus @default(PENDING)
   dispatchError          String?
   dispatchedAt           DateTime?
@@ -1343,22 +1355,22 @@ model DomainEvent {
 }
 
 model NotificationJob {
-  id            String                @id @default(uuid())
-  type          NotificationJobType
-  status        NotificationJobStatus @default(PENDING)
-  domainEventId String?
-  domainEvent   DomainEvent?          @relation(fields: [domainEventId], references: [id], onDelete: SetNull)
-  payload       Json
-  dedupeKey     String?               @unique
+  id             String                @id @default(uuid())
+  type           NotificationJobType
+  status         NotificationJobStatus @default(PENDING)
+  domainEventId  String?
+  domainEvent    DomainEvent?          @relation(fields: [domainEventId], references: [id], onDelete: SetNull)
+  payload        Json
+  dedupeKey      String?               @unique
   attempts       Int                   @default(0)
   availableAt    DateTime              @default(now())
   startedAt      DateTime?
   leaseOwner     String?
   leaseExpiresAt DateTime?
   completedAt    DateTime?
-  lastError     String?
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
+  lastError      String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
 
   @@index([status, availableAt])
   @@index([type, status])
@@ -1912,4 +1924,126 @@ model WorkerHeartbeat {
   updatedAt       DateTime @updatedAt
 
   @@index([lastHeartbeatAt])
+}
+
+/// NG-759-P15 / NGF-045 — hybrid shared catalogue identity (PRODUCT | SERVICE | COMPONENT).
+enum CatalogueEntityType {
+  PRODUCT
+  SERVICE
+  COMPONENT
+}
+
+/// Typed directional edges. PRODUCT_PARENT / SERVICE_PARENT reserved (schema-ready only).
+enum CatalogueRelationshipType {
+  PRODUCT_SERVICE
+  PRODUCT_COMPONENT
+  SERVICE_COMPONENT
+  PRODUCT_PARENT
+  SERVICE_PARENT
+}
+
+enum ProductVersionStatus {
+  PLANNED
+  RELEASED
+  ARCHIVED
+}
+
+model CatalogueEntity {
+  id             String              @id @default(uuid())
+  type           CatalogueEntityType
+  name           String
+  /// Lowercased trimmed name; uniqueness scoped per type (archived still reserves).
+  nameNormalized String
+  description    String              @default("")
+  /// NG-759-P14: stable sample provenance key (e.g. sample.product.customer_portal); null = user/system
+  seedKey        String?             @unique
+  ownerUserId    String?
+  archivedAt     DateTime?
+  createdByUserId String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  owner          User?               @relation("CatalogueEntityOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  createdBy      User?               @relation("CatalogueEntityCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  versions       ProductVersion[]
+  relationsFrom  CatalogueRelationship[] @relation("CatalogueRelSource")
+  relationsTo    CatalogueRelationship[] @relation("CatalogueRelTarget")
+  workspaces     CatalogueWorkspace[]
+  editors        CatalogueEditor[]
+
+  @@unique([type, nameNormalized])
+  @@index([type, archivedAt])
+  @@index([ownerUserId])
+  @@index([nameNormalized])
+}
+
+model CatalogueRelationship {
+  id               String                    @id @default(uuid())
+  sourceEntityId   String
+  targetEntityId   String
+  relationshipType CatalogueRelationshipType
+  createdAt        DateTime                  @default(now())
+  sourceEntity     CatalogueEntity           @relation("CatalogueRelSource", fields: [sourceEntityId], references: [id], onDelete: Restrict)
+  targetEntity     CatalogueEntity           @relation("CatalogueRelTarget", fields: [targetEntityId], references: [id], onDelete: Restrict)
+
+  @@unique([sourceEntityId, targetEntityId, relationshipType])
+  @@index([sourceEntityId, relationshipType])
+  @@index([targetEntityId, relationshipType])
+  @@index([relationshipType])
+}
+
+model CatalogueWorkspace {
+  workspaceId String
+  entityId    String
+  createdAt   DateTime        @default(now())
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  entity      CatalogueEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, entityId])
+  @@index([entityId])
+  @@index([workspaceId])
+}
+
+model CatalogueEditor {
+  entityId  String
+  userId    String
+  createdAt DateTime        @default(now())
+  entity    CatalogueEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([entityId, userId])
+  @@index([userId])
+}
+
+/// NG-759-P17 — manager for all entities of a kind (PRODUCT or SERVICE), including future rows.
+model CatalogueKindManager {
+  userId    String
+  kind      CatalogueEntityType
+  createdAt DateTime            @default(now())
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind])
+  @@index([kind])
+}
+
+/// Product-owned Version — specialized; not a CatalogueEntity. productEntityId must reference type=PRODUCT.
+model ProductVersion {
+  id                 String               @id @default(uuid())
+  productEntityId    String
+  name               String
+  nameNormalized     String
+  description        String               @default("")
+  status             ProductVersionStatus @default(PLANNED)
+  startDate          DateTime?
+  plannedReleaseDate DateTime?
+  actualReleaseDate  DateTime?
+  archivedAt         DateTime?
+  createdByUserId    String?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  product            CatalogueEntity      @relation(fields: [productEntityId], references: [id], onDelete: Restrict)
+  createdBy          User?                @relation("ProductVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([productEntityId, nameNormalized])
+  @@index([productEntityId, status])
+  @@index([archivedAt])
 }

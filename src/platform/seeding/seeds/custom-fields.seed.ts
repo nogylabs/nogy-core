@@ -108,42 +108,49 @@ const customFields: FieldDefinitionSeed[] = [
     options: [], // Populated by workspace sprint management
   },
   {
-    key: 'FIX_VERSION',
-    name: 'Fix Version',
+    key: 'PRODUCT',
+    name: 'Product',
     type: 'MULTI_SELECT',
     uiHint: 'TAGS',
     isSystem: false,
     isEditable: true,
-    settings: {},
-    description: 'Target release version',
-    options: [
-      { key: 'V1_0', label: 'v1.0', orderIndex: 0 },
-      { key: 'V1_1', label: 'v1.1', orderIndex: 1 },
-      { key: 'V2_0', label: 'v2.0', orderIndex: 2 },
-      { key: 'Q1_RELEASE', label: 'Q1 Release', orderIndex: 3 },
-      { key: 'Q2_RELEASE', label: 'Q2 Release', orderIndex: 4 },
-      { key: 'Q3_RELEASE', label: 'Q3 Release', orderIndex: 5 },
-      { key: 'Q4_RELEASE', label: 'Q4 Release', orderIndex: 6 },
-    ],
+    settings: { catalogueSource: 'product', catalogueField: true },
+    description: 'Linked catalogue product(s)',
+    options: [],
+  },
+  {
+    key: 'SERVICE',
+    name: 'Service',
+    type: 'MULTI_SELECT',
+    uiHint: 'TAGS',
+    isSystem: false,
+    isEditable: true,
+    settings: { catalogueSource: 'service', catalogueField: true },
+    description: 'Linked catalogue service(s)',
+    options: [],
+  },
+  {
+    key: 'VERSION',
+    name: 'Version',
+    type: 'MULTI_SELECT',
+    uiHint: 'TAGS',
+    isSystem: false,
+    isEditable: true,
+    settings: { catalogueSource: 'productVersion', catalogueField: true },
+    description: 'Target product version(s) from catalogue',
+    // Legacy FIX_VERSION options kept only via dual-read migration; new installs use catalogue.
+    options: [],
   },
   {
     key: 'COMPONENT',
     name: 'Component',
     type: 'MULTI_SELECT',
-    uiHint: 'CHECKBOXES',
+    uiHint: 'TAGS',
     isSystem: false,
     isEditable: true,
-    settings: {},
-    description: 'Logical subsystem or team',
-    options: [
-      { key: 'FRONTEND', label: 'Frontend', orderIndex: 0 },
-      { key: 'BACKEND', label: 'Backend', orderIndex: 1 },
-      { key: 'API', label: 'API', orderIndex: 2 },
-      { key: 'DATABASE', label: 'Database', orderIndex: 3 },
-      { key: 'UI_UX', label: 'UI/UX', orderIndex: 4 },
-      { key: 'DEVOPS', label: 'DevOps', orderIndex: 5 },
-      { key: 'TESTING', label: 'Testing', orderIndex: 6 },
-    ],
+    settings: { catalogueSource: 'component', catalogueField: true },
+    description: 'Catalogue component(s) inherited via attached products/services',
+    options: [],
   },
   {
     key: 'ENVIRONMENT',
@@ -330,6 +337,65 @@ const customFields: FieldDefinitionSeed[] = [
 export async function seedCustomFields() {
   console.log('🌱 Seeding custom fields...');
 
+  // NG-759-P8/P11 — retire legacy Fix Version key (idempotent).
+  const legacyFix = await prisma.fieldDefinition.findUnique({ where: { key: 'FIX_VERSION' } });
+  if (legacyFix) {
+    const versionExists = await prisma.fieldDefinition.findUnique({ where: { key: 'VERSION' } });
+    if (!versionExists) {
+      await prisma.fieldDefinition.update({
+        where: { key: 'FIX_VERSION' },
+        data: {
+          key: 'VERSION',
+          name: 'Version',
+          uiHint: 'TAGS' as any,
+          settings: { catalogueSource: 'productVersion', catalogueField: true },
+        },
+      });
+      console.log('  → Renamed FIX_VERSION → VERSION');
+    } else {
+      // Both keys exist: re-point scheme/screen/form/value rows to VERSION, then drop FIX_VERSION.
+      const versionId = versionExists.id;
+      const legacyId = legacyFix.id;
+      await prisma.$transaction(async (tx) => {
+        const schemeRows = await tx.fieldSchemeField.findMany({ where: { fieldId: legacyId } });
+        for (const row of schemeRows) {
+          const clash = await tx.fieldSchemeField.findUnique({
+            where: { fieldSchemeId_fieldId: { fieldSchemeId: row.fieldSchemeId, fieldId: versionId } },
+          });
+          if (clash) await tx.fieldSchemeField.delete({ where: { id: row.id } });
+          else await tx.fieldSchemeField.update({ where: { id: row.id }, data: { fieldId: versionId } });
+        }
+        const screenRows = await tx.screenField.findMany({ where: { fieldId: legacyId } });
+        for (const row of screenRows) {
+          const clash = await tx.screenField.findUnique({
+            where: { screenId_fieldId: { screenId: row.screenId, fieldId: versionId } },
+          });
+          if (clash) await tx.screenField.delete({ where: { id: row.id } });
+          else await tx.screenField.update({ where: { id: row.id }, data: { fieldId: versionId } });
+        }
+        const formRows = await tx.activityFormField.findMany({ where: { fieldId: legacyId } });
+        for (const row of formRows) {
+          const clash = await tx.activityFormField.findUnique({
+            where: { formId_fieldId: { formId: row.formId, fieldId: versionId } },
+          });
+          if (clash) await tx.activityFormField.delete({ where: { id: row.id } });
+          else await tx.activityFormField.update({ where: { id: row.id }, data: { fieldId: versionId } });
+        }
+        const valueRows = await tx.activityFieldValue.findMany({ where: { fieldId: legacyId } });
+        for (const row of valueRows) {
+          const clash = await tx.activityFieldValue.findUnique({
+            where: { activityId_fieldId: { activityId: row.activityId, fieldId: versionId } },
+          });
+          if (clash) await tx.activityFieldValue.delete({ where: { id: row.id } });
+          else await tx.activityFieldValue.update({ where: { id: row.id }, data: { fieldId: versionId } });
+        }
+        await tx.fieldOption.deleteMany({ where: { fieldId: legacyId } });
+        await tx.fieldDefinition.delete({ where: { id: legacyId } });
+      });
+      console.log('  → Merged FIX_VERSION into VERSION and removed legacy key');
+    }
+  }
+
   for (const fieldDef of customFields) {
     // Check if field already exists
     const existing = await prisma.fieldDefinition.findUnique({
@@ -337,7 +403,22 @@ export async function seedCustomFields() {
     });
 
     if (existing) {
-      if (fieldDef.key === 'PRIORITY' && fieldDef.type === 'PRIORITY' && existing.type !== 'PRIORITY') {
+      if (
+        fieldDef.key === 'PRODUCT' ||
+        fieldDef.key === 'SERVICE' ||
+        fieldDef.key === 'VERSION' ||
+        fieldDef.key === 'COMPONENT'
+      ) {
+        await prisma.fieldDefinition.update({
+          where: { key: fieldDef.key },
+          data: {
+            name: fieldDef.name,
+            uiHint: fieldDef.uiHint as any,
+            settings: fieldDef.settings,
+          },
+        });
+        console.log(`  → Updated catalogue field: ${fieldDef.name}`);
+      } else if (fieldDef.key === 'PRIORITY' && fieldDef.type === 'PRIORITY' && existing.type !== 'PRIORITY') {
         await prisma.fieldDefinition.update({
           where: { key: fieldDef.key },
           data: { type: 'PRIORITY' as any },

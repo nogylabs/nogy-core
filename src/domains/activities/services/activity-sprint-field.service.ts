@@ -29,6 +29,51 @@ export type ActivitySprintFieldValue = {
   addableSprints: SprintFieldAddable[];
 };
 
+async function listWorkspaceOpenSprints(workspaceId: string) {
+  const scrumBoards = await prisma.board.findMany({
+    where: { workspaceId, type: 'SCRUM' },
+    select: { id: true, name: true },
+    orderBy: { name: 'asc' },
+  });
+  if (scrumBoards.length === 0) {
+    return {
+      hasScrumBoard: false as const,
+      boardNameById: new Map<string, string>(),
+      openSprints: [] as Array<{ id: string; name: string; status: SprintStatus; boardId: string }>,
+    };
+  }
+  const boardIds = scrumBoards.map((b) => b.id);
+  const boardNameById = new Map(scrumBoards.map((b) => [b.id, b.name]));
+  const openSprints = await prisma.sprint.findMany({
+    where: {
+      boardId: { in: boardIds },
+      status: { in: [SprintStatus.PLANNED, SprintStatus.ACTIVE] },
+    },
+    select: { id: true, name: true, status: true, boardId: true },
+    orderBy: [{ board: { name: 'asc' } }, { name: 'asc' }],
+  });
+  return { hasScrumBoard: true as const, boardNameById, openSprints };
+}
+
+/** Workspace-scoped sprint picker context for Create Activity (no memberships). NG-760 */
+export async function getWorkspaceSprintFieldContext(workspaceId: string): Promise<ActivitySprintFieldValue> {
+  const { hasScrumBoard, boardNameById, openSprints } = await listWorkspaceOpenSprints(workspaceId);
+  if (!hasScrumBoard) {
+    return { hasScrumBoard: false, memberships: [], addableSprints: [] };
+  }
+  return {
+    hasScrumBoard: true,
+    memberships: [],
+    addableSprints: openSprints.map((s) => ({
+      sprintId: s.id,
+      sprintName: s.name,
+      sprintStatus: s.status,
+      boardId: s.boardId,
+      boardName: boardNameById.get(s.boardId) ?? '',
+    })),
+  };
+}
+
 export async function getActivitySprintFieldContext(activityId: string): Promise<ActivitySprintFieldValue> {
   const activity = await prisma.activity.findUnique({
     where: { id: activityId },
@@ -38,40 +83,23 @@ export async function getActivitySprintFieldContext(activityId: string): Promise
     throw new SprintServiceError('Activity not found', 'ACTIVITY_NOT_FOUND', 404);
   }
 
-  const scrumBoards = await prisma.board.findMany({
-    where: { workspaceId: activity.workspaceId, type: 'SCRUM' },
-    select: { id: true, name: true },
-    orderBy: { name: 'asc' },
-  });
-
-  if (scrumBoards.length === 0) {
+  const { hasScrumBoard, boardNameById, openSprints } = await listWorkspaceOpenSprints(activity.workspaceId);
+  if (!hasScrumBoard) {
     return { hasScrumBoard: false, memberships: [], addableSprints: [] };
   }
 
-  const boardIds = scrumBoards.map((b) => b.id);
-  const boardNameById = new Map(scrumBoards.map((b) => [b.id, b.name]));
-
-  const [memberships, openSprints] = await Promise.all([
-    prisma.sprintActivity.findMany({
-      where: {
-        activityId,
-        removedAt: null,
-        sprint: { boardId: { in: boardIds } },
-      },
-      include: {
-        sprint: { select: { id: true, name: true, status: true, boardId: true } },
-      },
-      orderBy: [{ sprint: { board: { name: 'asc' } } }, { sprint: { name: 'asc' } }],
-    }),
-    prisma.sprint.findMany({
-      where: {
-        boardId: { in: boardIds },
-        status: { in: [SprintStatus.PLANNED, SprintStatus.ACTIVE] },
-      },
-      select: { id: true, name: true, status: true, boardId: true },
-      orderBy: [{ board: { name: 'asc' } }, { name: 'asc' }],
-    }),
-  ]);
+  const boardIds = [...boardNameById.keys()];
+  const memberships = await prisma.sprintActivity.findMany({
+    where: {
+      activityId,
+      removedAt: null,
+      sprint: { boardId: { in: boardIds } },
+    },
+    include: {
+      sprint: { select: { id: true, name: true, status: true, boardId: true } },
+    },
+    orderBy: [{ sprint: { board: { name: 'asc' } } }, { sprint: { name: 'asc' } }],
+  });
 
   const memberSprintIds = new Set(memberships.map((m) => m.sprintId));
 

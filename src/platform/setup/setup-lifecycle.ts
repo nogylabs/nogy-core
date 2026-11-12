@@ -13,6 +13,7 @@ export type SetupBootstrapPhase =
   | 'creating_default_values'
   | 'creating_templates'
   | 'creating_schemes'
+  | 'seeding_starter_catalogue'
   | 'creating_onboarding_tasks'
   | 'final_validation';
 
@@ -21,6 +22,7 @@ export const SETUP_BOOTSTRAP_PHASE_ORDER: SetupBootstrapPhase[] = [
   'creating_default_values',
   'creating_templates',
   'creating_schemes',
+  'seeding_starter_catalogue',
   'creating_onboarding_tasks',
   'final_validation',
 ];
@@ -30,6 +32,7 @@ export const SETUP_BOOTSTRAP_PHASE_LABELS: Record<SetupBootstrapPhase, string> =
   creating_default_values: 'Creating default values',
   creating_templates: 'Creating templates',
   creating_schemes: 'Creating schemes',
+  seeding_starter_catalogue: 'Seeding starter catalogue',
   creating_onboarding_tasks: 'Creating onboarding tasks',
   final_validation: 'Final validation',
 };

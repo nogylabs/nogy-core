@@ -792,6 +792,22 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       else if (fv.multiUsers && fv.multiUsers.length > 0) {
         value = fv.multiUsers.map((uv: any) => uv.userId);
       }
+      else if (
+        typeof fv.stringValue === 'string' &&
+        fv.stringValue.trim().startsWith('[') &&
+        (fv.field?.key === 'PRODUCT' ||
+          fv.field?.key === 'SERVICE' ||
+          fv.field?.key === 'COMPONENT' ||
+          fv.field?.key === 'VERSION' ||
+          fv.field?.key === 'FIX_VERSION')
+      ) {
+        try {
+          const parsed = JSON.parse(fv.stringValue);
+          value = Array.isArray(parsed) ? parsed.map(String) : fv.stringValue;
+        } catch {
+          value = fv.stringValue;
+        }
+      }
       else {
         value = fv.stringValue || fv.textValue || fv.numberValue || fv.boolValue || fv.dateValue || fv.dateTimeValue || fv.urlValue || fv.optionId || fv.userId || null;
       }
@@ -840,10 +856,28 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       }
     }
 
+    // NG-759-P8 — catalogue fields are editable; legacy FIX_VERSION key treated as VERSION.
+    const catalogueKeys = new Set(['PRODUCT', 'SERVICE', 'COMPONENT', 'VERSION', 'FIX_VERSION']);
     for (let i = 0; i < fields.length; i++) {
-      const key = fields[i].fieldKey;
-      if (key === 'FIX_VERSION' || key === 'COMPONENT') {
-        fields[i] = { ...fields[i], isEditable: false };
+      let key = fields[i].fieldKey;
+      if (key === 'FIX_VERSION') {
+        key = 'VERSION';
+        fields[i] = {
+          ...fields[i],
+          fieldKey: 'VERSION',
+          fieldName: fields[i].fieldName === 'Fix Version' ? 'Version' : fields[i].fieldName,
+        };
+      }
+      if (catalogueKeys.has(fields[i].fieldKey) || catalogueKeys.has(key)) {
+        fields[i] = {
+          ...fields[i],
+          settings: {
+            ...(fields[i].settings || {}),
+            workspaceId: activity.workspace.id,
+            catalogueField: true,
+          },
+          isEditable: true,
+        };
       }
     }
 

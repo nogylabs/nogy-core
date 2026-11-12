@@ -16,6 +16,7 @@ import {
   addActivitiesToSprint,
   completeSprint,
   completeSprintWithReview,
+  deletePlannedSprint,
   getBoardWorkspaceIdFromSprint,
   listSprintActivities,
   listSprintActivitiesHistorical,
@@ -236,6 +237,21 @@ router.patch('/:sprintId', authenticateToken, async (req: any, res) => {
     if (sendSprintError(res, err)) return;
     console.error('Update sprint error:', err);
     res.status(500).json({ error: 'Failed to update sprint' });
+  }
+});
+
+// DELETE /api/sprints/:sprintId — PLANNED only (NG-760)
+router.delete('/:sprintId', authenticateToken, async (req: any, res) => {
+  try {
+    const gate = await assertSprintReadable(req, req.params.sprintId);
+    if (!gate.ok) return res.status(gate.status).json(gate.body);
+
+    const result = await deletePlannedSprint(req.params.sprintId);
+    return res.json(result);
+  } catch (err) {
+    if (sendSprintError(res, err)) return;
+    console.error('Delete sprint error:', err);
+    res.status(500).json({ error: 'Failed to delete sprint' });
   }
 });
 

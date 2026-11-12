@@ -30,6 +30,10 @@ const PERMISSIONS: { code: string; label: string; category: string }[] = [
   { code: 'EDIT_WHITEBOARD', label: 'Edit whiteboards', category: 'whiteboard' },
   { code: 'ARCHIVE_WHITEBOARDS', label: 'Archive whiteboards', category: 'whiteboard' },
   { code: 'MANAGE_WHITEBOARD', label: 'Manage whiteboards', category: 'whiteboard' },
+  // Catalogue (NG-759 / NGF-045) — global manage is Admin/System Admin; attach uses workspace Owner/Manager
+  { code: 'CATALOGUE_VIEW', label: 'View products & services catalogue', category: 'catalogue' },
+  { code: 'CATALOGUE_MANAGE', label: 'Manage products, services & components', category: 'catalogue' },
+  { code: 'CATALOGUE_ATTACH_WORKSPACE', label: 'Attach catalogue products/services to workspace', category: 'catalogue' },
 ];
 
 export async function seedPermissionsCatalog(): Promise<void> {
