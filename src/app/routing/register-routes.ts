@@ -36,6 +36,8 @@ import challengesParticipantRouter from '../../domains/challenge/http/challenges
 import relationshipsRouter from '../../domains/relationships/http/relationships.routes.js';
 import formsPublicRouter from '../../domains/forms/http/forms-public.routes.js';
 import formsAdminRouter from '../../domains/forms/http/forms-admin.routes.js';
+import catalogueRouter from '../../domains/catalogue/http/catalogue.routes.js';
+import workspaceCatalogueRouter from '../../domains/catalogue/http/workspace-catalogue.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
 import { appVersion } from '../../platform/app-version.js';
 
@@ -53,6 +55,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/home', homeRouter);
   app.use('/api/my-work', myWorkRouter);
+  app.use('/api/workspaces', workspaceCatalogueRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/wiki', wikiRouter);
   if (process.env.MCP_CORE_ROUTES_ENABLED === 'true') {
@@ -64,6 +67,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/forms', formsPublicRouter);
   app.use('/api/admin/forms', formsAdminRouter);
   app.use('/api/relationships', relationshipsRouter);
+  app.use('/api/catalogue', catalogueRouter);
   app.use('/api/boards', boardsRouter);
   app.use('/api/sprints', sprintsRouter);
   app.use('/api/search', searchRouter);

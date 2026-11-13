@@ -243,11 +243,25 @@ export async function updateActivityFieldsShared(params: {
 
         const previousValue = fieldValue?.stringValue ?? fieldValue?.numberValue ?? fieldValue?.boolValue ?? null;
 
+        // NG-759-P8 — catalogue MULTI_SELECT stores JSON array of catalogue UUIDs in stringValue
+        // (dual-read with legacy FieldOption multiOptions until remapped).
+        const catalogueKeys = new Set(['PRODUCT', 'SERVICE', 'COMPONENT', 'VERSION', 'FIX_VERSION']);
+        const isCatalogueMulti =
+          Boolean(field?.key && catalogueKeys.has(field.key)) && Array.isArray(value);
+        const stringValue =
+          typeof value === 'string'
+            ? (value as string)
+            : isCatalogueMulti
+              ? JSON.stringify((value as unknown[]).map(String))
+              : Array.isArray(value)
+                ? JSON.stringify(value)
+                : null;
+
         if (fieldValue) {
           await tx.activityFieldValue.update({
             where: { id: fieldValue.id },
             data: {
-              stringValue: typeof value === 'string' ? (value as any) : null,
+              stringValue,
               numberValue: typeof value === 'number' ? (value as any) : null,
               boolValue: typeof value === 'boolean' ? (value as any) : null,
             },
@@ -257,7 +271,7 @@ export async function updateActivityFieldsShared(params: {
             data: {
               activityId: id,
               fieldId,
-              stringValue: typeof value === 'string' ? (value as any) : null,
+              stringValue,
               numberValue: typeof value === 'number' ? (value as any) : null,
               boolValue: typeof value === 'boolean' ? (value as any) : null,
             },

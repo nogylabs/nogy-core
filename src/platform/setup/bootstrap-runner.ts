@@ -17,6 +17,7 @@ import { seedPermissionsCatalog } from '../seeding/seeds/permissions-catalog.see
 import { ensureDefaultMatricesForAllWorkspaces } from '../seeding/seeds/workspace-permission-matrix.seed.js';
 import { ensureOnboardingDeskWorkspace } from '../bootstrap/provision-onboarding-desk-workspace.js';
 import { seedDefaultSavedFilters } from '../../domains/filters/seeds/default-saved-filters.seed.js';
+import { seedStarterCatalogue } from '../seeding/seeds/starter-catalogue.seed.js';
 import {
   SETUP_BOOTSTRAP_PHASE_LABELS,
   SETUP_BOOTSTRAP_PHASE_ORDER,
@@ -208,6 +209,10 @@ export async function bootstrapColdInstance(
     markPhaseDone('building_system');
 
     await runReferenceSeeds();
+
+    currentBootstrapPhase = 'seeding_starter_catalogue';
+    await seedStarterCatalogue(client, { createdByUserId: adminUserId });
+    markPhaseDone('seeding_starter_catalogue');
 
     currentBootstrapPhase = 'creating_onboarding_tasks';
     await ensureOnboardingDeskWorkspace(adminUserId);

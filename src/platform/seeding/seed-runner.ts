@@ -13,3 +13,5 @@ export {
   ensureDefaultMatrixForWorkspace,
   ensureDefaultMatricesForAllWorkspaces,
 } from './seeds/workspace-permission-matrix.seed.js';
+export { seedStarterCatalogue } from './seeds/starter-catalogue.seed.js';
+export { STARTER_CATALOGUE_SEED_VERSION } from './seeds/starter-catalogue.fixture.js';

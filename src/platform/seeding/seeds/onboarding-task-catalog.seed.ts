@@ -5,7 +5,7 @@ import { ONBOARDING_INTENT_KEYS } from './onboarding-intents.seed.js';
  * v3 rows archived in `onboarding-task-catalog.v3-legacy.seed.ts` — never provisioned.
  * Eligibility is applied in `provision-onboarding-tasks.service.ts` (intents, departments, MQ2, MQ7).
  */
-export const ONBOARDING_CATALOG_VERSION = 5;
+export const ONBOARDING_CATALOG_VERSION = 6;
 
 /** Parent rollup row — one per user provision batch (NG-099 Ph4b). */
 export const ONBOARDING_PARENT_CATALOG_KEY = 'NG099_ONBOARDING_PARENT';
@@ -17,6 +17,10 @@ export const ONBOARDING_JUST_EXPLORING_KEYS: readonly string[] = [
   'NG609_HOME_NAVIGATION',
   'NG609_EXPLORE_WORKSPACE',
   'NG609_UPDATE_PROFILE',
+  'NG759_EXPLORE_PRODUCTS_SERVICES',
+  'NG759_OPEN_CATALOGUE_RELATIONSHIPS',
+  'NG759_RENAME_OR_CREATE_PRODUCT',
+  'NG759_ATTACH_PRODUCT_TO_WORKSPACE',
 ] as const;
 
 export type OnboardingMissionParts = {
@@ -241,6 +245,96 @@ Where to start:
     departments: [],
     priority: 90,
     deepLink: '/account',
+  },
+  {
+    key: 'NG759_EXPLORE_PRODUCTS_SERVICES',
+    title: 'Explore Products & Services',
+    description: `Goal: Open the organisation catalogue and review example Products, Services, and Components.
+
+What you can find:
+• Home → Products & Services list
+• Example data rows you can rename or archive
+• Product Versions on product detail
+
+Try this:
+• Open Products & Services
+• Switch between Products, Services, and Components
+• Open one example Product and review its Versions
+
+Tip:
+Examples are not attached to any Workspace until you associate them.
+
+Suggested route: /home/products-services`,
+    intents: ALL_INTENTS,
+    departments: [],
+    priority: 55,
+    deepLink: '/home/products-services',
+  },
+  {
+    key: 'NG759_OPEN_CATALOGUE_RELATIONSHIPS',
+    title: 'Open Relationships',
+    description: `Goal: Understand how Products, Services, and shared Components link together.
+
+What you can find:
+• Relationships view on Products & Services
+• Shared Components reused across Services
+• Direct Product–Component links
+
+Try this:
+• Open Products & Services
+• Switch to Relationships
+• Follow a Product → Service → Component path
+
+Suggested route: /home/products-services`,
+    intents: ALL_INTENTS,
+    departments: [],
+    priority: 56,
+    deepLink: '/home/products-services',
+  },
+  {
+    key: 'NG759_RENAME_OR_CREATE_PRODUCT',
+    title: 'Rename or create your first Product',
+    description: `Goal: Make the catalogue yours — rename an example or create a real Product.
+
+What you can find:
+• Edit on example catalogue rows
+• Create Product for a new entry
+
+Try this:
+• Rename an example Product to match your organisation, or
+• Create a new Product with a clear name and description
+
+Tip:
+Once you edit an example, it stays yours — upgrades never reset it.
+
+Suggested route: /home/products-services`,
+    intents: ALL_INTENTS,
+    departments: [],
+    priority: 57,
+    deepLink: '/home/products-services',
+  },
+  {
+    key: 'NG759_ATTACH_PRODUCT_TO_WORKSPACE',
+    title: 'Attach a Product to a Workspace',
+    description: `Goal: Associate a Product with a Workspace so it becomes available for work in that space.
+
+What you can find:
+• Workspace Settings → Products & Services
+• Attach / detach catalogue entities
+
+Try this:
+• Open a Workspace you own or manage
+• Open Settings → Products & Services
+• Attach one Product
+
+Tip:
+Activity pickers only offer Products/Services after Workspace association.
+
+Suggested route: /home/workspaces`,
+    intents: ALL_INTENTS,
+    departments: [],
+    priority: 58,
+    deepLink: '/home/workspaces',
   },
 ];
 

@@ -331,6 +331,20 @@ export async function createPlannedSprint(
   return sprintToJson(sprint);
 }
 
+/** Delete a PLANNED sprint only (activities return to backlog). NG-760 */
+export async function deletePlannedSprint(sprintId: string) {
+  const sprint = await loadSprintWithBoardOrThrow(sprintId);
+  if (sprint.status !== SprintStatus.PLANNED) {
+    throw new SprintServiceError(
+      'Only planned sprints can be deleted',
+      'SPRINT_NOT_PLANNED',
+      400,
+    );
+  }
+  await prisma.sprint.delete({ where: { id: sprintId } });
+  return { id: sprintId, deleted: true as const };
+}
+
 export async function updateSprint(
   sprintId: string,
   patch: {
