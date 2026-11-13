@@ -42,17 +42,25 @@ export async function loadSchemeLevelProfile(schemeId: string | null): Promise<S
   return { schemeId, minLevel, maxLevel, typeIdToLevel, typeKeys };
 }
 
+/** Child workspace types eligible for Portfolio leaf → child-root parent bridge (NG-606 + NGB-102). */
+export const PORTFOLIO_BRIDGE_CHILD_TYPES = ['DEVELOPMENT', 'CUSTOM'] as const;
+export type PortfolioBridgeChildType = (typeof PORTFOLIO_BRIDGE_CHILD_TYPES)[number];
+
+export function isPortfolioBridgeChildType(type: string): type is PortfolioBridgeChildType {
+  return (PORTFOLIO_BRIDGE_CHILD_TYPES as readonly string[]).includes(type);
+}
+
 export function assertNoTypeKeyOverlap(parent: SchemeLevelProfile, child: SchemeLevelProfile): void {
   for (const key of parent.typeKeys) {
     if (child.typeKeys.has(key)) {
       throw new CrossWorkspaceParentError(
-        'Portfolio and Development activity type schemes must not share type keys for cross-workspace hierarchy'
+        'Portfolio and child activity type schemes must not share type keys for cross-workspace hierarchy'
       );
     }
   }
 }
 
-/** R1–R7: Portfolio leaf may parent Development root in a direct child workspace. */
+/** R1–R7: Portfolio leaf may parent DEVELOPMENT|CUSTOM scheme-root in a direct child workspace. */
 export async function assertAllowedCrossWorkspaceParent(params: {
   portfolioWorkspaceId: string;
   childWorkspaceId: string;
@@ -79,11 +87,13 @@ export async function assertAllowedCrossWorkspaceParent(params: {
   if (!portfolioWs || portfolioWs.type !== 'PORTFOLIO') {
     throw new CrossWorkspaceParentError('Parent workspace must be a Portfolio');
   }
-  if (!childWs || childWs.type !== 'DEVELOPMENT') {
-    throw new CrossWorkspaceParentError('Child activity must belong to a Development workspace');
+  if (!childWs || !isPortfolioBridgeChildType(childWs.type)) {
+    throw new CrossWorkspaceParentError(
+      'Child activity must belong to a Development or Custom workspace under the Portfolio'
+    );
   }
   if (childWs.parentId !== portfolioWorkspaceId) {
-    throw new CrossWorkspaceParentError('Development workspace is not a child of this Portfolio');
+    throw new CrossWorkspaceParentError('Child workspace is not a direct child of this Portfolio');
   }
   if (!parentActivity || parentActivity.workspaceId !== portfolioWorkspaceId) {
     throw new CrossWorkspaceParentError('Parent activity must belong to the Portfolio workspace');
@@ -110,7 +120,7 @@ export async function assertAllowedCrossWorkspaceParent(params: {
   }
   if (childLevel !== childProfile.maxLevel) {
     throw new CrossWorkspaceParentError(
-      'Cross-workspace child must be at the Development scheme root level'
+      'Cross-workspace child must be at the child workspace scheme root level'
     );
   }
 }
@@ -121,11 +131,11 @@ export type PortfolioBridgeLevels = {
   childSchemeMaxLevel: number;
 };
 
-/** Scheme bounds for portfolio ↔ development bridge (NG-606). */
+/** Scheme bounds for portfolio ↔ DEVELOPMENT|CUSTOM bridge (NG-606 / NGB-102). */
 export async function resolvePortfolioBridgeLevels(
-  developmentWorkspaceId: string
+  childWorkspaceId: string
 ): Promise<PortfolioBridgeLevels | null> {
-  const bridge = await resolvePortfolioForDevelopmentWorkspace(developmentWorkspaceId);
+  const bridge = await resolvePortfolioForBridgeChildWorkspace(childWorkspaceId);
   if (!bridge) return null;
   const [portfolioWs, childWs] = await Promise.all([
     prisma.workspace.findUnique({
@@ -133,7 +143,7 @@ export async function resolvePortfolioBridgeLevels(
       select: { activityTypeSchemeId: true },
     }),
     prisma.workspace.findUnique({
-      where: { id: developmentWorkspaceId },
+      where: { id: childWorkspaceId },
       select: { activityTypeSchemeId: true },
     }),
   ]);
@@ -171,17 +181,28 @@ export function isCrossWorkspaceBridgeInsideDrop(params: {
   );
 }
 
-export async function resolvePortfolioForDevelopmentWorkspace(
-  developmentWorkspaceId: string
+/**
+ * Resolve Portfolio parent for a DEVELOPMENT or CUSTOM direct child (NGB-102).
+ * Kept name `resolvePortfolioForDevelopmentWorkspace` as stable export alias.
+ */
+export async function resolvePortfolioForBridgeChildWorkspace(
+  childWorkspaceId: string
 ): Promise<{ portfolioId: string } | null> {
   const ws = await prisma.workspace.findUnique({
-    where: { id: developmentWorkspaceId },
+    where: { id: childWorkspaceId },
     select: { type: true, parentId: true, parent: { select: { id: true, type: true } } },
   });
-  if (!ws || ws.type !== 'DEVELOPMENT' || !ws.parentId || ws.parent?.type !== 'PORTFOLIO') {
+  if (!ws || !isPortfolioBridgeChildType(ws.type) || !ws.parentId || ws.parent?.type !== 'PORTFOLIO') {
     return null;
   }
   return { portfolioId: ws.parentId };
+}
+
+/** @deprecated Prefer resolvePortfolioForBridgeChildWorkspace — same behavior (DEVELOPMENT|CUSTOM). */
+export async function resolvePortfolioForDevelopmentWorkspace(
+  childWorkspaceId: string
+): Promise<{ portfolioId: string } | null> {
+  return resolvePortfolioForBridgeChildWorkspace(childWorkspaceId);
 }
 
 /** Validate parent for create/reparent: same workspace (one level up) or cross-workspace bridge. */
@@ -222,12 +243,14 @@ export async function validateActivityParentAssignment(params: {
     return;
   }
 
-  const bridge = await resolvePortfolioForDevelopmentWorkspace(params.childWorkspaceId);
+  const bridge = await resolvePortfolioForBridgeChildWorkspace(params.childWorkspaceId);
   if (!bridge) {
     throw new CrossWorkspaceParentError('Invalid parent: parent must be in the same workspace');
   }
   if (parent.workspaceId !== bridge.portfolioId) {
-    throw new CrossWorkspaceParentError('Development activities cannot parent activities outside their Portfolio');
+    throw new CrossWorkspaceParentError(
+      'Child activities cannot parent activities outside their Portfolio'
+    );
   }
 
   await assertAllowedCrossWorkspaceParent({

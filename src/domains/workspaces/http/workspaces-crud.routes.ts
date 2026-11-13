@@ -29,7 +29,7 @@ import {
 } from '../core/workspace-parent-candidates.policy.js';
 import {
   backfillGuestsOnNewChild,
-  listDevelopmentChildWorkspaceIds,
+  listPortfolioRollupChildWorkspaceIds,
   recalcGuestsOnChildReparent,
 } from '../services/workspace-membership-sync.service.js';
 import {
@@ -420,7 +420,7 @@ router.post('/', async (req: any, res) => {
   }
 });
 
-// GET /api/workspaces/:id/child-workspaces — NG-606 Ph9 PORTFOLIO → DEVELOPMENT children (discoverable)
+// GET /api/workspaces/:id/child-workspaces — NG-606 Ph9 / NG-762 PORTFOLIO → DEVELOPMENT|CUSTOM children (discoverable)
 router.get('/:id/child-workspaces', async (req: any, res) => {
   try {
     const { id: portfolioId } = req.params;
@@ -445,7 +445,7 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
       throw err;
     }
 
-    const childIds = await listDevelopmentChildWorkspaceIds(portfolioId);
+    const childIds = await listPortfolioRollupChildWorkspaceIds(portfolioId);
     if (childIds.length === 0) {
       return res.json([]);
     }

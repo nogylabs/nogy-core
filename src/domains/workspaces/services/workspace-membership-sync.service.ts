@@ -1,8 +1,24 @@
-import type { Prisma, WorkspaceRole } from '@prisma/client';
+import type { Prisma, WorkspaceRole, WorkspaceType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 
 const SYNC_ROLES: WorkspaceRole[] = ['MEMBER', 'MANAGER'];
 
+/** NG-762 — portfolio Activities/Plan/child-workspaces federation (not membership sync). */
+export const PORTFOLIO_ROLLUP_CHILD_TYPES: WorkspaceType[] = ['DEVELOPMENT', 'CUSTOM'];
+
+export async function listPortfolioRollupChildWorkspaceIds(portfolioId: string): Promise<string[]> {
+  const rows = await prisma.workspace.findMany({
+    where: {
+      parentId: portfolioId,
+      type: { in: PORTFOLIO_ROLLUP_CHILD_TYPES },
+      lifecycleStatus: 'ACTIVE',
+    },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}
+
+/** DEVELOPMENT-only children — guest membership fan-out until NG-763 same-role Extra. */
 export async function listDevelopmentChildWorkspaceIds(portfolioId: string): Promise<string[]> {
   const rows = await prisma.workspace.findMany({
     where: { parentId: portfolioId, type: 'DEVELOPMENT', lifecycleStatus: 'ACTIVE' },

@@ -8,7 +8,10 @@ import {
 } from '../../activities/services/cross-workspace-parent.validation.js';
 
 export type { PortfolioBridgeLevels };
-import { listDevelopmentChildWorkspaceIds } from './workspace-membership-sync.service.js';
+import {
+  listDevelopmentChildWorkspaceIds,
+  listPortfolioRollupChildWorkspaceIds,
+} from './workspace-membership-sync.service.js';
 import type { FlatRow } from './workspace-plan.service.js';
 
 export type RollupActivitySource = {
@@ -22,7 +25,8 @@ export async function listReadableChildDevelopmentWorkspaceIds(
   userId: string,
   globalRole: string | undefined
 ): Promise<string[]> {
-  const childIds = await listDevelopmentChildWorkspaceIds(portfolioId);
+  /** NG-762: DEVELOPMENT + CUSTOM children the caller can read. */
+  const childIds = await listPortfolioRollupChildWorkspaceIds(portfolioId);
   const readable: string[] = [];
   for (const childId of childIds) {
     try {
@@ -121,9 +125,13 @@ export async function loadPortfolioRollupFlatRows(
 export async function loadPortfolioBridgeMeta(
   portfolioId: string
 ): Promise<PortfolioBridgeLevels | null> {
-  const childIds = await listDevelopmentChildWorkspaceIds(portfolioId);
-  if (!childIds.length) return null;
-  return resolvePortfolioBridgeLevels(childIds[0]);
+  // Prefer DEVELOPMENT for rollup DnD level anchor (NG-606); fall back to CUSTOM (NGB-102).
+  // Parent-candidates always resolve bridge per child workspace — not this meta.
+  const devIds = await listDevelopmentChildWorkspaceIds(portfolioId);
+  if (devIds.length) return resolvePortfolioBridgeLevels(devIds[0]);
+  const rollupIds = await listPortfolioRollupChildWorkspaceIds(portfolioId);
+  if (!rollupIds.length) return null;
+  return resolvePortfolioBridgeLevels(rollupIds[0]);
 }
 
 export async function assertPortfolioRollupAccess(
