@@ -11,9 +11,9 @@ import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies
 import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
-  fanOutPortfolioMembersAsGuestOnChildren,
-  revokeSyncedGuestsForPortfolioMember,
-  shouldSyncMembershipRole,
+  countDirectActiveChildren,
+  fanOutParentMembersSameRoleOnChildren,
+  revokeMembershipsOnDirectChildren,
 } from '../services/workspace-membership-sync.service.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../../identity/user-avatar-enrichment.service.js';
 
@@ -153,6 +153,7 @@ router.get('/:id/members', async (req: any, res) => {
     const guestsEveryone = ws.visibility === 'OPEN';
 
     const canManageMembers = await can(userId, globalRole, workspaceId, 'MANAGE_MEMBERS');
+    const childWorkspaceCount = await countDirectActiveChildren(workspaceId);
 
     const memberUserIds = [
       ws.owner.id,
@@ -199,6 +200,8 @@ router.get('/:id/members', async (req: any, res) => {
           isSystemAdmin(globalRole) ||
           isAdmin(globalRole) ||
           ws.ownerUserId === userId,
+        /** NG-763 — Access fan-out modals when > 0 */
+        childWorkspaceCount,
       },
     });
   } catch (err) {
@@ -511,7 +514,11 @@ router.post('/:id/members', async (req: any, res) => {
     const workspaceId = req.params.id;
     const actorId = req.user.userId as string;
     const globalRole = req.user.globalRole as string | undefined;
-    const { userId: newMemberId, role } = req.body as { userId?: string; role?: WorkspaceRole };
+    const { userId: newMemberId, role, alsoAddToChildren } = req.body as {
+      userId?: string;
+      role?: WorkspaceRole;
+      alsoAddToChildren?: boolean;
+    };
 
     if (!newMemberId || typeof newMemberId !== 'string') {
       return res.status(400).json({ success: false, message: 'userId is required' });
@@ -563,17 +570,12 @@ router.post('/:id/members', async (req: any, res) => {
       throw e;
     }
 
-    if (shouldSyncMembershipRole(desiredRole)) {
-      const portfolio = await prisma.workspace.findUnique({
-        where: { id: workspaceId },
-        select: { type: true },
-      });
-      if (portfolio?.type === 'PORTFOLIO') {
-        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, [newMemberId], actorId);
-      }
+    let fanOut: { created: number; skipped: number; childCount: number } | undefined;
+    if (alsoAddToChildren === true) {
+      fanOut = await fanOutParentMembersSameRoleOnChildren(workspaceId, [newMemberId], desiredRole, actorId);
     }
 
-    return res.status(201).json({ success: true });
+    return res.status(201).json({ success: true, fanOut });
   } catch (err) {
     if (sendAuthzError(res, err)) return;
     console.error('Add member error:', err);
@@ -587,7 +589,11 @@ router.post('/:id/members/batch', async (req: any, res) => {
     const workspaceId = req.params.id;
     const actorId = req.user.userId as string;
     const globalRole = req.user.globalRole as string | undefined;
-    const { userIds, role } = req.body as { userIds?: unknown; role?: WorkspaceRole };
+    const { userIds, role, alsoAddToChildren } = req.body as {
+      userIds?: unknown;
+      role?: WorkspaceRole;
+      alsoAddToChildren?: boolean;
+    };
 
     if (!Array.isArray(userIds) || userIds.length === 0) {
       return res.status(400).json({ success: false, message: 'userIds must be a non-empty array' });
@@ -652,17 +658,12 @@ router.post('/:id/members/batch', async (req: any, res) => {
       }
     });
 
-    if (shouldSyncMembershipRole(desiredRole)) {
-      const portfolio = await prisma.workspace.findUnique({
-        where: { id: workspaceId },
-        select: { type: true },
-      });
-      if (portfolio?.type === 'PORTFOLIO') {
-        await fanOutPortfolioMembersAsGuestOnChildren(workspaceId, ids, actorId);
-      }
+    let fanOut: { created: number; skipped: number; childCount: number } | undefined;
+    if (alsoAddToChildren === true) {
+      fanOut = await fanOutParentMembersSameRoleOnChildren(workspaceId, ids, desiredRole, actorId);
     }
 
-    return res.status(201).json({ success: true, created, skipped });
+    return res.status(201).json({ success: true, created, skipped, fanOut });
   } catch (err) {
     if (sendAuthzError(res, err)) return;
     console.error('Batch add members error:', err);
@@ -742,6 +743,10 @@ router.delete('/:id/members/:userId', async (req: any, res) => {
     const targetUserId = req.params.userId;
     const actorId = req.user.userId as string;
     const globalRole = req.user.globalRole as string | undefined;
+    const alsoRemoveFromChildren =
+      req.body?.alsoRemoveFromChildren === true ||
+      req.query?.alsoRemoveFromChildren === 'true' ||
+      req.query?.alsoRemoveFromChildren === '1';
 
     await assertCan(actorId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
     await assertManagerMayTouchTargetMembership(actorId, globalRole, workspaceId, targetUserId);
@@ -771,15 +776,12 @@ router.delete('/:id/members/:userId', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Membership not found' });
     }
 
-    const portfolio = await prisma.workspace.findUnique({
-      where: { id: workspaceId },
-      select: { type: true },
-    });
-    if (portfolio?.type === 'PORTFOLIO') {
-      await revokeSyncedGuestsForPortfolioMember(workspaceId, targetUserId);
+    let childrenRemoved = 0;
+    if (alsoRemoveFromChildren) {
+      childrenRemoved = await revokeMembershipsOnDirectChildren(workspaceId, targetUserId);
     }
 
-    return res.json({ success: true });
+    return res.json({ success: true, childrenRemoved });
   } catch (err) {
     if (sendAuthzError(res, err)) return;
     console.error('Remove member error:', err);
