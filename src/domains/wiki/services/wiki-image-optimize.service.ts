@@ -13,11 +13,38 @@ export function isRasterImageMime(mimeType: string): boolean {
   );
 }
 
-/** Max width 1600, WebP ~82 quality, EXIF stripped (NG-513). */
-export async function buildWikiImagePreviewBuffer(input: Buffer): Promise<Buffer> {
-  return sharp(input)
+export type WikiImagePreviewResult = {
+  buffer: Buffer;
+  mimeType: string;
+};
+
+/**
+ * Max width 1600 preview (NG-513).
+ * GIFs keep animation (NG-772-P7) — never flatten to a still WebP frame.
+ */
+export async function buildWikiImagePreviewBuffer(
+  input: Buffer,
+  sourceMimeType?: string
+): Promise<WikiImagePreviewResult> {
+  const mime = (sourceMimeType || '').toLowerCase();
+  if (mime === 'image/gif') {
+    try {
+      const buffer = await sharp(input, { animated: true })
+        .rotate()
+        .resize({ width: MAX_PREVIEW_WIDTH, withoutEnlargement: true })
+        .gif()
+        .toBuffer();
+      return { buffer, mimeType: 'image/gif' };
+    } catch {
+      // Fall back to original bytes so animation is never discarded.
+      return { buffer: input, mimeType: 'image/gif' };
+    }
+  }
+
+  const buffer = await sharp(input)
     .rotate()
     .resize({ width: MAX_PREVIEW_WIDTH, withoutEnlargement: true })
     .webp({ quality: PREVIEW_QUALITY })
     .toBuffer();
+  return { buffer, mimeType: 'image/webp' };
 }

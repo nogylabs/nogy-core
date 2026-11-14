@@ -183,11 +183,11 @@ export async function uploadWikiPageAttachment(params: {
   let hasPreview = false;
   if (isRasterImageMime(mimeType)) {
     try {
-      const previewBuffer = await buildWikiImagePreviewBuffer(params.buffer);
+      const preview = await buildWikiImagePreviewBuffer(params.buffer, mimeType);
       await createStoredFile({
-        payload: previewBuffer,
+        payload: preview.buffer,
         originalFileName: wikiPreviewStoredFileName(fileId),
-        mimeType: 'image/webp',
+        mimeType: preview.mimeType,
         uploadedByUserId: params.actor.userId,
         storageDomain: 'WIKI_ATTACHMENT',
       });
@@ -277,6 +277,17 @@ export async function resolveWikiAttachmentForDownload(params: {
   const displayName = isWikiPreviewStoredFileName(original.originalFileName)
     ? 'image'
     : original.originalFileName;
+
+  // NG-772-P7 — animated GIFs must not be served as flattened WebP stills.
+  if (original.mimeType.toLowerCase() === 'image/gif') {
+    return {
+      mimeType: original.mimeType,
+      originalFileName: displayName,
+      storageKey: original.storageKey,
+      sizeBytes: original.sizeBytes,
+      disposition: 'inline',
+    };
+  }
 
   if (params.variant === 'preview' && isRasterImageMime(original.mimeType)) {
     const preview = await findPreviewFile(original.id);
@@ -501,22 +512,23 @@ export async function replaceWikiAttachmentContent(params: {
 
   if (isRasterImageMime(mimeType)) {
     try {
-      const previewBuffer = await buildWikiImagePreviewBuffer(params.buffer);
+      const built = await buildWikiImagePreviewBuffer(params.buffer, mimeType);
       const preview = await findPreviewFile(file.id);
       if (preview) {
-        await adapter.putObject(preview.storageKey, previewBuffer, 'image/webp');
+        await adapter.putObject(preview.storageKey, built.buffer, built.mimeType);
         await prisma.storedFile.update({
           where: { id: preview.id },
           data: {
-            sizeBytes: previewBuffer.length,
-            checksumSha256: createHash('sha256').update(previewBuffer).digest('hex'),
+            mimeType: built.mimeType,
+            sizeBytes: built.buffer.length,
+            checksumSha256: createHash('sha256').update(built.buffer).digest('hex'),
           },
         });
       } else {
         await createStoredFile({
-          payload: previewBuffer,
+          payload: built.buffer,
           originalFileName: wikiPreviewStoredFileName(file.id),
-          mimeType: 'image/webp',
+          mimeType: built.mimeType,
           uploadedByUserId: params.actor.userId,
           storageDomain: 'WIKI_ATTACHMENT',
         });
