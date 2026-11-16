@@ -62,6 +62,12 @@ model User {
   activitiesArchived          Activity[]                  @relation("ActivityArchivedBy")
   wikiPagesArchived           WikiPage[]                  @relation("WikiPageArchivedBy")
   whiteboardsArchived         Whiteboard[]                @relation("WhiteboardArchivedBy")
+  /// NG-774 — shared draft / publish / lease
+  wikiPageDraftsCreated       WikiPageDraft[]             @relation("WikiPageDraftCreatedBy")
+  wikiPageDraftsLastEdited    WikiPageDraft[]             @relation("WikiPageDraftLastEditedBy")
+  wikiPagePublishedRevisions  WikiPagePublishedRevision[] @relation("WikiPagePublishedRevisionPublisher")
+  wikiPageEditLeasesHeld      WikiPageEditLease[]         @relation("WikiPageEditLeaseHolder")
+  wikiPageEditHandoffRequests WikiPageEditHandoffRequest[] @relation("WikiPageEditHandoffRequester")
   personalAccessTokens        PersonalAccessToken[]
   platformEventsAsActor       PlatformEvent[]             @relation("PlatformEventActor")
   eventChallengesCreated      EventChallenge[]            @relation("EventChallengeCreatedBy")
@@ -1733,14 +1739,107 @@ model WikiPage {
   createdBy  User              @relation("WikiPageCreatedBy", fields: [createdByUserId], references: [id])
   updatedBy  User              @relation("WikiPageUpdatedBy", fields: [updatedByUserId], references: [id])
   archivedBy User?             @relation("WikiPageArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
-  comments   WikiPageComment[]
-  events     WikiPageEvent[]
+  comments             WikiPageComment[]
+  events               WikiPageEvent[]
+  draft                WikiPageDraft?
+  publishedRevisions   WikiPagePublishedRevision[]
+  editLease            WikiPageEditLease?
+  editHandoffRequests  WikiPageEditHandoffRequest[]
 
   @@unique([wikiSpaceId, slug])
   @@index([wikiSpaceId, parentPageId, sortOrder])
   @@index([wikiSpaceId, externalSource, externalRequestId])
   @@index([parentPageId])
   @@index([archivedAt])
+}
+
+/// NG-774 — one active shared unpublished draft per page (Q774.1).
+enum WikiPageDraftStatus {
+  ACTIVE
+  PUBLISHED_RESOLVED
+  DISCARDED
+}
+
+model WikiPageDraft {
+  id                   String              @id @default(uuid())
+  pageId               String              @unique
+  contentMarkdown      String              @default("") @db.Text
+  draftVersion         Int                 @default(1)
+  basePublishedVersion Int
+  contentHash          String
+  status               WikiPageDraftStatus @default(ACTIVE)
+  createdByUserId      String
+  lastEditedByUserId   String
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  page                 WikiPage            @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  createdBy            User                @relation("WikiPageDraftCreatedBy", fields: [createdByUserId], references: [id])
+  lastEditedBy         User                @relation("WikiPageDraftLastEditedBy", fields: [lastEditedByUserId], references: [id])
+
+  @@index([status, updatedAt])
+  @@index([lastEditedByUserId])
+}
+
+/// NG-774 — immutable published snapshots (baseline migration + Publish/MCP).
+enum WikiPagePublishedSource {
+  BASELINE_MIGRATION
+  PUBLISH
+  MCP
+}
+
+model WikiPagePublishedRevision {
+  id              String                   @id @default(uuid())
+  pageId          String
+  versionNumber   Int
+  contentMarkdown String                   @db.Text
+  publishedByUserId String?
+  source          WikiPagePublishedSource
+  publishedAt     DateTime                 @default(now())
+  page            WikiPage                 @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  publishedBy     User?                    @relation("WikiPagePublishedRevisionPublisher", fields: [publishedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([pageId, versionNumber])
+  @@index([pageId, publishedAt])
+}
+
+/// NG-774 — exclusive human editing lease + fencing token (Q774.7).
+model WikiPageEditLease {
+  id            String   @id @default(uuid())
+  pageId        String   @unique
+  holderUserId  String
+  sessionId     String
+  fencingToken  Int      @default(1)
+  expiresAt     DateTime
+  lastHeartbeatAt DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  page          WikiPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  holder        User     @relation("WikiPageEditLeaseHolder", fields: [holderUserId], references: [id])
+
+  @@index([expiresAt])
+  @@index([holderUserId])
+}
+
+enum WikiPageEditHandoffStatus {
+  PENDING
+  ACCEPTED
+  DENIED
+  EXPIRED
+}
+
+model WikiPageEditHandoffRequest {
+  id              String                    @id @default(uuid())
+  pageId          String
+  requesterUserId String
+  status          WikiPageEditHandoffStatus @default(PENDING)
+  createdAt       DateTime                  @default(now())
+  expiresAt       DateTime
+  resolvedAt      DateTime?
+  page            WikiPage                  @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  requester       User                      @relation("WikiPageEditHandoffRequester", fields: [requesterUserId], references: [id])
+
+  @@index([pageId, status])
+  @@index([requesterUserId])
 }
 
 /// NG-714 — workspace whiteboard canvas (JSON document snapshot).

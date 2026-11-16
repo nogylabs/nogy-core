@@ -1051,6 +1051,51 @@ erDiagram
     string archivedByUserId
   }
 
+  %% NG-774 — shared draft / publish / lease (see m_wiki.mmd)
+  WIKI_PAGE_DRAFT {
+    string id
+    string pageId
+    string contentMarkdown
+    int draftVersion
+    int basePublishedVersion
+    string contentHash
+    string status
+    string createdByUserId
+    string lastEditedByUserId
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WIKI_PAGE_PUBLISHED_REVISION {
+    string id
+    string pageId
+    int versionNumber
+    string contentMarkdown
+    string publishedByUserId
+    string source
+    datetime publishedAt
+  }
+
+  WIKI_PAGE_EDIT_LEASE {
+    string id
+    string pageId
+    string holderUserId
+    string sessionId
+    int fencingToken
+    datetime expiresAt
+    datetime lastHeartbeatAt
+  }
+
+  WIKI_PAGE_EDIT_HANDOFF_REQUEST {
+    string id
+    string pageId
+    string requesterUserId
+    string status
+    datetime createdAt
+    datetime expiresAt
+    datetime resolvedAt
+  }
+
   %% NG-714 / NGF-052 — Whiteboard (see m_whiteboard.mmd)
   WHITEBOARD {
     string id

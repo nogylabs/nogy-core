@@ -1,9 +1,16 @@
-import { StoredFileOwnerType, StoredFileKind, WikiPageEventType } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import {
+  StoredFileOwnerType,
+  StoredFileKind,
+  WikiPageEventType,
+  WikiPagePublishedSource,
+} from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
 import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
 import { allocateUniquePageSlug } from '../wiki-slug.js';
 import type { WikiPageDto, WikiReorderItem, WikiTreeNodeDto } from '../wiki.types.js';
+import { isWikiDraftLifecycleEnabled } from '../wiki-draft-config.js';
 import {
   assertNoWikiPageCycle,
   buildWikiTree,
@@ -37,6 +44,8 @@ export function extractWikiAttachmentIdsFromMarkdown(markdown: string): string[]
 import { buildWikiExcerpt } from '../../search/services/search-document.service.js';
 
 export class WikiVersionConflictError extends Error {
+  statusCode = 409;
+  code = 'VERSION_CONFLICT';
   constructor() {
     super('Page was modified by another user');
     this.name = 'WikiVersionConflictError';
@@ -435,6 +444,19 @@ export async function updateWikiPage(params: {
         type: WikiPageEventType.PAGE_UPDATED,
         actorId: params.userId,
       });
+      // NG-774 — legacy PUT / MCP direct publish also records immutable revision (Q774.2)
+      if (isWikiDraftLifecycleEnabled() && data.contentMarkdown !== undefined) {
+        await tx.wikiPagePublishedRevision.create({
+          data: {
+            id: randomUUID(),
+            pageId: existing.id,
+            versionNumber: existing.versionNumber + 1,
+            contentMarkdown: data.contentMarkdown,
+            publishedByUserId: params.userId,
+            source: WikiPagePublishedSource.MCP,
+          },
+        });
+      }
     }
     if (parentChanged) {
       await createWikiPageEvent(tx, {
