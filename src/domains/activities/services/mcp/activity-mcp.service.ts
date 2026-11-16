@@ -32,6 +32,10 @@ import {
 } from '../cross-workspace-parent.validation.js';
 import { updateActivityFieldsShared } from '../update-activity-fields.shared.js';
 import { validateMcpActivityFields } from './activity-mcp-field-validator.js';
+import {
+  listMoveTargetWorkspaces,
+  moveActivitiesToWorkspace,
+} from '../activity-move-workspace.service.js';
 
 export type McpActor = { userId: string; globalRole: string | undefined };
 
@@ -643,4 +647,181 @@ export async function mcpRestoreActivity(params: {
   const refreshed = await loadActivityForMcp(params.activityId);
   if (!refreshed) return err(404, 'NOT_FOUND', 'Activity not found');
   return { ok: true, data: { activity: toActivityCompactSummary(refreshed) } };
+}
+
+/** NGDEV-373 — MCP move targets (CREATE_ACTIVITIES workspaces). */
+export async function mcpListMoveTargetWorkspaces(params: {
+  actor: McpActor;
+}): Promise<
+  McpServiceOk<{ workspaces: Array<{ id: string; name: string; slug: string; type: string }> }> | McpServiceError
+> {
+  try {
+    const workspaces = await listMoveTargetWorkspaces(params.actor.userId, params.actor.globalRole);
+    return { ok: true, data: { workspaces } };
+  } catch (e: any) {
+    if (e instanceof WorkspaceAuthzError) {
+      return err(e.statusCode, e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.message);
+    }
+    throw e;
+  }
+}
+
+async function resolveActivityTypeIdInWorkspace(
+  workspaceId: string,
+  activityTypeKey: string,
+): Promise<{ id: string; key: string; name: string } | null> {
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { activityTypeSchemeId: true },
+  });
+  if (!workspace?.activityTypeSchemeId) return null;
+  const assignment = await prisma.activityTypeSchemeAssignment.findFirst({
+    where: {
+      schemeLevel: { schemeId: workspace.activityTypeSchemeId },
+      type: { key: activityTypeKey },
+    },
+    select: { type: { select: { id: true, key: true, name: true } } },
+  });
+  return assignment?.type ?? null;
+}
+
+/** NGDEV-373 — statuses available for a destination type key (move mapping). */
+export async function mcpListMoveDestinationStatuses(params: {
+  targetWorkspaceId: string;
+  activityTypeKey: string;
+  actor: McpActor;
+}): Promise<
+  McpServiceOk<{
+    activityType: { id: string; key: string; name: string };
+    statuses: Array<{ id: string; key: string; name: string; color: string | null; category: string }>;
+  }> | McpServiceError
+> {
+  try {
+    await assertWorkspaceReadable(params.actor.userId, params.actor.globalRole, params.targetWorkspaceId);
+  } catch (e) {
+    if (e instanceof WorkspaceAuthzError) {
+      return err(e.statusCode, e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.message);
+    }
+    throw e;
+  }
+
+  const typeKey = params.activityTypeKey.trim();
+  if (!typeKey) return err(422, 'VALIDATION_ERROR', 'activityTypeKey is required');
+
+  const activityType = await resolveActivityTypeIdInWorkspace(params.targetWorkspaceId, typeKey);
+  if (!activityType) {
+    return err(422, 'VALIDATION_ERROR', `activityTypeKey "${typeKey}" is not in the target workspace type scheme`);
+  }
+
+  const schema = await prisma.workspace.findUnique({
+    where: { id: params.targetWorkspaceId },
+    select: {
+      activityFlowSchema: {
+        select: {
+          assignments: {
+            where: { activityTypeId: activityType.id },
+            select: {
+              flow: { select: { latestPublishedVersionId: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const versionId = schema?.activityFlowSchema?.assignments[0]?.flow?.latestPublishedVersionId;
+  if (!versionId) {
+    return { ok: true, data: { activityType, statuses: [] } };
+  }
+
+  const version = await prisma.activityFlowVersion.findUnique({
+    where: { id: versionId },
+    select: { nodes: { select: { statusId: true } } },
+  });
+  const statusIds = [
+    ...new Set(
+      (version?.nodes ?? [])
+        .map((n) => n.statusId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ),
+  ];
+  if (statusIds.length === 0) {
+    return { ok: true, data: { activityType, statuses: [] } };
+  }
+
+  const statuses = await prisma.activityStatus.findMany({
+    where: { id: { in: statusIds } },
+    select: { id: true, key: true, name: true, color: true, category: true },
+    orderBy: { name: 'asc' },
+  });
+
+  return { ok: true, data: { activityType, statuses } };
+}
+
+/** NGDEV-373 — move/remap via keys; reuses moveActivitiesToWorkspace. */
+export async function mcpMoveActivitiesToWorkspace(params: {
+  activityIds: string[];
+  targetWorkspaceId: string;
+  activityTypeKey: string;
+  statusKey: string;
+  actor: McpActor;
+}): Promise<
+  McpServiceOk<{
+    moved: Array<{
+      id: string;
+      key: string;
+      previousKey: string;
+      previousWorkspaceId: string;
+      workspaceId: string;
+      clearedParent: boolean;
+      clearedChildren: number;
+    }>;
+  }> | McpServiceError
+> {
+  const ids = [...new Set(params.activityIds.filter(Boolean))];
+  if (ids.length === 0) return err(422, 'VALIDATION_ERROR', 'activityIds is required');
+  const typeKey = params.activityTypeKey.trim();
+  const statusKey = params.statusKey.trim();
+  if (!params.targetWorkspaceId) return err(422, 'VALIDATION_ERROR', 'targetWorkspaceId is required');
+  if (!typeKey) return err(422, 'VALIDATION_ERROR', 'activityTypeKey is required');
+  if (!statusKey) return err(422, 'VALIDATION_ERROR', 'statusKey is required');
+
+  const activityType = await resolveActivityTypeIdInWorkspace(params.targetWorkspaceId, typeKey);
+  if (!activityType) {
+    return err(422, 'VALIDATION_ERROR', `activityTypeKey "${typeKey}" is not in the target workspace type scheme`);
+  }
+
+  const statusList = await mcpListMoveDestinationStatuses({
+    targetWorkspaceId: params.targetWorkspaceId,
+    activityTypeKey: typeKey,
+    actor: params.actor,
+  });
+  if (!statusList.ok) return statusList;
+  const status = statusList.data.statuses.find((s) => s.key === statusKey);
+  if (!status) {
+    return err(
+      422,
+      'VALIDATION_ERROR',
+      `statusKey "${statusKey}" is not in the published workflow for activityTypeKey "${typeKey}"`,
+    );
+  }
+
+  try {
+    const result = await moveActivitiesToWorkspace({
+      activityIds: ids,
+      targetWorkspaceId: params.targetWorkspaceId,
+      activityTypeId: activityType.id,
+      statusId: status.id,
+      actorId: params.actor.userId,
+      actorRole: params.actor.globalRole,
+    });
+    return { ok: true, data: result };
+  } catch (e: any) {
+    if (e instanceof WorkspaceAuthzError) {
+      const code =
+        e.statusCode === 404 ? 'NOT_FOUND' : e.statusCode === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR';
+      return err(e.statusCode, code, e.message);
+    }
+    throw e;
+  }
 }
