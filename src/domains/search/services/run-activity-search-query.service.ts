@@ -3,7 +3,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { activityRowSelect } from '../shared/activity-row-select.js';
 import type { DuePreset, SortBy, SortOrder } from '../shared/query-params.js';
 import { buildActivitySearchOrderBy, buildActivitySearchWhere } from '../shared/build-where.js';
-import type { CustomFieldFilter } from '../shared/field-filters.js';
+import type { CustomFieldFilter, LabelsFilterOperator } from '../shared/field-filters.js';
 import {
   searchActivityIds,
   MIN_TEXT_QUERY_LEN,
@@ -23,6 +23,11 @@ export type RunActivitySearchQueryArgs = {
   openOnly: boolean;
   priorityIds: string[];
   labels: string[];
+  /** NGDEV-362 — UI default containsAny; MCP may pass All/None. */
+  labelsOperator?: LabelsFilterOperator;
+  parentIds?: string[];
+  updatedAfter?: Date | null;
+  updatedBefore?: Date | null;
   customFieldFilters: CustomFieldFilter[];
   instanceTimezone: string;
   pageSize: number;
@@ -30,6 +35,15 @@ export type RunActivitySearchQueryArgs = {
   sortOrder: SortOrder;
   cursor: CursorValue | null;
 };
+
+function whereExtras(args: RunActivitySearchQueryArgs) {
+  return {
+    labelsOperator: args.labelsOperator ?? ('containsAny' as LabelsFilterOperator),
+    parentIds: args.parentIds ?? [],
+    updatedAfter: args.updatedAfter ?? null,
+    updatedBefore: args.updatedBefore ?? null,
+  };
+}
 
 function orderRowsByIds<T extends { id: string }>(rows: T[], ids: string[]): T[] {
   const order = new Map(ids.map((id, index) => [id, index]));
@@ -100,6 +114,7 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
       labels: args.labels,
       customFieldFilters: args.customFieldFilters,
       instanceTimezone: args.instanceTimezone,
+      ...whereExtras(args),
     });
     const allowed = await prisma.activity.findMany({
       where: { AND: [extraWhere, { id: { in: ids } }] },
@@ -154,6 +169,7 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
       labels: args.labels,
       customFieldFilters: args.customFieldFilters,
       instanceTimezone: args.instanceTimezone,
+      ...whereExtras(args),
     });
 
     const where: any = { AND: [extraWhere, { id: { in: ids } }] };
@@ -197,6 +213,7 @@ export async function runActivitySearchQuery(args: RunActivitySearchQueryArgs) {
     labels: args.labels,
     customFieldFilters: args.customFieldFilters,
     instanceTimezone: args.instanceTimezone,
+    ...whereExtras(args),
   });
 
   const where: any = { ...whereBase };

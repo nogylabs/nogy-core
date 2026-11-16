@@ -11,6 +11,7 @@ import {
   getWorkspaceIdForPage,
   updateWikiPage,
   WikiValidationError,
+  WikiVersionConflictError,
 } from '../../wiki/services/wiki-page.service.js';
 import { emitPlatformWikipageCreated } from '../../../platform/events/platform-product-event-emitters.js';
 import { assertWikiEdit, assertWikiManage, assertWikiView } from '../../wiki/wiki-authz.js';
@@ -27,8 +28,13 @@ import {
   parseMcpUploadBody,
 } from './mcp-wiki-attachment.schemas.js';
 import { updateActivityFieldsShared } from '../../activities/services/update-activity-fields.shared.js';
-import { mcpSearchActivities } from '../../activities/services/mcp/activity-search.service.js';
+import {
+  ActivitySearchValidationError,
+  mcpSearchActivities,
+} from '../../activities/services/mcp/activity-search.service.js';
 import { getActivityCatalog } from '../../activities/services/mcp/activity-catalog.service.js';
+import { getActivitySearchSchema } from '../../activities/services/mcp/activity-search-schema.service.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
 import mcpActivityRouter from './mcp-activity.routes.js';
 
@@ -199,6 +205,50 @@ router.post('/wiki/pages', authenticateToken, async (req, res) => {
       return res.status(e.statusCode).json(mcpErr(code, e.message));
     }
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'createWikiPage failed', { message: e?.message }));
+  }
+});
+
+// NGDEV-362-P4 / Phase 3: renameWikiPage (title only; lastKnownVersionNumber required)
+router.post('/wiki/pages/:pageId/rename', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  try {
+    const workspaceId = await getWorkspaceIdForPage(req.params.pageId);
+    if (!workspaceId) return res.status(404).json(mcpErr('NOT_FOUND', 'Page not found'));
+
+    const a = actor(req);
+    await assertWikiEdit(a, workspaceId);
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    if (!title) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'title is required'));
+
+    const lastKnownVersionNumber = Number(req.body?.lastKnownVersionNumber);
+    if (!Number.isInteger(lastKnownVersionNumber) || lastKnownVersionNumber < 1) {
+      return res
+        .status(422)
+        .json(mcpErr('VALIDATION_ERROR', 'lastKnownVersionNumber must be a positive integer'));
+    }
+
+    const page = await updateWikiPage({
+      pageId: req.params.pageId,
+      userId: a.userId,
+      lastKnownVersionNumber,
+      title,
+      allowReparent: false,
+    });
+
+    return res.json(mcpOk({ page }));
+  } catch (e: any) {
+    if (e instanceof WikiVersionConflictError || e?.statusCode === 409) {
+      return res.status(409).json(mcpErr('CONFLICT', e.message || 'Conflict'));
+    }
+    if (e instanceof WikiValidationError) {
+      const code =
+        e.statusCode === 404 ? 'NOT_FOUND' : e.statusCode === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR';
+      return res.status(e.statusCode).json(mcpErr(code, e.message));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'renameWikiPage failed', { message: e?.message }));
   }
 });
 
@@ -443,7 +493,35 @@ router.delete('/wiki/attachments/:attachmentId', authenticateToken, async (req, 
   }
 });
 
-// NG-724-P9-B: searchActivities (generic, query-driven; lean API DTOs incl description)
+// NGDEV-362-P1: getActivitySearchSchema (searchable keys/operators/value identifiers)
+router.post('/activities/search-schema', authenticateToken, async (req, res) => {
+  try {
+    const a = actor(req);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
+    if (!workspaceId) {
+      return res.status(422).json(mcpErr('VALIDATION_ERROR', 'workspaceId is required'));
+    }
+    const schema = await getActivitySearchSchema({
+      actorId: a.userId,
+      globalRole: a.globalRole,
+      workspaceId,
+      activityTypeKey: typeof body.activityTypeKey === 'string' ? body.activityTypeKey : undefined,
+      boardId: typeof body.boardId === 'string' ? body.boardId : undefined,
+    });
+    return res.json(mcpOk(schema));
+  } catch (e: any) {
+    if (e instanceof ActivitySearchValidationError) {
+      return res.status(e.statusCode).json(mcpErr('VALIDATION_ERROR', e.message, e.details));
+    }
+    if (e instanceof WorkspaceAuthzError) {
+      return res.status(e.statusCode).json(mcpErr(e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.message));
+    }
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivitySearchSchema failed', { message: e?.message }));
+  }
+});
+
+// NG-724-P9-B / NGDEV-362-P1: searchActivities (lean DTOs + structured labels filter)
 router.post('/activities/search', authenticateToken, async (req, res) => {
   try {
     const a = actor(req);
@@ -452,6 +530,35 @@ router.post('/activities/search', authenticateToken, async (req, res) => {
     const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
     const num = (v: unknown): number | undefined =>
       typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : undefined;
+
+    let labels: { operator: string; values: string[] } | undefined;
+    if (body.labels != null) {
+      if (typeof body.labels !== 'object' || Array.isArray(body.labels)) {
+        return res.status(422).json(mcpErr('VALIDATION_ERROR', 'labels must be an object with operator and values'));
+      }
+      const raw = body.labels as Record<string, unknown>;
+      labels = {
+        operator: typeof raw.operator === 'string' ? raw.operator : '',
+        values: arr(raw.values) ?? [],
+      };
+    }
+
+    let customFields:
+      | Array<{ fieldId?: string; fieldKey?: string; values: string[] }>
+      | undefined;
+    if (body.customFields != null) {
+      if (!Array.isArray(body.customFields)) {
+        return res.status(422).json(mcpErr('VALIDATION_ERROR', 'customFields must be an array'));
+      }
+      customFields = body.customFields.map((entry) => {
+        const raw = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+        return {
+          fieldId: typeof raw.fieldId === 'string' ? raw.fieldId : undefined,
+          fieldKey: typeof raw.fieldKey === 'string' ? raw.fieldKey : undefined,
+          values: arr(raw.values) ?? [],
+        };
+      });
+    }
 
     const result = await mcpSearchActivities({
       actorId: a.userId,
@@ -462,6 +569,9 @@ router.post('/activities/search', authenticateToken, async (req, res) => {
       assigneeIds: arr(body.assigneeIds),
       reporterIds: arr(body.reporterIds),
       parentIds: arr(body.parentIds),
+      priorityIds: arr(body.priorityIds),
+      labels: labels as any,
+      customFields,
       q: str(body.q),
       updatedAfter: str(body.updatedAfter),
       updatedBefore: str(body.updatedBefore),
@@ -472,6 +582,9 @@ router.post('/activities/search', authenticateToken, async (req, res) => {
 
     return res.json(mcpOk(result));
   } catch (e: any) {
+    if (e instanceof ActivitySearchValidationError) {
+      return res.status(e.statusCode).json(mcpErr('VALIDATION_ERROR', e.message, e.details));
+    }
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'searchActivities failed', { message: e?.message }));
   }
 });
