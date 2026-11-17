@@ -1,9 +1,13 @@
 import type { UserLifecycleStatus } from '@prisma/client';
-import { DELETED_USER_DISPLAY_NAME } from './services/user-lifecycle.constants.js';
+import {
+  formatDeletedUserDisplayName,
+  isDeletedUserDisplayName,
+} from './services/user-lifecycle.constants.js';
 
 /**
  * NGB-020 — embedded user shape for assignee / reporter / members / pickers.
  * NG-708 — lifecycle-aware display for anonymized actors.
+ * NGDEV-369-P7 — `Deleted u-XXXXXX` + no avatar for anonymized.
  */
 export type UserLiteDto = {
   id: string;
@@ -40,16 +44,17 @@ export const USER_LITE_DB_SELECT = {
 } as const;
 
 export function applyUserLiteDisplay(user: UserLiteCore): UserLiteCore {
-  if (user.lifecycleStatus === 'ANONYMIZED') {
+  if (user.lifecycleStatus === 'ANONYMIZED' || isDeletedUserDisplayName(user.fullName)) {
     return {
       ...user,
       email: null,
-      fullName: DELETED_USER_DISPLAY_NAME,
+      fullName: formatDeletedUserDisplayName(user.id),
+      lifecycleStatus: user.lifecycleStatus ?? 'ANONYMIZED',
     };
   }
   return user;
 }
 
 export function isAnonymizedUser(user: Pick<UserLiteCore, 'lifecycleStatus' | 'fullName'>): boolean {
-  return user.lifecycleStatus === 'ANONYMIZED' || user.fullName === DELETED_USER_DISPLAY_NAME;
+  return user.lifecycleStatus === 'ANONYMIZED' || isDeletedUserDisplayName(user.fullName);
 }

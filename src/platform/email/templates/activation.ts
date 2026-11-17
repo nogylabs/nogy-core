@@ -11,7 +11,7 @@ export function composeActivationEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + activationBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + activationBodyFragment(ctx, branding) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: `Activate Your ${branding.productName} Account`,
     preheader: `Set your password and activate your ${branding.productName} account.`,

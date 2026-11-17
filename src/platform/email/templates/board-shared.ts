@@ -12,7 +12,7 @@ export function composeBoardSharedEmail(
 ): EmailTemplateResult {
   const subject = `${ctx.sharerEmail} shared a Kanban board with you`;
   const cardRowsHtml =
-    emailHeaderPartial(branding) + boardSharedBodyFragment(ctx) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + boardSharedBodyFragment(ctx, branding) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: 'Board shared',
     preheader: `${ctx.sharerEmail} shared a board with you in ${branding.productName}.`,

@@ -98,6 +98,8 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
       );
       return {
         ...u,
+        email: lite.email,
+        fullName: lite.fullName,
         isAccountEnabled: u.lifecycleStatus === 'ACTIVE',
         avatarFileId: lite.avatarFileId,
         avatarVersion: lite.avatarVersion,
@@ -196,8 +198,8 @@ router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, a
 
     return res.json({
       id: user.id,
-      email: user.email,
-      fullName: user.fullName,
+      email: lite.email,
+      fullName: lite.fullName,
       timezone: user.timezone,
       emailVerified: user.emailVerified,
       globalRole: user.globalRole,

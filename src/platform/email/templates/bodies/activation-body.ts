@@ -1,10 +1,12 @@
+import type { EmailBranding } from '../../branding/branding.types.js';
 import type { ActivationEmailContext } from '../email-contexts.js';
 import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { emailFallbackLinkPartial } from '../partials/email-fallback-link-partial.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function activationBodyFragment(ctx: ActivationEmailContext, productName: string): string {
+export function activationBodyFragment(ctx: ActivationEmailContext, branding: EmailBranding): string {
+  const productName = branding.productName;
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
   return `
               <tr>
@@ -15,7 +17,12 @@ export function activationBodyFragment(ctx: ActivationEmailContext, productName:
                   </p>
                 </td>
               </tr>
-              ${emailButtonPartial({ label: 'Activate Account', href: escapeHtml(ctx.activationUrl) })}
+              ${emailButtonPartial({
+                label: 'Activate Account',
+                href: escapeHtml(ctx.activationUrl),
+                backgroundColor: branding.primary,
+                color: branding.primaryFg,
+              })}
               ${emailFallbackLinkPartial(ctx.activationUrl)}
               <tr>
                 <td style="padding: 20px 40px 40px 40px; border-top: 1px solid #e5e7eb;">

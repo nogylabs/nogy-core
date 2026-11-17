@@ -11,7 +11,7 @@ export function composePasswordResetEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + passwordResetBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + passwordResetBodyFragment(ctx, branding) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: `Reset Your ${branding.productName} Password`,
     preheader: `Reset your ${branding.productName} password using the link below.`,
