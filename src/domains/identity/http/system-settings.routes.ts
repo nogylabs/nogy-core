@@ -370,6 +370,54 @@ function appearanceSelect() {
 
 const APPEARANCE_DENSITIES = new Set(['comfortable', 'compact']);
 
+function appearanceJsonFromSettings(
+  settings: {
+    appearancePreset: string | null;
+    appearanceCustomSidebar: string | null;
+    appearanceCustomHeader: string | null;
+    appearanceCustomBackground: string | null;
+    appearanceCustomSidebarFg: string | null;
+    appearanceCustomSelected: string | null;
+    appearanceCustomSelectedFg: string | null;
+    appearanceCustomPrimary: string | null;
+    appearanceCustomPrimaryFg: string | null;
+    appearanceDensity: string | null;
+    updatedAt: Date;
+  } | null,
+) {
+  return {
+    success: true as const,
+    appearancePreset: settings?.appearancePreset || 'LIGHT',
+    appearanceCustomSidebar: settings?.appearanceCustomSidebar || null,
+    appearanceCustomHeader: settings?.appearanceCustomHeader || null,
+    appearanceCustomBackground: settings?.appearanceCustomBackground || null,
+    appearanceCustomSidebarFg: settings?.appearanceCustomSidebarFg || null,
+    appearanceCustomSelected: settings?.appearanceCustomSelected || null,
+    appearanceCustomSelectedFg: settings?.appearanceCustomSelectedFg || null,
+    appearanceCustomPrimary: settings?.appearanceCustomPrimary || null,
+    appearanceCustomPrimaryFg: settings?.appearanceCustomPrimaryFg || null,
+    appearanceDensity: settings?.appearanceDensity || null,
+    updatedAt: settings?.updatedAt?.toISOString() || null,
+  };
+}
+
+// GET /api/system/settings/appearance/public — no auth (login/register branding; NGDEV-369-P1)
+// Whitelist: appearance fields only (no SMTP / secrets). Mirror logo/public pattern.
+router.get('/appearance/public', async (_req, res) => {
+  try {
+    const settings = await prisma.instanceSettings.findUnique({
+      where: { id: 'INSTANCE' },
+      select: appearanceSelect(),
+    });
+    // Short cache to cut FOUC on repeated auth navigations (admin PATCH invalidates via short TTL).
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json(appearanceJsonFromSettings(settings));
+  } catch (error) {
+    console.error('Get public appearance error:', error);
+    res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+});
+
 // GET /api/system/settings/appearance — any authenticated user (Follow-org refresh)
 router.get('/appearance', authenticateToken, async (_req, res) => {
   try {
@@ -377,20 +425,7 @@ router.get('/appearance', authenticateToken, async (_req, res) => {
       where: { id: 'INSTANCE' },
       select: appearanceSelect(),
     });
-    res.json({
-      success: true,
-      appearancePreset: settings?.appearancePreset || 'LIGHT',
-      appearanceCustomSidebar: settings?.appearanceCustomSidebar || null,
-      appearanceCustomHeader: settings?.appearanceCustomHeader || null,
-      appearanceCustomBackground: settings?.appearanceCustomBackground || null,
-      appearanceCustomSidebarFg: settings?.appearanceCustomSidebarFg || null,
-      appearanceCustomSelected: settings?.appearanceCustomSelected || null,
-      appearanceCustomSelectedFg: settings?.appearanceCustomSelectedFg || null,
-      appearanceCustomPrimary: settings?.appearanceCustomPrimary || null,
-      appearanceCustomPrimaryFg: settings?.appearanceCustomPrimaryFg || null,
-      appearanceDensity: settings?.appearanceDensity || null,
-      updatedAt: settings?.updatedAt?.toISOString() || null,
-    });
+    res.json(appearanceJsonFromSettings(settings));
   } catch (error) {
     console.error('Get appearance error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
