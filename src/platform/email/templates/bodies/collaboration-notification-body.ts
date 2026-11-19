@@ -11,6 +11,9 @@ export type CollaborationNotificationBodyParams = {
   introInnerHtml?: string;
   detailLines?: string[];
   primaryCta?: { label: string; href: string };
+  /** Org Primary button colours (NGDEV-369-P6). */
+  ctaBackgroundColor: string;
+  ctaColor: string;
   disclaimerText?: string;
 };
 
@@ -33,7 +36,12 @@ export function collaborationNotificationBodyFragment(params: CollaborationNotif
     )
     .join('');
   const cta = params.primaryCta
-    ? emailButtonPartial({ label: escapeHtml(params.primaryCta.label), href: escapeHtml(params.primaryCta.href) })
+    ? emailButtonPartial({
+        label: escapeHtml(params.primaryCta.label),
+        href: escapeHtml(params.primaryCta.href),
+        backgroundColor: params.ctaBackgroundColor,
+        color: params.ctaColor,
+      })
     : '';
   const fallback = params.primaryCta ? emailFallbackLinkPartial(params.primaryCta.href) : '';
   const disclaimer = params.disclaimerText

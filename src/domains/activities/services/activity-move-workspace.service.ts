@@ -133,6 +133,7 @@ export async function moveActivitiesToWorkspace(
       parentId: true,
       summary: true,
       description: true,
+      activityTypeId: true,
       currentStatusId: true,
       assigneeId: true,
       _count: { select: { children: true } },
@@ -143,9 +144,6 @@ export async function moveActivitiesToWorkspace(
   }
 
   for (const activity of activities) {
-    if (activity.workspaceId === input.targetWorkspaceId) {
-      throw new WorkspaceAuthzError('Target workspace must be different from the current workspace', 400);
-    }
     await assertCan(input.actorId, input.actorRole, activity.workspaceId, 'EDIT_ACTIVITIES', {
       directResource: true,
     });
@@ -158,6 +156,7 @@ export async function moveActivitiesToWorkspace(
       const activity = activities[i];
       const previousKey = activity.key;
       const previousWorkspaceId = activity.workspaceId;
+      const sameWorkspace = previousWorkspaceId === target.id;
       const clearedParent = Boolean(activity.parentId);
       const childCount = activity._count.children;
 
@@ -168,9 +167,15 @@ export async function moveActivitiesToWorkspace(
         });
       }
 
-      await tx.sprintActivity.deleteMany({ where: { activityId: activity.id } });
+      // Cross-workspace moves re-key and drop board/sprint/assignee membership.
+      // Same-workspace moves remap type/status in place (keep key + assignee).
+      if (!sameWorkspace) {
+        await tx.sprintActivity.deleteMany({ where: { activityId: activity.id } });
+      }
 
-      const nextKey = await allocateNextActivityKey(tx, target.slug, target.id);
+      const nextKey = sameWorkspace
+        ? previousKey
+        : await allocateNextActivityKey(tx, target.slug, target.id);
       const excerpt = buildActivityExcerpt(activity.description);
 
       await tx.activity.update({
@@ -181,7 +186,7 @@ export async function moveActivitiesToWorkspace(
           activityTypeId: input.activityTypeId,
           currentStatusId: input.statusId,
           parentId: null,
-          assigneeId: null,
+          ...(sameWorkspace ? {} : { assigneeId: null }),
           descriptionSearchExcerpt: excerpt,
         },
       });
@@ -190,16 +195,21 @@ export async function moveActivitiesToWorkspace(
         activityId: activity.id,
         actorId: input.actorId,
         type: ActivityEventType.FIELD_CHANGED,
-        fieldKey: 'workspaceId',
-        fromValue: { workspaceId: previousWorkspaceId, key: previousKey },
-        toValue: { workspaceId: target.id, key: nextKey },
+        fieldKey: sameWorkspace ? 'activityTypeId' : 'workspaceId',
+        fromValue: sameWorkspace
+          ? { activityTypeId: activity.activityTypeId, key: previousKey }
+          : { workspaceId: previousWorkspaceId, key: previousKey },
+        toValue: sameWorkspace
+          ? { activityTypeId: input.activityTypeId, statusId: input.statusId, key: nextKey }
+          : { workspaceId: target.id, key: nextKey },
         meta: {
           activityTypeId: input.activityTypeId,
           statusId: input.statusId,
           clearedParent,
           clearedChildren: childCount,
-          clearedAssignee: Boolean(activity.assigneeId),
-          reason: 'move-to-workspace',
+          clearedAssignee: sameWorkspace ? false : Boolean(activity.assigneeId),
+          reason: sameWorkspace ? 'move-remap-type-status' : 'move-to-workspace',
+          sameWorkspace,
         },
       });
 
@@ -211,11 +221,11 @@ export async function moveActivitiesToWorkspace(
           fieldKey: 'currentStatusId',
           fromValue: activity.currentStatusId,
           toValue: input.statusId,
-          meta: { reason: 'move-to-workspace' },
+          meta: { reason: sameWorkspace ? 'move-remap-type-status' : 'move-to-workspace' },
         });
       }
 
-      if (activity.assigneeId) {
+      if (!sameWorkspace && activity.assigneeId) {
         await createActivityEvent(tx, {
           activityId: activity.id,
           actorId: input.actorId,

@@ -1,9 +1,11 @@
+import type { EmailBranding } from '../../branding/branding.types.js';
 import type { PasswordResetEmailContext } from '../email-contexts.js';
 import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function passwordResetBodyFragment(ctx: PasswordResetEmailContext, productName: string): string {
+export function passwordResetBodyFragment(ctx: PasswordResetEmailContext, branding: EmailBranding): string {
+  const productName = branding.productName;
   const expiryText = ctx.expiryHours === 1 ? '1 hour' : `${ctx.expiryHours} hours`;
   return `
               <tr>
@@ -14,7 +16,12 @@ export function passwordResetBodyFragment(ctx: PasswordResetEmailContext, produc
                   </p>
                 </td>
               </tr>
-              ${emailButtonPartial({ label: 'Reset Password', href: escapeHtml(ctx.resetUrl) })}
+              ${emailButtonPartial({
+                label: 'Reset Password',
+                href: escapeHtml(ctx.resetUrl),
+                backgroundColor: branding.primary,
+                color: branding.primaryFg,
+              })}
               <tr>
                 <td style="padding: 0 40px 20px 40px;">
                   <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 20px; color: #6b7280;">

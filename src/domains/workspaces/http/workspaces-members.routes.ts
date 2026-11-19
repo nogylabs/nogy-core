@@ -103,14 +103,14 @@ router.get('/:id/members', async (req: any, res) => {
         id: true,
         ownerUserId: true,
         visibility: true,
-        owner: { select: { id: true, email: true, fullName: true } },
+        owner: { select: { id: true, email: true, fullName: true, lifecycleStatus: true } },
         memberships: {
           where: { role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
           select: {
             userId: true,
             role: true,
             createdAt: true,
-            user: { select: { id: true, email: true, fullName: true } },
+            user: { select: { id: true, email: true, fullName: true, lifecycleStatus: true } },
           },
           orderBy: { createdAt: 'asc' },
         },
@@ -126,6 +126,7 @@ router.get('/:id/members', async (req: any, res) => {
         userId: m.user.id,
         email: m.user.email,
         fullName: m.user.fullName,
+        lifecycleStatus: m.user.lifecycleStatus,
         role: m.role as WorkspaceRole,
         createdAt: m.createdAt.toISOString(),
       }));
@@ -136,6 +137,7 @@ router.get('/:id/members', async (req: any, res) => {
         userId: m.user.id,
         email: m.user.email,
         fullName: m.user.fullName,
+        lifecycleStatus: m.user.lifecycleStatus,
         role: m.role as WorkspaceRole,
         createdAt: m.createdAt.toISOString(),
       }));
@@ -146,6 +148,7 @@ router.get('/:id/members', async (req: any, res) => {
         userId: m.user.id,
         email: m.user.email,
         fullName: m.user.fullName,
+        lifecycleStatus: m.user.lifecycleStatus,
         role: 'GUEST' as const,
         createdAt: m.createdAt.toISOString(),
       }));
@@ -163,10 +166,27 @@ router.get('/:id/members', async (req: any, res) => {
     ];
     const avatarByUserId = await loadAvatarMetaByUserIds([...new Set(memberUserIds)]);
 
-    const enrichMemberRow = (row: { userId: string; email: string | null; fullName: string | null; role: WorkspaceRole; createdAt: string }) => {
-      const lite = toUserLiteDto({ id: row.userId, email: row.email, fullName: row.fullName }, avatarByUserId);
+    const enrichMemberRow = (row: {
+      userId: string;
+      email: string | null;
+      fullName: string | null;
+      lifecycleStatus?: import('@prisma/client').UserLifecycleStatus;
+      role: WorkspaceRole;
+      createdAt: string;
+    }) => {
+      const lite = toUserLiteDto(
+        {
+          id: row.userId,
+          email: row.email,
+          fullName: row.fullName,
+          lifecycleStatus: row.lifecycleStatus,
+        },
+        avatarByUserId,
+      );
       return {
         ...row,
+        email: lite.email,
+        fullName: lite.fullName,
         avatarFileId: lite.avatarFileId,
         avatarVersion: lite.avatarVersion,
         avatarUrl: lite.avatarUrl,
@@ -174,7 +194,12 @@ router.get('/:id/members', async (req: any, res) => {
     };
 
     const ownerLite = toUserLiteDto(
-      { id: ws.owner.id, email: ws.owner.email, fullName: ws.owner.fullName },
+      {
+        id: ws.owner.id,
+        email: ws.owner.email,
+        fullName: ws.owner.fullName,
+        lifecycleStatus: ws.owner.lifecycleStatus,
+      },
       avatarByUserId,
     );
 
@@ -183,6 +208,7 @@ router.get('/:id/members', async (req: any, res) => {
         userId: ownerLite.id,
         email: ownerLite.email,
         fullName: ownerLite.fullName,
+        lifecycleStatus: ownerLite.lifecycleStatus,
         avatarFileId: ownerLite.avatarFileId,
         avatarVersion: ownerLite.avatarVersion,
         avatarUrl: ownerLite.avatarUrl,
@@ -257,13 +283,13 @@ router.get('/:id/members/assignable', async (req: any, res) => {
       select: {
         id: true,
         ownerUserId: true,
-        owner: { select: { id: true, email: true, fullName: true } },
+        owner: { select: { id: true, email: true, fullName: true, lifecycleStatus: true } },
         memberships: {
           where: { role: { in: ['GUEST', 'MEMBER', 'MANAGER'] } },
           select: {
             userId: true,
             role: true,
-            user: { select: { id: true, email: true, fullName: true } },
+            user: { select: { id: true, email: true, fullName: true, lifecycleStatus: true } },
           },
           orderBy: { createdAt: 'asc' },
         },
@@ -291,13 +317,23 @@ router.get('/:id/members/assignable', async (req: any, res) => {
     ]);
 
     const pushUser = (
-      row: { id: string; email: string | null; fullName: string | null },
+      row: {
+        id: string;
+        email: string | null;
+        fullName: string | null;
+        lifecycleStatus?: import('@prisma/client').UserLifecycleStatus;
+      },
       role: WorkspaceRole | 'OWNER',
     ) => {
       if (!row.id || seen.has(row.id)) return;
       seen.add(row.id);
       const lite = toUserLiteDto(
-        { id: row.id, email: row.email, fullName: row.fullName },
+        {
+          id: row.id,
+          email: row.email,
+          fullName: row.fullName,
+          lifecycleStatus: row.lifecycleStatus,
+        },
         avatarByUserId,
       );
       users.push({
@@ -378,7 +414,10 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
 
     return res.json({
       items: users.map((u) => {
-        const lite = toUserLiteDto({ id: u.id, email: u.email, fullName: u.fullName }, dirAvatarMap);
+        const lite = toUserLiteDto(
+          { id: u.id, email: u.email, fullName: u.fullName, lifecycleStatus: u.lifecycleStatus },
+          dirAvatarMap,
+        );
         return {
           id: lite.id,
           email: lite.email,

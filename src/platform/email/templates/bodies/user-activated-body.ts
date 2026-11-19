@@ -1,9 +1,11 @@
+import type { EmailBranding } from '../../branding/branding.types.js';
 import type { UserActivatedEmailContext } from '../email-contexts.js';
 import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function userActivatedBodyFragment(ctx: UserActivatedEmailContext, productName: string): string {
+export function userActivatedBodyFragment(ctx: UserActivatedEmailContext, branding: EmailBranding): string {
+  const productName = branding.productName;
   return `
               <tr>
                 <td style="padding: 40px 40px 20px 40px;">
@@ -19,7 +21,12 @@ export function userActivatedBodyFragment(ctx: UserActivatedEmailContext, produc
                   </p>
                 </td>
               </tr>
-              ${emailButtonPartial({ label: `Sign in to ${escapeHtml(productName)}`, href: escapeHtml(ctx.loginUrl) })}
+              ${emailButtonPartial({
+                label: `Sign in to ${escapeHtml(productName)}`,
+                href: escapeHtml(ctx.loginUrl),
+                backgroundColor: branding.primary,
+                color: branding.primaryFg,
+              })}
               <tr>
                 <td style="padding: 0 40px 40px 40px;">
                   <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 20px; color: #6b7280;">

@@ -15,6 +15,9 @@ import {
   mcpGetActivityChildren,
   mcpGetActivityParent,
   mcpListActivityTransitions,
+  mcpListMoveDestinationStatuses,
+  mcpListMoveTargetWorkspaces,
+  mcpMoveActivitiesToWorkspace,
   mcpRestoreActivity,
   mcpTransitionActivity,
   mcpUpdateActivityDescription,
@@ -99,6 +102,64 @@ router.get('/workspaces/:workspaceId/hierarchy-schema', authenticateToken, async
       return res.status(e.statusCode).json(mcpErr(code, e.message));
     }
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getWorkspaceHierarchySchema failed', { message: e?.message }));
+  }
+});
+
+// NGDEV-373 — move destination statuses for activityTypeKey (static paths before /activities/:id)
+router.get('/workspaces/:workspaceId/move-destination-statuses', authenticateToken, async (req, res) => {
+  try {
+    const activityTypeKey =
+      typeof req.query.activityTypeKey === 'string' ? req.query.activityTypeKey.trim() : '';
+    const result = await mcpListMoveDestinationStatuses({
+      targetWorkspaceId: req.params.workspaceId,
+      activityTypeKey,
+      actor: actor(req),
+    });
+    if (!result.ok) return sendServiceError(res, result);
+    return res.json(mcpOk(result.data));
+  } catch (e: any) {
+    return res
+      .status(500)
+      .json(mcpErr('INTERNAL_ERROR', 'listMoveDestinationStatuses failed', { message: e?.message }));
+  }
+});
+
+router.get('/activities/move-targets', authenticateToken, async (req, res) => {
+  try {
+    const result = await mcpListMoveTargetWorkspaces({ actor: actor(req) });
+    if (!result.ok) return sendServiceError(res, result);
+    return res.json(mcpOk(result.data));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'listMoveTargetWorkspaces failed', { message: e?.message }));
+  }
+});
+
+router.post('/activities/move-to-workspace', authenticateToken, async (req, res) => {
+  const write = requireWriteEnabled();
+  if (!write.ok) return res.status(write.status).json(mcpErr('FORBIDDEN', write.message));
+
+  const body = (req.body || {}) as {
+    activityIds?: unknown;
+    targetWorkspaceId?: unknown;
+    activityTypeKey?: unknown;
+    statusKey?: unknown;
+  };
+  const activityIds = Array.isArray(body.activityIds)
+    ? body.activityIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+
+  try {
+    const result = await mcpMoveActivitiesToWorkspace({
+      activityIds,
+      targetWorkspaceId: typeof body.targetWorkspaceId === 'string' ? body.targetWorkspaceId : '',
+      activityTypeKey: typeof body.activityTypeKey === 'string' ? body.activityTypeKey : '',
+      statusKey: typeof body.statusKey === 'string' ? body.statusKey : '',
+      actor: actor(req),
+    });
+    if (!result.ok) return sendServiceError(res, result);
+    return res.json(mcpOk(result.data));
+  } catch (e: any) {
+    return res.status(500).json(mcpErr('INTERNAL_ERROR', 'moveActivitiesToWorkspace failed', { message: e?.message }));
   }
 });
 

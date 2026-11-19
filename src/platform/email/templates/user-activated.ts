@@ -11,7 +11,7 @@ export function composeUserActivatedEmail(
   branding: EmailBranding,
 ): EmailTemplateResult {
   const cardRowsHtml =
-    emailHeaderPartial(branding) + userActivatedBodyFragment(ctx, branding.productName) + emailFooterPartial(branding);
+    emailHeaderPartial(branding) + userActivatedBodyFragment(ctx, branding) + emailFooterPartial(branding);
   const html = baseEmailLayout({
     documentTitle: `Your ${branding.productName} account is active`,
     preheader: `Your account is ready — sign in to ${branding.productName}.`,

@@ -17,6 +17,11 @@ export async function loadCollaborationEmailBranding(): Promise<EmailBranding> {
       fromName: true,
       fromEmail: true,
       replyToEmail: true,
+      appearancePreset: true,
+      appearanceCustomSidebar: true,
+      appearanceCustomSidebarFg: true,
+      appearanceCustomPrimary: true,
+      appearanceCustomPrimaryFg: true,
     },
   });
   return buildEmailBranding(row, getFrontendBaseUrl());
@@ -53,6 +58,8 @@ export function composeCollaborationNotificationEmail(
     introInnerHtml: params.introInnerHtml,
     detailLines: params.detailLines,
     primaryCta: params.primaryCta,
+    ctaBackgroundColor: branding.primary,
+    ctaColor: branding.primaryFg,
     disclaimerText: disclaimer,
   });
   const cardRowsHtml = emailHeaderPartial(branding) + body + emailFooterPartial(branding);

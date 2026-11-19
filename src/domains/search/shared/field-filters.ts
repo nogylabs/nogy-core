@@ -109,3 +109,31 @@ export function buildLabelsWhereClause(labels: string[]): any | null {
     })),
   };
 }
+
+/** NGDEV-362-P1 — structured label operators for MCP searchActivities. */
+export type LabelsFilterOperator = 'containsAny' | 'containsAll' | 'containsNone';
+
+export function buildLabelsOperatorWhere(
+  operator: LabelsFilterOperator,
+  values: string[],
+): any | null {
+  const labels = values.map((v) => (typeof v === 'string' ? v.trim() : '')).filter((v) => v.length > 0);
+  if (labels.length === 0) return null;
+
+  const anyClause = {
+    OR: labels.map((label) => ({
+      tags: { array_contains: [label] },
+    })),
+  };
+
+  if (operator === 'containsAny') return anyClause;
+  if (operator === 'containsAll') {
+    return {
+      AND: labels.map((label) => ({
+        tags: { array_contains: [label] },
+      })),
+    };
+  }
+  // containsNone
+  return { NOT: anyClause };
+}

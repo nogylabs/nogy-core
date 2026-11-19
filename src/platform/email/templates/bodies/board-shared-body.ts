@@ -1,9 +1,10 @@
+import type { EmailBranding } from '../../branding/branding.types.js';
 import type { BoardSharedEmailContext } from '../email-contexts.js';
 import { escapeHtml } from '../html-escape.js';
 import { emailButtonPartial } from '../partials/email-button.js';
 import { EMAIL_HEADING, EMAIL_TEXT } from '../partials/email-styles.js';
 
-export function boardSharedBodyFragment(ctx: BoardSharedEmailContext): string {
+export function boardSharedBodyFragment(ctx: BoardSharedEmailContext, branding: EmailBranding): string {
   const sharer = escapeHtml(ctx.sharerEmail);
   const board = escapeHtml(ctx.boardName);
   const ws = escapeHtml(ctx.workspaceName);
@@ -20,7 +21,12 @@ export function boardSharedBodyFragment(ctx: BoardSharedEmailContext): string {
                   </p>
                 </td>
               </tr>
-              ${emailButtonPartial({ label: 'View board', href: urlAttr })}`;
+              ${emailButtonPartial({
+                label: 'View board',
+                href: urlAttr,
+                backgroundColor: branding.primary,
+                color: branding.primaryFg,
+              })}`;
 }
 
 export function boardSharedBodyText(ctx: BoardSharedEmailContext): string {

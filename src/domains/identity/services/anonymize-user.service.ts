@@ -1,5 +1,5 @@
 import prisma from '../../../platform/persistence/prisma.js';
-import { DELETED_USER_DISPLAY_NAME } from './user-lifecycle.constants.js';
+import { formatDeletedUserDisplayName } from './user-lifecycle.constants.js';
 import {
   assertNotLastActiveSystemAdmin,
   assertNotSystemOrigin,
@@ -38,7 +38,7 @@ export async function anonymizeUser(params: {
   await prisma.user.update({
     where: { id: params.userId },
     data: {
-      fullName: DELETED_USER_DISPLAY_NAME,
+      fullName: formatDeletedUserDisplayName(params.userId),
       email: null,
       password: null,
       lifecycleStatus: 'ANONYMIZED',

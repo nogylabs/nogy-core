@@ -3,8 +3,10 @@ import type { DuePreset, SortBy, SortOrder } from './query-params.js';
 import { buildDuePresetWhere } from './due-date-presets.js';
 import {
   buildCustomFieldWhereClauses,
+  buildLabelsOperatorWhere,
   buildLabelsWhereClause,
   type CustomFieldFilter,
+  type LabelsFilterOperator,
 } from './field-filters.js';
 
 // MVP0 visibility model:
@@ -36,6 +38,11 @@ export function buildActivitySearchWhere(args: {
   openOnly?: boolean;
   priorityIds?: string[];
   labels?: string[];
+  /** NGDEV-362 — default containsAny (UI). MCP may pass containsAll / containsNone. */
+  labelsOperator?: LabelsFilterOperator;
+  parentIds?: string[];
+  updatedAfter?: Date | null;
+  updatedBefore?: Date | null;
   customFieldFilters?: CustomFieldFilter[];
   instanceTimezone?: string;
   refDate?: Date;
@@ -52,6 +59,10 @@ export function buildActivitySearchWhere(args: {
     openOnly = false,
     priorityIds = [],
     labels = [],
+    labelsOperator = 'containsAny',
+    parentIds = [],
+    updatedAfter = null,
+    updatedBefore = null,
     customFieldFilters = [],
     instanceTimezone = 'UTC',
     refDate = new Date(),
@@ -66,18 +77,27 @@ export function buildActivitySearchWhere(args: {
   const andExtra: any[] = [];
   if (statusClauses.length > 1) andExtra.push(...statusClauses);
 
-  const labelsClause = buildLabelsWhereClause(labels);
+  const labelsClause =
+    labelsOperator === 'containsAny'
+      ? buildLabelsWhereClause(labels)
+      : buildLabelsOperatorWhere(labelsOperator, labels);
   if (labelsClause) andExtra.push(labelsClause);
   andExtra.push(...buildCustomFieldWhereClauses(customFieldFilters));
+
+  const updatedAtRange: Record<string, Date> = {};
+  if (updatedAfter) updatedAtRange.gte = updatedAfter;
+  if (updatedBefore) updatedAtRange.lte = updatedBefore;
 
   const base: any = {
     archivedAt: null,
     ...(effectiveWorkspaceIds && effectiveWorkspaceIds.length > 0 ? { workspaceId: { in: effectiveWorkspaceIds } } : {}),
     ...(assigneeIds.length > 0 ? { assigneeId: { in: assigneeIds } } : {}),
     ...(reporterIds.length > 0 ? { reporterId: { in: reporterIds } } : {}),
+    ...(parentIds.length > 0 ? { parentId: { in: parentIds } } : {}),
     ...(typeKeys.length > 0 ? { activityType: { key: { in: typeKeys } } } : {}),
     ...(priorityIds.length > 0 ? { priorityOptionId: { in: priorityIds } } : {}),
     ...(openOnly ? { completedAt: null } : {}),
+    ...(Object.keys(updatedAtRange).length > 0 ? { updatedAt: updatedAtRange } : {}),
     ...dueWhere,
     ...(statusClauses.length === 1 ? statusClauses[0] : {}),
     ...(q

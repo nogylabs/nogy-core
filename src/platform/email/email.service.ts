@@ -31,6 +31,11 @@ const INSTANCE_BRANDING_SELECT = {
   fromName: true,
   fromEmail: true,
   replyToEmail: true,
+  appearancePreset: true,
+  appearanceCustomSidebar: true,
+  appearanceCustomSidebarFg: true,
+  appearanceCustomPrimary: true,
+  appearanceCustomPrimaryFg: true,
 } as const;
 
 const INSTANCE_SMTP_SELECT = {
