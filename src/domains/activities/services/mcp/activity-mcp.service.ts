@@ -550,11 +550,21 @@ export async function mcpTransitionActivity(params: {
 
   const nextCompletedAt = isDoneStatus(targetStatus) ? activity.completedAt || new Date() : null;
 
+  const { syncSessionsOnStatusChange } = await import('../time-tracking/work-session.service.js');
+
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.activity.update({
       where: { id: activity.id },
       data: { currentStatusId: targetStatus.id, completedAt: nextCompletedAt },
       select: activityCompactSelect,
+    });
+
+    await syncSessionsOnStatusChange({
+      activityId: activity.id,
+      trackingMode: activity.trackingMode,
+      fromCategory: activity.currentStatus?.category,
+      toCategory: targetStatus.category,
+      tx,
     });
 
     await createActivityEvent(tx, {
@@ -597,6 +607,30 @@ export async function mcpTransitionActivity(params: {
 
     return row;
   });
+
+  // MCP DONE → auto-confirm pending suggestions (default Confirm).
+  if (isDoneStatus(targetStatus)) {
+    try {
+      const { computePendingSuggestions } = await import(
+        '../time-tracking/time-suggestion.service.js'
+      );
+      const { confirmSessionSuggestions } = await import('../time-tracking/time-entry.service.js');
+      const pending = await computePendingSuggestions(activity.id);
+      if (pending.pendingMinutes > 0 || pending.suggestions.length > 0) {
+        await confirmSessionSuggestions({
+          activityId: activity.id,
+          actorUserId: params.actor.userId,
+          authorUserId: activity.assigneeId || params.actor.userId,
+          sessionId: pending.openSessionId,
+          days: pending.suggestions.map((s) => ({ workDate: s.workDate, minutes: s.minutes })),
+          checkpointThrough: new Date(),
+          keepSessionOpen: false,
+        });
+      }
+    } catch (e) {
+      console.warn('[mcpTransitionActivity] auto-confirm pending failed', e);
+    }
+  }
 
   return { ok: true, data: { activity: toActivityCompactSummary(updated) } };
 }

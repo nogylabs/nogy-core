@@ -83,6 +83,8 @@ model User {
   catalogueEditors         CatalogueEditor[]
   /// NG-759-P17 — kind-wide product/service manager grants (existing + future entities)
   catalogueKindManagers    CatalogueKindManager[]
+  timeEntriesAsAuthor      TimeEntry[]              @relation("TimeEntryAuthor")
+  timeEntriesAsActor       TimeEntry[]              @relation("TimeEntryActor")
 }
 
 /// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
@@ -329,6 +331,7 @@ model Workspace {
   rolePermissions            WorkspaceRolePermission[]
   notificationSchemes        NotificationScheme[]
   prioritySchemes            PriorityScheme[]
+  estimationSchemes          EstimationScheme[]
   domainEvents               DomainEvent[]
   planMilestones             WorkspaceMilestone[]
   planReleases               WorkspaceRelease[]
@@ -825,12 +828,24 @@ model Activity {
   /// NGF-044 / NG-715 — soft archive (null = active).
   archivedAt                  DateTime?
   archivedByUserId            String?
+  /// NGF-019 / NGDEV-397 — soft delete (independent of archivedAt).
+  deletedAt                   DateTime?
+  /// NGF-019 / NGDEV-397 — per-activity estimate + tracking (seeded on create; defaults never rewrite).
+  estimateMode                EstimationMode?
+  estimateMinutes             Int?
+  trackingMode                ActivityTrackingMode               @default(AUTOMATIC)
+  spentDirectMinutes          Int                                @default(0)
+  spentChildrenMinutes        Int                                @default(0)
+  effectiveEstimateMinutes    Int?
+  aggregatesVersion           Int                                @default(0)
   createdAt                   DateTime                           @default(now())
   updatedAt                   DateTime                           @updatedAt
   /// NG-726-P3 — shared chronological activity clock. Not @updatedAt.
   lastActivityAt              DateTime                           @default(now())
   lastActivityType            ActivityRecencyType                @default(CREATED)
   archivedBy                  User?                              @relation("ActivityArchivedBy", fields: [archivedByUserId], references: [id], onDelete: SetNull)
+  workSessions                WorkSession[]
+  timeEntries                 TimeEntry[]
   priorityOption              PriorityOption?                    @relation(fields: [priorityOptionId], references: [id], onDelete: SetNull)
   activityType                ActivityType                       @relation(fields: [activityTypeId], references: [id])
   assignee                    User?                              @relation("ActivityAssignee", fields: [assigneeId], references: [id])
@@ -873,6 +888,7 @@ model Activity {
   @@index([workspaceId, assigneeId, onboardingCatalogKey])
   @@index([priorityOptionId])
   @@index([workspaceId, archivedAt])
+  @@index([workspaceId, deletedAt])
   @@index([lastActivityAt, id])
   @@index([workspaceId, lastActivityAt, id])
   @@index([formCode])
@@ -1031,6 +1047,130 @@ model PriorityOption {
 
   @@unique([schemeId, key])
   @@index([schemeId, weight])
+}
+
+/// NGF-019 / NGDEV-398: instance working calendar (timezone stays on InstanceSettings).
+model WorkingCalendar {
+  id                String                     @id @default(uuid())
+  instanceKey       String                     @unique @default("INSTANCE")
+  /// Weekday ints 0=Sun … 6=Sat (JSON array)
+  workingDays       Json
+  dailyHoursMinutes Int                        @default(480)
+  workStartTime     String                     @default("07:00")
+  workEndTime       String                     @default("19:00")
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+  holidays          WorkingCalendarHoliday[]
+  revisions         WorkingCalendarRevision[]
+}
+
+model WorkingCalendarHoliday {
+  id                String          @id @default(uuid())
+  workingCalendarId String
+  startDate         DateTime        @db.Date
+  endDate           DateTime?       @db.Date
+  name              String
+  repeatYearly      Boolean         @default(false)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  workingCalendar   WorkingCalendar @relation(fields: [workingCalendarId], references: [id], onDelete: Cascade)
+
+  @@index([workingCalendarId, startDate, endDate])
+}
+
+model WorkingCalendarRevision {
+  id                String          @id @default(uuid())
+  workingCalendarId String
+  versionNumber     Int
+  effectiveFrom     DateTime
+  configSnapshot    Json
+  holidaysSnapshot  Json
+  createdAt         DateTime        @default(now())
+  workingCalendar   WorkingCalendar @relation(fields: [workingCalendarId], references: [id], onDelete: Cascade)
+  workSessions      WorkSession[]
+
+  @@unique([workingCalendarId, versionNumber])
+  @@index([workingCalendarId, effectiveFrom])
+}
+
+/// NGF-019 / NGDEV-398: workspace estimation defaults (PriorityScheme-like CUSTOM override).
+model EstimationScheme {
+  id              String                   @id @default(uuid())
+  workspaceId     String?
+  name            String
+  isSystemDefault Boolean                  @default(false)
+  isActive        Boolean                  @default(true)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  workspace       Workspace?               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  levels          EstimationLevelDefault[]
+
+  @@index([workspaceId])
+  @@index([workspaceId, isActive])
+}
+
+model EstimationLevelDefault {
+  id            String               @id @default(uuid())
+  schemeId      String
+  level         Int
+  mode          EstimationMode       @default(MANUAL)
+  effortMinutes Int?
+  /// NGF-019 / NGDEV-397 — tracking default separate from estimate mode.
+  trackingMode  ActivityTrackingMode @default(AUTOMATIC)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  scheme        EstimationScheme     @relation(fields: [schemeId], references: [id], onDelete: Cascade)
+
+  @@unique([schemeId, level])
+  @@index([schemeId, level])
+}
+
+/// NGF-019 / NGDEV-397 — status-category work sessions (UTC timestamps; no daily timer rows).
+model WorkSession {
+  id                 String                   @id @default(uuid())
+  activityId         String
+  startedAt          DateTime
+  endedAt            DateTime?
+  reviewedThrough    DateTime?
+  calendarRevisionId String?
+  version            Int                      @default(1)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  activity           Activity                 @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  calendarRevision   WorkingCalendarRevision? @relation(fields: [calendarRevisionId], references: [id], onDelete: SetNull)
+  timeEntries        TimeEntry[]
+
+  @@index([activityId, endedAt])
+  @@index([activityId, startedAt])
+  @@index([calendarRevisionId])
+}
+
+/// NGF-019 / NGDEV-397 — confirmed/manual worklogs (integer minutes; soft-delete entry).
+model TimeEntry {
+  id           String          @id @default(uuid())
+  activityId   String
+  authorUserId String
+  actorUserId  String
+  workDate     DateTime        @db.Date
+  minutes      Int
+  /// Minutes from midnight (0–1439) for calendar placement; optional for legacy rows.
+  startMinute  Int?
+  source       TimeEntrySource
+  sessionId    String?
+  description  String?
+  version      Int             @default(1)
+  deletedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  activity     Activity        @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  author       User            @relation("TimeEntryAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  actor        User            @relation("TimeEntryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  session      WorkSession?    @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([activityId, workDate])
+  @@index([authorUserId, workDate])
+  @@index([sessionId])
+  @@index([activityId, deletedAt, createdAt])
 }
 
 model ActivityEvent {
@@ -1448,6 +1588,25 @@ enum PortfolioTemplate {
   SAFE_FULL
   SAFE_BASIC
   WATERFALL
+}
+
+/// NGF-019 / NGDEV-398 — estimation default mode per hierarchy level
+enum EstimationMode {
+  MANUAL
+  ROLLUP
+}
+
+/// NGF-019 / NGDEV-397 — automatic session tracking mode (separate from EstimationMode)
+enum ActivityTrackingMode {
+  AUTOMATIC
+  MANUAL_ONLY
+  ROLLUP_ONLY
+}
+
+/// NGF-019 / NGDEV-397 — worklog source
+enum TimeEntrySource {
+  MANUAL
+  AUTO_CONFIRMED
 }
 
 /// Workspace collaboration roles: explicit **`GUEST` \| `MEMBER` \| `MANAGER`** on `WorkspaceMembership` (named users). **Everyone** (OPEN audience) is not stored — NG-088 / NG-045.

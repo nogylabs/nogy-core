@@ -518,16 +518,27 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
           },
         },
         children: {
+          // NGDEV-406 / NGB-105: default child list excludes archived
+          where: { archivedAt: null },
           select: {
             id: true,
             key: true,
             summary: true,
+            workspaceId: true,
             updatedAt: true,
-            activityType: { select: { key: true, name: true, icon: true, color: true } },
+            spentDirectMinutes: true,
+            spentChildrenMinutes: true,
+            activityType: { select: { id: true, key: true, name: true, icon: true, color: true } },
             assignee: { select: { id: true, email: true, fullName: true } },
             reporter: { select: { id: true, email: true, fullName: true } },
             currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
             priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
+            workSessions: {
+              where: { endedAt: null },
+              select: { startedAt: true },
+              take: 1,
+              orderBy: { startedAt: 'desc' },
+            },
           },
           orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
         },
@@ -622,17 +633,27 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             },
           },
           children: {
+            // NGDEV-406 / NGB-105: default child list excludes archived
+            where: { archivedAt: null },
             select: {
               id: true,
               key: true,
               summary: true,
               workspaceId: true,
               updatedAt: true,
-              activityType: { select: { key: true, name: true, icon: true, color: true } },
+              spentDirectMinutes: true,
+              spentChildrenMinutes: true,
+              activityType: { select: { id: true, key: true, name: true, icon: true, color: true } },
               assignee: { select: { id: true, email: true, fullName: true } },
               reporter: { select: { id: true, email: true, fullName: true } },
               currentStatus: { select: { id: true, key: true, name: true, color: true, category: true } },
               priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
+              workSessions: {
+                where: { endedAt: null },
+                select: { startedAt: true },
+                take: 1,
+                orderBy: { startedAt: 'desc' },
+              },
             },
             orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }],
           },
@@ -933,6 +954,20 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
 
     await enrichActivityGraphUsers(activity);
 
+    const childrenPayload = ((activity as any).children || []).map((child: any) => {
+      const direct = child.spentDirectMinutes || 0;
+      const rollup = child.spentChildrenMinutes || 0;
+      const openStartedAt = child.workSessions?.[0]?.startedAt ?? null;
+      const { workSessions: _ws, ...rest } = child;
+      return {
+        ...rest,
+        spentMinutes: direct + rollup,
+        spentDirectMinutes: direct,
+        spentChildrenMinutes: rollup,
+        activeSessionStartedAt: openStartedAt ? new Date(openStartedAt).toISOString() : null,
+      };
+    });
+
     const result = {
       id: activity.id,
       key: activity.key,
@@ -941,7 +976,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       description: activity.description,
       parentId: (activity as any).parentId || null,
       parentChain,
-      children: (activity as any).children || [],
+      children: childrenPayload,
       activityTypeLevel,
       activityType: activity.activityType,
       currentStatus: activity.currentStatus,

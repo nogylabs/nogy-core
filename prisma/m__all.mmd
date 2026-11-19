@@ -105,6 +105,12 @@ erDiagram
   ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
+  ACTIVITY ||--o{ WORK_SESSION : "time sessions"
+  ACTIVITY ||--o{ TIME_ENTRY : "worklogs"
+  USER ||--o{ TIME_ENTRY : "author"
+  USER ||--o{ TIME_ENTRY : "actor"
+  WORK_SESSION ||--o{ TIME_ENTRY : "confirmed from"
+  WORKING_CALENDAR_REVISION ||--o{ WORK_SESSION : "as-of calendar"
   USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
   USER ||--o{ STORED_FILE : "uploaded files"
@@ -113,6 +119,11 @@ erDiagram
   PRIORITY_OPTION ||--o{ ACTIVITY : "priority"
   WORKSPACE ||--o{ PRIORITY_SCHEME : "custom priority schemes"
   PRIORITY_SCHEME ||--o{ PRIORITY_OPTION : "options"
+  %% NGF-019 / NGDEV-398 — Working Calendar (see m_working_calendar.mmd); timezone on INSTANCE_SETTINGS
+  WORKING_CALENDAR ||--o{ WORKING_CALENDAR_HOLIDAY : holidays
+  WORKING_CALENDAR ||--o{ WORKING_CALENDAR_REVISION : snapshots
+  WORKSPACE ||--o{ ESTIMATION_SCHEME : "custom estimation defaults"
+  ESTIMATION_SCHEME ||--o{ ESTIMATION_LEVEL_DEFAULT : "per level"
 
   %% --- Activity custom fields ---
   ACTIVITY ||--o{ ACTIVITY_FIELD_VALUE : "has values"
@@ -631,6 +642,44 @@ erDiagram
     %% NG-715 archive lifecycle
     datetime archivedAt
     string archivedByUserId
+    %% NGF-019 / NGDEV-397 time tracking
+    datetime deletedAt
+    string estimateMode
+    int estimateMinutes
+    string trackingMode
+    int spentDirectMinutes
+    int spentChildrenMinutes
+    int effectiveEstimateMinutes
+    int aggregatesVersion
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORK_SESSION {
+    string id
+    string activityId
+    datetime startedAt
+    datetime endedAt
+    datetime reviewedThrough
+    string calendarRevisionId
+    int version
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  TIME_ENTRY {
+    string id
+    string activityId
+    string authorUserId
+    string actorUserId
+    date workDate
+    int minutes
+    int startMinute
+    string source
+    string sessionId
+    string description
+    int version
+    datetime deletedAt
     datetime createdAt
     datetime updatedAt
   }
@@ -1014,6 +1063,59 @@ erDiagram
     string color
     int weight
     boolean isDefault
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  %% NGF-019 / NGDEV-398 — Working Calendar (see m_working_calendar.mmd)
+  WORKING_CALENDAR {
+    string id
+    string instanceKey
+    json workingDays
+    int dailyHoursMinutes
+    string workStartTime
+    string workEndTime
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKING_CALENDAR_HOLIDAY {
+    string id
+    string workingCalendarId
+    date startDate
+    date endDate
+    string name
+    boolean repeatYearly
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKING_CALENDAR_REVISION {
+    string id
+    string workingCalendarId
+    int versionNumber
+    datetime effectiveFrom
+    json configSnapshot
+    json holidaysSnapshot
+    datetime createdAt
+  }
+
+  ESTIMATION_SCHEME {
+    string id
+    string workspaceId
+    string name
+    boolean isSystemDefault
+    boolean isActive
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  ESTIMATION_LEVEL_DEFAULT {
+    string id
+    string schemeId
+    int level
+    string mode
+    int effortMinutes
     datetime createdAt
     datetime updatedAt
   }

@@ -328,7 +328,8 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
       where: { workspaceId: id, parentId: activityId, archivedAt: null },
       select: {
         ...ACTIVITY_LIST_SELECT,
-        _count: { select: { children: true } },
+        // NGDEV-406 / NGB-105: expand indicator ignores archived-only children
+        _count: { select: { children: { where: { archivedAt: null } } } },
       },
       orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
     });
@@ -582,7 +583,8 @@ router.get('/:id/activities', async (req: any, res) => {
           where: rootWhere,
           select: {
             ...ACTIVITY_LIST_SELECT,
-            _count: { select: { children: true } },
+            // NGDEV-406 / NGB-105: expand indicator ignores archived-only children
+            _count: { select: { children: { where: { archivedAt: null } } } },
           },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take,

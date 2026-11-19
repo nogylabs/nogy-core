@@ -20,6 +20,11 @@ erDiagram
   ACTIVITY o|..o{ STORED_FILE_LINK : "attachments (kind=ATTACHMENT)"
   ACTIVITY ||--o{ ACTIVITY_COMMENT : "has comments"
   ACTIVITY ||--o{ ACTIVITY_EVENT : "has events"
+  ACTIVITY ||--o{ WORK_SESSION : "time sessions (NGF-019)"
+  ACTIVITY ||--o{ TIME_ENTRY : "worklogs (NGF-019)"
+  USER ||--o{ TIME_ENTRY : "author"
+  USER ||--o{ TIME_ENTRY : "actor"
+  WORK_SESSION ||--o{ TIME_ENTRY : "confirmed from"
   USER ||--o{ ACTIVITY_COMMENT : "authored comments"
   USER ||--o{ ACTIVITY_EVENT : "acted on"
   USER ||--o{ STORED_FILE : "uploaded files"
@@ -88,6 +93,43 @@ erDiagram
     %% NG-715 archive lifecycle
     datetime archivedAt
     string archivedByUserId
+    %% NGF-019 / NGDEV-397 time tracking
+    datetime deletedAt
+    string estimateMode
+    int estimateMinutes
+    string trackingMode
+    int spentDirectMinutes
+    int spentChildrenMinutes
+    int effectiveEstimateMinutes
+    int aggregatesVersion
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORK_SESSION {
+    string id
+    string activityId
+    datetime startedAt
+    datetime endedAt
+    datetime reviewedThrough
+    string calendarRevisionId
+    int version
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  TIME_ENTRY {
+    string id
+    string activityId
+    string authorUserId
+    string actorUserId
+    date workDate
+    int minutes
+    string source
+    string sessionId
+    string description
+    int version
+    datetime deletedAt
     datetime createdAt
     datetime updatedAt
   }

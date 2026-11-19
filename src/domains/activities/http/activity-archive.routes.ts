@@ -110,7 +110,13 @@ router.post('/bulk/archive', authenticateToken, async (req, res) => {
         await assertArchiveActivities(actor(req).userId, actor(req).globalRole, ws);
       }
     }
-    const result = await bulkArchiveActivities({ ids, actorId: actor(req).userId, workspaceId });
+    const includeChildren = (req.body as any)?.includeChildren !== false;
+    const result = await bulkArchiveActivities({
+      ids,
+      actorId: actor(req).userId,
+      workspaceId,
+      includeChildren,
+    });
     return res.json(result);
   } catch (err) {
     if (sendAuthzError(res, err)) return;
@@ -178,7 +184,8 @@ router.post('/:id/archive', authenticateToken, async (req, res) => {
     const ws = await workspaceIdForActivity(id);
     if (!ws) return res.status(404).json({ error: 'Activity not found' });
     await assertArchiveActivities(actor(req).userId, actor(req).globalRole, ws);
-    await archiveActivity({ activityId: id, actorId: actor(req).userId });
+    const includeChildren = (req.body as any)?.includeChildren !== false;
+    await archiveActivity({ activityId: id, actorId: actor(req).userId, includeChildren });
     return res.json({ ok: true });
   } catch (err) {
     if (sendAuthzError(res, err)) return;

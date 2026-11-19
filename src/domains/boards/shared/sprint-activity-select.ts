@@ -37,6 +37,14 @@ export const SPRINT_ACTIVITY_LIST_SELECT = {
     },
   },
   priorityOptionId: true,
+  spentDirectMinutes: true,
+  spentChildrenMinutes: true,
+  workSessions: {
+    where: { endedAt: null },
+    select: { startedAt: true },
+    orderBy: { startedAt: 'desc' },
+    take: 1,
+  },
   priorityOption: {
     select: {
       id: true,
@@ -90,6 +98,9 @@ export type SprintActivityListRow = {
     category: string;
   };
   priorityOptionId: string | null;
+  spentDirectMinutes: number;
+  spentChildrenMinutes: number;
+  workSessions?: Array<{ startedAt: Date }>;
   priorityOption: {
     id: string;
     key: string;
@@ -100,6 +111,19 @@ export type SprintActivityListRow = {
   reporter: { id: string; email: string; fullName: string | null };
   assignee: { id: string; email: string; fullName: string | null } | null;
 };
+
+/** Strip nested workSessions; expose ISO activeSessionStartedAt for board/list JSON. */
+export function withActiveSessionStartedAt<T extends { workSessions?: Array<{ startedAt: Date }> }>(
+  row: T,
+): Omit<T, 'workSessions'> & { activeSessionStartedAt: string | null } {
+  const { workSessions, ...rest } = row;
+  return {
+    ...(rest as Omit<T, 'workSessions'>),
+    activeSessionStartedAt: workSessions?.[0]?.startedAt
+      ? workSessions[0].startedAt.toISOString()
+      : null,
+  };
+}
 
 export function activityToSprintDto(
   row: SprintActivityListRow,
@@ -126,6 +150,9 @@ export function activityToSprintDto(
     currentStatus: row.currentStatus,
     priorityOptionId: row.priorityOptionId,
     priorityOption: row.priorityOption,
+    spentDirectMinutes: row.spentDirectMinutes ?? 0,
+    spentChildrenMinutes: row.spentChildrenMinutes ?? 0,
+    activeSessionStartedAt: row.workSessions?.[0]?.startedAt?.toISOString() ?? null,
     reporter: row.reporter,
     assignee: row.assignee,
     storyPoints,
