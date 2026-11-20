@@ -11,6 +11,7 @@ import { UserLifecycleError } from '../services/user-lifecycle.errors.js';
 import { findUserByEmail } from '../user-email-lookup.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import settingsRoutes from './system-settings.routes.js';
+import workingCalendarRoutes from './system-working-calendar.routes.js';
 import smtpRoutes from './system-smtp.routes.js';
 import systemNotificationRoutes from '../../notifications/http/system-notification.routes.js';
 import systemNotificationJobsRoutes from '../../notifications/http/system-notification-jobs.routes.js';
@@ -28,8 +29,9 @@ function sendLifecycleError(res: import('express').Response, err: unknown) {
   throw err;
 }
 
-// Mount settings sub-routers (smtp first to avoid prefix collision)
+// Mount settings sub-routers (smtp + working-calendar before generic /settings)
 router.use('/settings/smtp', smtpRoutes);
+router.use('/settings/working-calendar', workingCalendarRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/notifications', systemNotificationRoutes);
 router.use('/notifications', systemNotificationJobsRoutes);

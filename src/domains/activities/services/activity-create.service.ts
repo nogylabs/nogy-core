@@ -4,6 +4,7 @@ import { createActivityEvent } from './activity-events.service.js';
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
 import { allocateNextActivityKey } from './activity-key-allocation.service.js';
 import { nowMs, recordCreateTxSpan } from './activity-create-tx-timing.js';
+import { resolveCreateDefaults } from './time-tracking/estimate-rollup.service.js';
 
 export { allocateNextActivityKey } from './activity-key-allocation.service.js';
 export {
@@ -77,6 +78,11 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
   recordCreateTxSpan('counter_update_wait_exec', afterAllocate - callbackStart);
   let t = afterAllocate;
 
+  const timeDefaults = await resolveCreateDefaults({
+    workspaceId: input.workspaceId,
+    activityTypeId: input.activityTypeId,
+  });
+
   const created = await tx.activity.create({
     data: {
       key,
@@ -102,6 +108,10 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
       externalEmail: input.externalEmail ?? undefined,
       privacyAcceptedAt: input.privacyAcceptedAt ?? undefined,
       thirdPartySharingAcceptedAt: input.thirdPartySharingAcceptedAt ?? undefined,
+      estimateMode: timeDefaults.estimateMode,
+      estimateMinutes: timeDefaults.estimateMinutes,
+      trackingMode: timeDefaults.trackingMode,
+      effectiveEstimateMinutes: timeDefaults.estimateMode === 'MANUAL' ? timeDefaults.estimateMinutes : null,
     },
     include: activityCreateInclude,
   });

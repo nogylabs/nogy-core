@@ -12,6 +12,8 @@ export type MoveActivitiesToWorkspaceInput = {
   targetWorkspaceId: string;
   activityTypeId: string;
   statusId: string;
+  /** When set (single-activity moves), retain/set parent after validation. Null/undefined clears. */
+  parentId?: string | null;
   actorId: string;
   actorRole: string | undefined;
 };
@@ -149,6 +151,34 @@ export async function moveActivitiesToWorkspace(
     });
   }
 
+  const requestedParentId =
+    input.parentId === '' || input.parentId == null ? null : input.parentId;
+  if (requestedParentId && ids.length !== 1) {
+    throw new WorkspaceAuthzError('parentId is only supported when moving a single activity', 400);
+  }
+  if (requestedParentId) {
+    if (requestedParentId === ids[0]) {
+      throw new WorkspaceAuthzError('Invalid parent: cannot set parent to self', 400);
+    }
+    const { validateActivityParentAssignment } = await import('./cross-workspace-parent.validation.js');
+    try {
+      await validateActivityParentAssignment({
+        childWorkspaceId: input.targetWorkspaceId,
+        childActivityTypeId: input.activityTypeId,
+        childActivityId: ids[0],
+        parentActivityId: requestedParentId,
+      });
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'CrossWorkspaceParentError') {
+        const e = err as { statusCode?: number };
+        const status: 400 | 403 | 404 =
+          e.statusCode === 403 || e.statusCode === 404 ? e.statusCode : 400;
+        throw new WorkspaceAuthzError(err.message, status);
+      }
+      throw err;
+    }
+  }
+
   const moved = await prisma.$transaction(async (tx) => {
     const results: MoveActivitiesToWorkspaceResult['moved'] = [];
 
@@ -157,7 +187,8 @@ export async function moveActivitiesToWorkspace(
       const previousKey = activity.key;
       const previousWorkspaceId = activity.workspaceId;
       const sameWorkspace = previousWorkspaceId === target.id;
-      const clearedParent = Boolean(activity.parentId);
+      const nextParentId = ids.length === 1 ? requestedParentId : null;
+      const clearedParent = Boolean(activity.parentId) && activity.parentId !== nextParentId && !nextParentId;
       const childCount = activity._count.children;
 
       if (childCount > 0) {
@@ -185,7 +216,7 @@ export async function moveActivitiesToWorkspace(
           key: nextKey,
           activityTypeId: input.activityTypeId,
           currentStatusId: input.statusId,
-          parentId: null,
+          parentId: nextParentId,
           ...(sameWorkspace ? {} : { assigneeId: null }),
           descriptionSearchExcerpt: excerpt,
         },
@@ -205,6 +236,7 @@ export async function moveActivitiesToWorkspace(
         meta: {
           activityTypeId: input.activityTypeId,
           statusId: input.statusId,
+          parentId: nextParentId,
           clearedParent,
           clearedChildren: childCount,
           clearedAssignee: sameWorkspace ? false : Boolean(activity.assigneeId),

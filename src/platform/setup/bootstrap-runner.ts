@@ -101,6 +101,8 @@ export async function runReferenceSeeds(): Promise<void> {
 }
 
 export async function bootstrapWarmInstance(client: PrismaClient = prisma): Promise<void> {
+  // Upgrade-safe activity-type catalog sync (idempotent upserts; no scheme auto-enable)
+  await seedActivityTypes();
   await seedPermissionsCatalog();
   await ensureDefaultMatricesForAllWorkspaces();
   await ensureOnboardingDeskWorkspace();

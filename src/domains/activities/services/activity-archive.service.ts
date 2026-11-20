@@ -29,6 +29,8 @@ export async function assertWorkspaceArchiveMutationAllowed(workspaceId: string)
 export async function archiveActivity(args: {
   activityId: string;
   actorId: string;
+  /** When false, archive parent only (active children unchanged). Default true. */
+  includeChildren?: boolean;
 }): Promise<void> {
   const row = await prisma.activity.findUnique({
     where: { id: args.activityId },
@@ -38,14 +40,22 @@ export async function archiveActivity(args: {
   if (row.archivedAt) throw new ActivityArchiveError('Activity is already archived', 409);
   await assertWorkspaceArchiveMutationAllowed(row.workspaceId);
 
-  const subtreeIds = await collectActiveActivitySubtreeIds(row.id, row.workspaceId);
+  const includeChildren = args.includeChildren !== false;
+  const subtreeIds = includeChildren
+    ? await collectActiveActivitySubtreeIds(row.id, row.workspaceId)
+    : [row.id];
   const now = new Date();
+
+  const { closeOpenSession } = await import('./time-tracking/work-session.service.js');
 
   await prisma.$transaction(async (tx) => {
     await tx.activity.updateMany({
       where: { id: { in: subtreeIds }, archivedAt: null },
       data: { archivedAt: now, archivedByUserId: args.actorId },
     });
+    for (const id of subtreeIds) {
+      await closeOpenSession({ activityId: id, at: now, tx });
+    }
     await auditActivityArchived(tx, {
       activityId: row.id,
       actorId: args.actorId,
@@ -65,11 +75,21 @@ export async function restoreActivity(args: {
 }): Promise<void> {
   const row = await prisma.activity.findUnique({
     where: { id: args.activityId },
-    select: { id: true, workspaceId: true, key: true, summary: true, archivedAt: true },
+    select: {
+      id: true,
+      workspaceId: true,
+      key: true,
+      summary: true,
+      archivedAt: true,
+      trackingMode: true,
+      currentStatus: { select: { category: true } },
+    },
   });
   if (!row) throw new ActivityArchiveError('Activity not found', 404);
   if (!row.archivedAt) throw new ActivityArchiveError('Activity is not archived', 409);
   await assertWorkspaceArchiveMutationAllowed(row.workspaceId);
+
+  const { openSessionIfNeeded } = await import('./time-tracking/work-session.service.js');
 
   await prisma.$transaction(async (tx) => {
     await tx.activity.update({
@@ -82,6 +102,16 @@ export async function restoreActivity(args: {
       key: row.key,
       summary: row.summary,
     });
+    if (
+      String(row.currentStatus?.category || '').toUpperCase() === 'IN_PROGRESS' &&
+      row.trackingMode === 'AUTOMATIC'
+    ) {
+      await openSessionIfNeeded({
+        activityId: row.id,
+        trackingMode: row.trackingMode,
+        tx,
+      });
+    }
   });
 }
 
@@ -136,7 +166,10 @@ export async function bulkArchiveActivities(args: {
   ids: string[];
   actorId: string;
   workspaceId?: string;
+  /** When false, archive each selected root only (no child cascade). Default true. */
+  includeChildren?: boolean;
 }): Promise<{ archived: number; skipped: number }> {
+  const includeChildren = args.includeChildren !== false;
   let archived = 0;
   let skipped = 0;
   for (const id of args.ids) {
@@ -153,7 +186,7 @@ export async function bulkArchiveActivities(args: {
         skipped += 1;
         continue;
       }
-      await archiveActivity({ activityId: id, actorId: args.actorId });
+      await archiveActivity({ activityId: id, actorId: args.actorId, includeChildren });
       archived += 1;
     } catch {
       skipped += 1;

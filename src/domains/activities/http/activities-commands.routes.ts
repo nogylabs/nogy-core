@@ -86,15 +86,23 @@ router.post('/move-to-workspace', authenticateToken, async (req, res) => {
       targetWorkspaceId?: unknown;
       activityTypeId?: unknown;
       statusId?: unknown;
+      parentId?: unknown;
     };
     const activityIds = Array.isArray(body.activityIds)
       ? body.activityIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
       : [];
+    const parentId =
+      body.parentId === null || body.parentId === ''
+        ? null
+        : typeof body.parentId === 'string'
+          ? body.parentId
+          : undefined;
     const result = await moveActivitiesToWorkspace({
       activityIds,
       targetWorkspaceId: typeof body.targetWorkspaceId === 'string' ? body.targetWorkspaceId : '',
       activityTypeId: typeof body.activityTypeId === 'string' ? body.activityTypeId : '',
       statusId: typeof body.statusId === 'string' ? body.statusId : '',
+      parentId,
       actorId,
       actorRole,
     });
@@ -136,6 +144,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
         assigneeId: true,
         summary: true,
         description: true,
+        estimateMode: true,
+        estimateMinutes: true,
+        trackingMode: true,
+        effectiveEstimateMinutes: true,
         workspace: {
           select: {
             slug: true,
@@ -162,6 +174,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
             assigneeId: true,
             summary: true,
             description: true,
+            estimateMode: true,
+            estimateMinutes: true,
+            trackingMode: true,
+            effectiveEstimateMinutes: true,
           },
         })
       : [];
@@ -184,6 +200,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
       assigneeId: string | null;
       summary: string;
       description: string | null;
+      estimateMode: 'MANUAL' | 'ROLLUP' | null;
+      estimateMinutes: number | null;
+      trackingMode: 'AUTOMATIC' | 'MANUAL_ONLY' | 'ROLLUP_ONLY';
+      effectiveEstimateMinutes: number | null;
     }> = [];
 
     const walk = (srcId: string, srcParentId: string | null) => {
@@ -197,6 +217,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
               assigneeId: source.assigneeId || null,
               summary: source.summary,
               description: source.description || null,
+              estimateMode: source.estimateMode,
+              estimateMinutes: source.estimateMinutes,
+              trackingMode: source.trackingMode,
+              effectiveEstimateMinutes: source.effectiveEstimateMinutes,
             }
           : allInWorkspace.find((a) => a.id === srcId);
       if (!row) return;
@@ -208,6 +232,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
         assigneeId: row.assigneeId || null,
         summary: row.summary,
         description: row.description || null,
+        estimateMode: (row as any).estimateMode ?? 'MANUAL',
+        estimateMinutes: (row as any).estimateMinutes ?? null,
+        trackingMode: (row as any).trackingMode ?? 'AUTOMATIC',
+        effectiveEstimateMinutes: (row as any).effectiveEstimateMinutes ?? null,
       });
       const kids = childrenByParent.get(row.id) || [];
       kids.forEach((k) => walk(k.id, row.id));
@@ -253,6 +281,10 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
             assigneeId: item.assigneeId,
             parentId: newParentId,
             rank: nextRank,
+            estimateMode: item.estimateMode ?? 'MANUAL',
+            estimateMinutes: item.estimateMinutes,
+            trackingMode: item.trackingMode ?? 'AUTOMATIC',
+            effectiveEstimateMinutes: item.effectiveEstimateMinutes,
           },
           select: { id: true, key: true, summary: true, workspaceId: true, reporterId: true, assigneeId: true },
         });
@@ -468,6 +500,14 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
     const newRank = getHighestRank(existingRanks);
     const completedAt = isDoneStatus(initialStatusRow) ? new Date() : null;
 
+    const { resolveCreateDefaults } = await import(
+      '../services/time-tracking/estimate-rollup.service.js'
+    );
+    const timeDefaults = await resolveCreateDefaults({
+      workspaceId: parent.workspaceId,
+      activityTypeId: resolvedTypeId,
+    });
+
     const created = await prisma.$transaction(async (tx) => {
       const activityKey = await allocateNextActivityKey(
         tx,
@@ -486,6 +526,11 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
           parentId: parent.id,
           rank: newRank,
           completedAt,
+          estimateMode: timeDefaults.estimateMode,
+          estimateMinutes: timeDefaults.estimateMinutes,
+          trackingMode: timeDefaults.trackingMode,
+          effectiveEstimateMinutes:
+            timeDefaults.estimateMode === 'MANUAL' ? timeDefaults.estimateMinutes : null,
         },
         select: {
           id: true,
@@ -586,6 +631,7 @@ router.patch('/:id/parent', authenticateToken, async (req, res) => {
       }
     }
 
+    const previousParentId = activity.parentId;
     const updated = await prisma.$transaction(async (tx) => {
       const row = await tx.activity.update({
         where: { id: activity.id },
@@ -618,6 +664,23 @@ router.patch('/:id/parent', authenticateToken, async (req, res) => {
 
       return row;
     });
+
+    try {
+      const { recomputeActivitySpentCaches } = await import(
+        '../services/time-tracking/spent-aggregate.service.js'
+      );
+      const { refreshEffectiveEstimate } = await import(
+        '../services/time-tracking/estimate-rollup.service.js'
+      );
+      await recomputeActivitySpentCaches(activity.id);
+      if (previousParentId) await recomputeActivitySpentCaches(previousParentId);
+      if (normalizedParentId) await recomputeActivitySpentCaches(normalizedParentId);
+      await refreshEffectiveEstimate(activity.id);
+      if (previousParentId) await refreshEffectiveEstimate(previousParentId);
+      if (normalizedParentId) await refreshEffectiveEstimate(normalizedParentId);
+    } catch (recomputeErr) {
+      console.warn('parent change time recompute failed', recomputeErr);
+    }
 
     return res.json({ ok: true, parentId: updated.parentId, parent: updated.parent });
   } catch (error) {
@@ -1131,11 +1194,31 @@ router.patch('/reorder-tree', authenticateToken, async (req, res) => {
     const afterRank = insertIndex < withoutDragged.length ? (withoutDragged[insertIndex].rank as string | null) : null;
     const newRank = insertIndex === 0 ? generateJiraRank(1) : calculateRankBetween(beforeRank, afterRank);
 
+    const previousParentId = dragged.parentId;
     const updated = await prisma.activity.update({
       where: { id: dragged.id },
       data: { parentId: newParentId, rank: newRank },
       select: { id: true, key: true, parentId: true, rank: true },
     });
+
+    if ((previousParentId || null) !== (newParentId || null)) {
+      try {
+        const { recomputeActivitySpentCaches } = await import(
+          '../services/time-tracking/spent-aggregate.service.js'
+        );
+        const { refreshEffectiveEstimate } = await import(
+          '../services/time-tracking/estimate-rollup.service.js'
+        );
+        await recomputeActivitySpentCaches(dragged.id);
+        if (previousParentId) await recomputeActivitySpentCaches(previousParentId);
+        if (newParentId) await recomputeActivitySpentCaches(newParentId);
+        await refreshEffectiveEstimate(dragged.id);
+        if (previousParentId) await refreshEffectiveEstimate(previousParentId);
+        if (newParentId) await refreshEffectiveEstimate(newParentId);
+      } catch (recomputeErr) {
+        console.warn('reorder-tree time recompute failed', recomputeErr);
+      }
+    }
 
     res.json({ success: true, activity: updated });
   } catch (error) {
@@ -1247,6 +1330,10 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
       ? activity.completedAt || new Date()
       : null;
 
+    const { syncSessionsOnStatusChange } = await import(
+      '../services/time-tracking/work-session.service.js'
+    );
+
     const updatedActivity = await prisma.$transaction(async (tx) => {
       const updated = await tx.activity.update({
         where: { id },
@@ -1287,6 +1374,14 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
             },
           },
         },
+      });
+
+      await syncSessionsOnStatusChange({
+        activityId: id,
+        trackingMode: (activity as any).trackingMode || 'AUTOMATIC',
+        fromCategory: activity.currentStatus?.category,
+        toCategory: targetStatus.category,
+        tx,
       });
 
       await touchActivityRecency(tx, id, 'STATUS');

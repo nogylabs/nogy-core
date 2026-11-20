@@ -30,6 +30,9 @@ export type MyWorkColumnCard = {
   dueDateIso: string | null;
   updatedAtIso: string;
   completedAtIso: string | null;
+  spentMinutes: number;
+  /** Open WorkSession startedAt ISO, or null (NGDEV-403-P3). */
+  activeSessionStartedAt?: string | null;
   columnKey: MyWorkColumnKey;
   waitingReason?: 'delegated' | 'workflow' | null;
 };
@@ -161,6 +164,14 @@ const rowSelect = {
   assignee: { select: { id: true, email: true, fullName: true } },
   reporter: { select: { id: true, email: true, fullName: true } },
   priorityOption: { select: { key: true, name: true, weight: true } },
+  spentDirectMinutes: true,
+  spentChildrenMinutes: true,
+  workSessions: {
+    where: { endedAt: null },
+    select: { startedAt: true },
+    orderBy: { startedAt: 'desc' as const },
+    take: 1,
+  },
 } as const;
 
 type Row = {
@@ -179,6 +190,9 @@ type Row = {
   assignee: { id: string; email: string; fullName: string | null } | null;
   reporter: { id: string; email: string; fullName: string | null } | null;
   priorityOption: { key: string; name: string; weight: number } | null;
+  spentDirectMinutes: number;
+  spentChildrenMinutes: number;
+  workSessions?: Array<{ startedAt: Date }>;
 };
 
 /**
@@ -433,6 +447,8 @@ export async function queryMyWorkColumn(args: {
     dueDateIso: row.dueDate ? row.dueDate.toISOString() : null,
     updatedAtIso: row.updatedAt.toISOString(),
     completedAtIso: row.completedAt ? row.completedAt.toISOString() : null,
+    spentMinutes: (row.spentDirectMinutes || 0) + (row.spentChildrenMinutes || 0),
+    activeSessionStartedAt: row.workSessions?.[0]?.startedAt?.toISOString() ?? null,
     columnKey,
     waitingReason: columnKey === 'waiting' ? waitingReasonFor(input, args.userId) : null,
   }));

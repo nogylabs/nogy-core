@@ -1,0 +1,38 @@
+erDiagram
+  %% NGF-019 / NGDEV-398 — Working Calendar domain
+  %% Timezone remains on INSTANCE_SETTINGS.defaultTimezone
+
+  WORKING_CALENDAR ||--o{ WORKING_CALENDAR_HOLIDAY : holidays
+  WORKING_CALENDAR ||--o{ WORKING_CALENDAR_REVISION : snapshots
+
+  WORKING_CALENDAR {
+    string id PK
+    string instanceKey UK
+    json workingDays
+    int dailyHoursMinutes
+    string workStartTime
+    string workEndTime
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKING_CALENDAR_HOLIDAY {
+    string id PK
+    string workingCalendarId FK
+    date startDate
+    date endDate
+    string name
+    boolean repeatYearly
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  WORKING_CALENDAR_REVISION {
+    string id PK
+    string workingCalendarId FK
+    int versionNumber
+    datetime effectiveFrom
+    json configSnapshot
+    json holidaysSnapshot
+    datetime createdAt
+  }
