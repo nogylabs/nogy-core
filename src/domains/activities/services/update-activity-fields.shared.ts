@@ -1,5 +1,6 @@
 import { ActivityEventType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { can } from '../../../platform/authz/workspace-authz.service.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import {
@@ -40,10 +41,12 @@ export type UpdateActivityFieldsSharedResult = Ok | Err;
 export async function updateActivityFieldsShared(params: {
   activityId: string;
   actorUserId: string;
+  /** NGDEV-467 — required so every caller is authorized here too (defense in depth). */
+  actorGlobalRole: string | undefined;
   /** Must match the Activity Edit UI payload shape (server-side patch). */
   patch: any;
 }): Promise<UpdateActivityFieldsSharedResult> {
-  const { activityId: id, actorUserId: actorId, patch } = params;
+  const { activityId: id, actorUserId: actorId, actorGlobalRole, patch } = params;
 
   const {
     summary,
@@ -67,6 +70,28 @@ export async function updateActivityFieldsShared(params: {
   });
   if (!activity) {
     return { ok: false, status: 404, code: 'NOT_FOUND', message: 'Activity not found' };
+  }
+
+  // NGDEV-467 / NGB-108: permission on the activity's own workspace, whatever route called us.
+  const mayEdit = await can(actorId, actorGlobalRole, activity.workspaceId, 'EDIT_ACTIVITIES');
+  if (!mayEdit) {
+    return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Not allowed to edit this activity' };
+  }
+  if (
+    patch?.assigneeId !== undefined &&
+    (patch.assigneeId || null) !== (activity.assigneeId || null) &&
+    !(await can(actorId, actorGlobalRole, activity.workspaceId, 'ASSIGN_ACTIVITIES'))
+  ) {
+    return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Not allowed to assign activities in this workspace' };
+  }
+  const changesStatus =
+    patch?.currentStatusId !== undefined && patch.currentStatusId !== activity.currentStatusId;
+  const changesType = patch?.activityTypeId !== undefined && patch.activityTypeId !== activity.activityTypeId;
+  if (
+    (changesStatus || changesType) &&
+    !(await can(actorId, actorGlobalRole, activity.workspaceId, 'TRANSITION_ACTIVITIES'))
+  ) {
+    return { ok: false, status: 403, code: 'FORBIDDEN', message: 'Not allowed to transition activities in this workspace' };
   }
 
   if (activityTypeId !== undefined && activityTypeId !== activity.activityTypeId) {

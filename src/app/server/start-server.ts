@@ -12,6 +12,7 @@ import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachme
 import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.service.js';
 import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-env-to-instance.js';
 import { ensureInstallBootstrapToken } from '../../platform/setup/install-bootstrap-token-store.js';
+import { initJwtSecret, WeakJwtSecretError } from '../../platform/auth/jwt-secret.js';
 
 dotenv.config();
 
@@ -94,6 +95,16 @@ async function runStartupInitialization(): Promise<void> {
 export async function startServer(): Promise<void> {
   const app = express();
   const port = Number(process.env.PORT || 4000);
+
+  try {
+    initJwtSecret();
+  } catch (e) {
+    if (e instanceof WeakJwtSecretError) {
+      console.error(e.message);
+      process.exit(1);
+    }
+    throw e;
+  }
 
   registerPdfGeneratorShutdown();
   initializeStorage();

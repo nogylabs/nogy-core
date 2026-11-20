@@ -324,6 +324,7 @@ export async function mcpUpdateActivityDescription(params: {
   const result = await updateActivityFieldsShared({
     activityId: params.activityId,
     actorUserId: params.actor.userId,
+    actorGlobalRole: params.actor.globalRole,
     patch: { description: params.description },
   });
   if (!result.ok) return err(result.status, result.code, result.message);
@@ -356,6 +357,7 @@ export async function mcpUpdateActivityFields(params: {
   const result = await updateActivityFieldsShared({
     activityId: params.activityId,
     actorUserId: params.actor.userId,
+    actorGlobalRole: params.actor.globalRole,
     patch: fieldValidation.patch,
   });
   if (!result.ok) return err(result.status, result.code, result.message);

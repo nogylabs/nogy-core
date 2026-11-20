@@ -9,7 +9,7 @@ services:
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: ${CORE_PORT:-4000}
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-dev}
+      JWT_SECRET: ${JWT_SECRET:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3003}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3003}
       DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogira:nogira_pass@localhost:5432/db_nogira}

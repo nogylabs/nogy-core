@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server } from 'http';
-import jwt from 'jsonwebtoken';
+import { verifySessionToken } from '../../../platform/auth/jwt-secret.js';
 import { WebSocketServer, type WebSocket } from 'ws';
 import prisma from '../../../platform/persistence/prisma.js';
 import { can } from '../../../platform/authz/workspace-authz.service.js';
@@ -38,8 +38,7 @@ async function authenticateWs(req: IncomingMessage): Promise<{ userId: string; g
   const token = parseToken(req);
   if (!token) return null;
   try {
-    const secret = process.env.JWT_SECRET || 'dev-secret';
-    const decoded = jwt.verify(token, secret) as { userId?: string };
+    const decoded = verifySessionToken<{ userId?: string }>(token);
     if (!decoded.userId) return null;
     const user = await loadUserForAuth(decoded.userId);
     if (!user) return null;

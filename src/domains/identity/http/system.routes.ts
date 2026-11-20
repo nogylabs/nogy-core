@@ -10,6 +10,62 @@ import { anonymizeUser } from '../services/anonymize-user.service.js';
 import { UserLifecycleError } from '../services/user-lifecycle.errors.js';
 import { findUserByEmail } from '../user-email-lookup.js';
 import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import {
+  adminCreatableRoles,
+  adminUserAllowedActions,
+  canAdminManageUser,
+  type AdminUserChange,
+} from '../../access-control/policies/index.js';
+
+/** NGDEV-461-P8 — number of ACTIVE SYSTEM_ADMIN accounts (drives the last-admin guard in the UI flags). */
+async function countActiveSystemAdmins(): Promise<number> {
+  return prisma.user.count({ where: { globalRole: 'SYSTEM_ADMIN', lifecycleStatus: 'ACTIVE' } });
+}
+
+function isLastActiveSystemAdmin(
+  target: { globalRole: string; lifecycleStatus: string },
+  activeSystemAdmins: number,
+): boolean {
+  return target.globalRole === 'SYSTEM_ADMIN' && target.lifecycleStatus === 'ACTIVE' && activeSystemAdmins <= 1;
+}
+
+/** NGDEV-469 — returns a 403/404 response body when the actor may not make this change, else null. */
+async function adminUserChangeDenied(
+  actor: { userId: string; globalRole: string },
+  targetId: string,
+  change: AdminUserChange | ((target: { email: string | null; globalRole: string; lifecycleStatus: string }) => AdminUserChange),
+): Promise<{ status: 403 | 404; message: string } | null> {
+  if (actor.globalRole === 'SYSTEM_ADMIN') return null;
+  const target = await prisma.user.findUnique({
+    where: { id: targetId },
+    select: { email: true, globalRole: true, lifecycleStatus: true },
+  });
+  if (!target) return { status: 404, message: 'User not found' };
+  if (typeof change === 'function') change = change(target);
+  const decision = canAdminManageUser({
+    actorRole: actor.globalRole,
+    targetRole: target.globalRole,
+    isSelf: targetId === actor.userId,
+    change,
+  });
+  return decision.ok ? null : { status: 403, message: decision.message };
+}
+
+/** Route guard factory for archive / restore ({ lifecycle }) and anonymize ({ anonymize }). */
+function requireAdminMay(change: AdminUserChange) {
+  return async (req: any, res: any, next: any) => {
+    try {
+      const denied = await adminUserChangeDenied(req.user, req.params.id, change);
+      if (denied) return res.status(denied.status).json({ success: false, message: denied.message });
+      next();
+    } catch (e) {
+      console.error('requireAdminMay error:', e);
+      return res.status(500).json({ success: false, message: 'Authorization failed' });
+    }
+  };
+}
+const requireAdminMayChangeLifecycle = requireAdminMay({ lifecycle: true });
+const requireAdminMayAnonymize = requireAdminMay({ anonymize: true });
 import settingsRoutes from './system-settings.routes.js';
 import workingCalendarRoutes from './system-working-calendar.routes.js';
 import smtpRoutes from './system-smtp.routes.js';
@@ -40,11 +96,11 @@ router.use('/workspace-notification-defaults', systemWorkspaceNotificationDefaul
 router.use('/priority-scheme', systemPrioritySchemeRoutes);
 router.use('/worker-health', systemWorkerHealthRoutes);
 
-// Users - List users (SYSADMIN full, ADMIN self + same-domain)
+// Users - List users (SYSTEM_ADMIN and ADMIN see every account)
 // GET /api/system/users - List users
 router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
   try {
-    const current = (req as any).user as { email: string; globalRole: string };
+    const current = (req as any).user as { userId: string; email: string; globalRole: string };
 
     const select = {
       id: true,
@@ -69,28 +125,13 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
           ? { lifecycleStatus: 'ARCHIVED' as const }
           : {};
 
-    let users;
-    if (current.globalRole === 'SYSTEM_ADMIN') {
-      users = await prisma.user.findMany({
-        where: lifecycleWhere,
-        select,
-        orderBy: { createdAt: 'desc' },
-      });
-    } else {
-      // ADMIN: self + same-domain (read-only)
-      const domain = current.email.split('@')[1]?.toLowerCase();
-      users = await prisma.user.findMany({
-        where: {
-          ...lifecycleWhere,
-          OR: [
-            { email: current.email },
-            ...(domain ? [{ email: { endsWith: `@${domain}` } }] : []),
-          ],
-        },
-        select,
-        orderBy: { createdAt: 'desc' },
-      });
-    }
+    // NGDEV-461-P8: ADMIN and SYSTEM_ADMIN both see every account; what they may change is in allowedActions.
+    const users = await prisma.user.findMany({
+      where: lifecycleWhere,
+      select,
+      orderBy: { createdAt: 'desc' },
+    });
+    const activeSystemAdmins = await countActiveSystemAdmins();
 
     const avatarByUserId = await loadAvatarMetaByUserIds(users.map((u) => u.id));
     const enriched = users.map((u) => {
@@ -106,10 +147,25 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
         avatarFileId: lite.avatarFileId,
         avatarVersion: lite.avatarVersion,
         avatarUrl: lite.avatarUrl,
+        allowedActions: adminUserAllowedActions({
+          actorRole: current.globalRole,
+          targetRole: u.globalRole,
+          isSelf: u.id === current.userId,
+          targetLifecycle: u.lifecycleStatus,
+          targetOrigin: u.origin,
+          isLastActiveSystemAdmin: isLastActiveSystemAdmin(u, activeSystemAdmins),
+        }),
       };
     });
 
-    res.json(enriched);
+    res.json({
+      users: enriched,
+      viewer: {
+        globalRole: current.globalRole,
+        canCreateUsers: adminCreatableRoles(current.globalRole).length > 0,
+        creatableRoles: adminCreatableRoles(current.globalRole),
+      },
+    });
   } catch (error) {
     console.error('Get users error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
@@ -120,7 +176,7 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
 router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const current = (req as any).user as { email: string; globalRole: string };
+    const current = (req as any).user as { userId: string; email: string; globalRole: string };
 
     const user = await prisma.user.findUnique({
       where: { id },
@@ -160,17 +216,6 @@ router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, a
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
-    }
-
-    // ADMIN: same-domain only (mirror list users)
-    if (current.globalRole !== 'SYSTEM_ADMIN') {
-      const domain = current.email.split('@')[1]?.toLowerCase();
-      const theirDomain = user.email?.split('@')[1]?.toLowerCase();
-      const isSelf = user.email === current.email;
-      const sameDomain = Boolean(domain && theirDomain && domain === theirDomain);
-      if (!isSelf && !sameDomain) {
-        return res.status(403).json({ success: false, message: 'Forbidden' });
-      }
     }
 
     const avatarBy = await loadAvatarMetaByUserIds([user.id]);
@@ -214,6 +259,14 @@ router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, a
       avatarFileId: lite.avatarFileId,
       avatarUrl: lite.avatarUrl,
       canDeleteAccount: false,
+      allowedActions: adminUserAllowedActions({
+        actorRole: current.globalRole,
+        targetRole: user.globalRole,
+        isSelf: user.id === current.userId,
+        targetLifecycle: user.lifecycleStatus,
+        targetOrigin: user.origin,
+        isLastActiveSystemAdmin: isLastActiveSystemAdmin(user, await countActiveSystemAdmins()),
+      }),
       workspaces: user.memberships.map((m) => ({
         workspaceId: m.workspace.id,
         key: m.workspace.slug,
@@ -230,7 +283,7 @@ router.get('/users/:id/account', authenticateToken, requireAdminOrSystemAdmin, a
 });
 
 // GET /api/system/users/:id/usage - Usage counts for delete warnings
-router.get('/users/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.get('/users/:id/usage', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -252,7 +305,7 @@ router.get('/users/:id/usage', authenticateToken, requireSystemAdmin, async (req
 });
 
 // POST /api/system/users - Create user
-router.post('/users', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
   try {
     const { email, fullName, password, globalRole, sendEmail } = req.body as {
       email?: string;
@@ -264,6 +317,13 @@ router.post('/users', authenticateToken, requireSystemAdmin, async (req, res) =>
 
     if (!email) {
       return res.status(400).json({ success: false, message: 'Email is required' });
+    }
+
+    // NGDEV-461-P8: ADMIN may create USER / ADMIN accounts, never SYSTEM_ADMIN.
+    const actor = (req as any).user as { globalRole: string };
+    const requestedRole = globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
+    if (!adminCreatableRoles(actor.globalRole).includes(requestedRole)) {
+      return res.status(403).json({ success: false, message: 'Administrators cannot assign System Administrator role' });
     }
 
     // Check if user already exists
@@ -440,6 +500,19 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
       }
     }
 
+    // NGDEV-469 / NGDEV-461-P8: ADMIN may only archive/restore a SYSTEM_ADMIN, and may not change their own
+    // email/role/password/status through this admin route.
+    const denied = await adminUserChangeDenied(currentUser, id, (target) => ({
+      profile: fullName !== undefined || emailVerified !== undefined || origin !== undefined,
+      email: email !== undefined && email.trim().toLowerCase() !== (target.email ?? '').toLowerCase(),
+      password: Boolean(password) || Boolean(sendEmail),
+      globalRole: globalRole !== undefined && globalRole !== target.globalRole,
+      lifecycle: isAccountEnabled !== undefined && isAccountEnabled !== (target.lifecycleStatus === 'ACTIVE'),
+    }));
+    if (denied) {
+      return res.status(denied.status).json({ success: false, message: denied.message });
+    }
+
     if (
       isAccountEnabled === false &&
       id === currentUser.userId
@@ -456,28 +529,6 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
         success: false, 
         message: 'Administrators cannot assign System Administrator role' 
       });
-    }
-
-    // If ADMIN, check if editing user from different domain (only allow same-domain users)
-    if (currentUser.globalRole === 'ADMIN') {
-      const targetUser = await prisma.user.findUnique({
-        where: { id },
-        select: { email: true },
-      });
-      
-      if (!targetUser) {
-        return res.status(404).json({ success: false, message: 'User not found' });
-      }
-      
-      const currentDomain = currentUser.email.split('@')[1];
-      const targetDomain = targetUser.email?.split('@')[1];
-      
-      if (currentDomain !== targetDomain && id !== currentUser.userId) {
-        return res.status(403).json({ 
-          success: false, 
-          message: 'You can only edit users from your own domain' 
-        });
-      }
     }
 
     const updateData: Record<string, unknown> = {};
@@ -622,7 +673,7 @@ async function loadInstanceLifecyclePolicy() {
 }
 
 // POST /api/system/users/:id/archive — NG-708
-router.post('/users/:id/archive', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+router.post('/users/:id/archive', authenticateToken, requireAdminOrSystemAdmin, requireAdminMayChangeLifecycle, async (req, res) => {
   try {
     const policy = await loadInstanceLifecyclePolicy();
     if (!policy?.allowUserArchiving) {
@@ -658,7 +709,7 @@ router.post('/users/:id/archive', authenticateToken, requireAdminOrSystemAdmin, 
 });
 
 // POST /api/system/users/:id/restore — NG-708
-router.post('/users/:id/restore', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+router.post('/users/:id/restore', authenticateToken, requireAdminOrSystemAdmin, requireAdminMayChangeLifecycle, async (req, res) => {
   try {
     const { id } = req.params;
     const actorUserId = (req as { user?: { userId: string } }).user?.userId;
@@ -685,7 +736,7 @@ router.post('/users/:id/restore', authenticateToken, requireAdminOrSystemAdmin, 
 });
 
 // POST /api/system/users/:id/anonymize — NG-708
-router.post('/users/:id/anonymize', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+router.post('/users/:id/anonymize', authenticateToken, requireAdminOrSystemAdmin, requireAdminMayAnonymize, async (req, res) => {
   try {
     const policy = await loadInstanceLifecyclePolicy();
     if (!policy?.allowUserAnonymization) {

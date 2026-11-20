@@ -53,6 +53,14 @@ router.get('/:id/capabilities', async (req: any, res) => {
         canArchiveWhiteboards: !archived,
         canRestoreArchivedItems: !archived,
         canDeleteArchivedItems: !archived,
+        canViewActivities: true,
+        canCreateActivities: !archived,
+        canEditActivities: !archived,
+        canTransitionActivities: !archived,
+        canAssignActivities: !archived,
+        canComment: !archived,
+        canAddAttachments: !archived,
+        canManageOthersTime: !archived,
         archiveCounts,
       });
     }
@@ -75,8 +83,37 @@ router.get('/:id/capabilities', async (req: any, res) => {
       canArchiveWhiteboards,
       canRestoreArchivedItems,
       canDeleteArchivedItems,
+      canViewActivities,
+      canCreateActivities,
+      canEditActivities,
+      canTransitionActivities,
+      canAssignActivities,
+      canComment,
+      canAddAttachments,
     ] = archived
-      ? [false, false, true, false, false, true, false, false, true, false, false, false, false, false]
+      ? [
+          false,
+          false,
+          true,
+          false,
+          false,
+          true,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+        ]
       : await Promise.all([
           can(userId, globalRole, workspaceId, 'CONFIGURE_WORKSPACE'),
           can(userId, globalRole, workspaceId, 'MANAGE_BOARDS'),
@@ -92,7 +129,21 @@ router.get('/:id/capabilities', async (req: any, res) => {
           can(userId, globalRole, workspaceId, 'ARCHIVE_WHITEBOARDS'),
           can(userId, globalRole, workspaceId, 'RESTORE_ARCHIVED_ITEMS'),
           can(userId, globalRole, workspaceId, 'DELETE_ARCHIVED_ITEMS'),
+          can(userId, globalRole, workspaceId, 'VIEW_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'CREATE_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'EDIT_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'TRANSITION_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'ASSIGN_ACTIVITIES'),
+          can(userId, globalRole, workspaceId, 'COMMENT'),
+          can(userId, globalRole, workspaceId, 'ADD_ATTACHMENTS'),
         ]);
+
+    const canManageOthersTime =
+      !archived &&
+      (effective === 'WORKSPACE_OWNER' ||
+        effective === 'WORKSPACE_MANAGER' ||
+        isAdmin(globalRole) ||
+        isSystemAdmin(globalRole));
 
     return res.json({
       lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
@@ -111,6 +162,14 @@ router.get('/:id/capabilities', async (req: any, res) => {
       canArchiveWhiteboards,
       canRestoreArchivedItems,
       canDeleteArchivedItems,
+      canViewActivities,
+      canCreateActivities,
+      canEditActivities,
+      canTransitionActivities,
+      canAssignActivities,
+      canComment,
+      canAddAttachments,
+      canManageOthersTime,
       archiveCounts,
     });
   } catch (err) {

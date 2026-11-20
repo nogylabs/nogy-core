@@ -40,7 +40,19 @@ export class PdfGeneratorService {
     const browser = await this.getBrowser();
     const page = await browser.newPage();
     try {
-      await page.setContent(html, { waitUntil: 'load' });
+      // NGDEV-470: the export page may not run scripts or make any network request.
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on('request', (request) => {
+        const url = request.url();
+        if (url.startsWith('data:') || url === 'about:blank') {
+          void request.continue();
+        } else {
+          if (process.env.NOGIRA_PDF_DEBUG === '1') console.log(`[pdf] blocked request: ${url}`);
+          void request.abort('blockedbyclient');
+        }
+      });
+      await page.setContent(html, { waitUntil: 'load', timeout: 15_000 });
       const pdf = await page.pdf({
         format: 'A4',
         printBackground: true,

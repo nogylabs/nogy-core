@@ -35,6 +35,7 @@ import {
 import { getActivityCatalog } from '../../activities/services/mcp/activity-catalog.service.js';
 import { getActivitySearchSchema } from '../../activities/services/mcp/activity-search-schema.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { assertActivityPermission, assertWorkspacePermission } from '../../../platform/authz/activity-authz.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
 import mcpActivityRouter from './mcp-activity.routes.js';
 
@@ -607,6 +608,17 @@ router.get('/catalog', authenticateToken, async (req, res) => {
 // Gate 1: getActivity (reuse existing activity query service)
 router.get('/activities/:id', authenticateToken, async (req, res) => {
   try {
+    // NGDEV-467: caller must be able to view activities in the activity's own workspace.
+    try {
+      await assertActivityPermission(actor(req), req.params.id, 'VIEW_ACTIVITIES');
+    } catch (e) {
+      if (e instanceof WorkspaceAuthzError) {
+        return res
+          .status(e.statusCode)
+          .json(mcpErr(e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.statusCode === 404 ? 'Activity not found' : 'Access denied'));
+      }
+      throw e;
+    }
     const activity = await prisma.activity.findUnique({
       where: { id: req.params.id },
       include: {
@@ -640,6 +652,7 @@ router.patch('/activities/:id', authenticateToken, async (req, res) => {
     const result = await updateActivityFieldsShared({
       activityId: req.params.id,
       actorUserId: a.userId,
+      actorGlobalRole: a.globalRole,
       patch,
     });
     if (!result.ok) {
@@ -656,6 +669,16 @@ router.get('/workspaces/:id/activities', authenticateToken, async (req, res) => 
   try {
     const workspaceId = req.params.id;
     const limit = clampLimit(req.query.limit);
+
+    // NGDEV-467: caller must be able to view activities in this workspace.
+    try {
+      await assertWorkspacePermission(actor(req), workspaceId, 'VIEW_ACTIVITIES');
+    } catch (e) {
+      if (e instanceof WorkspaceAuthzError) {
+        return res.status(e.statusCode).json(mcpErr(e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', 'Access denied'));
+      }
+      throw e;
+    }
 
     const items = await prisma.activity.findMany({
       where: { workspaceId },

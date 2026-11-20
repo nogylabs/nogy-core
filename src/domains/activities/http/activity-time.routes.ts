@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
+import { assertActivityPermission } from '../../../platform/authz/activity-authz.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { assertCanEditWorklog, assertCanManageWorklogAuthor } from '../services/time-tracking/time-tracking-auth.js';
 import { getTimeSummary } from '../services/time-tracking/spent-aggregate.service.js';
@@ -111,9 +112,8 @@ router.get('/:id/sessions/pending-suggestions', authenticateToken, async (req, r
 
 router.patch('/:id/estimate', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
     const updated = await patchActivityEstimate({
       activityId: activity.id,
       estimateMode: req.body?.estimateMode,
@@ -128,9 +128,8 @@ router.patch('/:id/estimate', authenticateToken, async (req, res) => {
 
 router.patch('/:id/tracking-mode', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
     const mode = req.body?.trackingMode;
     if (!['AUTOMATIC', 'MANUAL_ONLY', 'ROLLUP_ONLY'].includes(mode)) {
       return res.status(400).json({ error: 'trackingMode must be AUTOMATIC, MANUAL_ONLY, or ROLLUP_ONLY' });
@@ -162,9 +161,8 @@ router.get('/:id/worklogs', authenticateToken, async (req, res) => {
 
 router.post('/:id/worklogs', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
     const authorUserId = req.body?.authorUserId || userId;
     await assertCanManageWorklogAuthor({
       actorId: userId,
@@ -188,9 +186,8 @@ router.post('/:id/worklogs', authenticateToken, async (req, res) => {
 
 router.patch('/:id/worklogs/:entryId', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
     const existing = await prisma.timeEntry.findFirst({
       where: { id: req.params.entryId, activityId: activity.id, deletedAt: null },
     });
@@ -218,9 +215,8 @@ router.patch('/:id/worklogs/:entryId', authenticateToken, async (req, res) => {
 
 router.delete('/:id/worklogs/:entryId', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
     const existing = await prisma.timeEntry.findFirst({
       where: { id: req.params.entryId, activityId: activity.id, deletedAt: null },
     });
@@ -245,9 +241,8 @@ router.delete('/:id/worklogs/:entryId', authenticateToken, async (req, res) => {
 
 router.post('/:id/soft-delete', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activity = await assertActivityPermission({ userId, globalRole }, req.params.id, 'ARCHIVE_ACTIVITIES');
     await softDeleteActivity({ activityId: activity.id, actorId: userId });
     res.json({ success: true });
   } catch (e) {
@@ -258,13 +253,13 @@ router.post('/:id/soft-delete', authenticateToken, async (req, res) => {
 
 router.post('/:id/soft-restore', authenticateToken, async (req, res) => {
   try {
-    const activity = await prisma.activity.findUnique({
-      where: { id: req.params.id },
-      select: { id: true, workspaceId: true, deletedAt: true },
-    });
-    if (!activity) return res.status(404).json({ error: 'Activity not found' });
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    // Soft-deleted activities still resolve for restore; assertActivityPermission loads by id.
+    const activity = await assertActivityPermission(
+      { userId, globalRole },
+      req.params.id,
+      'RESTORE_ARCHIVED_ITEMS',
+    );
     await restoreSoftDeletedActivity({ activityId: activity.id });
     res.json({ success: true });
   } catch (e) {
@@ -275,9 +270,9 @@ router.post('/:id/soft-restore', authenticateToken, async (req, res) => {
 
 router.post('/:id/sessions/confirm', authenticateToken, async (req, res) => {
   try {
-    const activity = await loadActivityOr404(req.params.id);
     const { userId, globalRole } = actor(req);
-    await assertWorkspaceReadable(userId, globalRole, activity.workspaceId);
+    const activityCtx = await assertActivityPermission({ userId, globalRole }, req.params.id, 'EDIT_ACTIVITIES');
+    const activity = await loadActivityOr404(activityCtx.id);
     const authorUserId = req.body?.authorUserId || activity.assigneeId || userId;
     await assertCanManageWorklogAuthor({
       actorId: userId,
