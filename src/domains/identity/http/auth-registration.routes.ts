@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
+import { signSessionToken } from '../../../platform/auth/jwt-secret.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { findUserByEmail } from '../user-email-lookup.js';
@@ -291,15 +291,13 @@ router.post('/activate', async (req, res) => {
     }
 
     // Generate JWT token for auto-login
-    const secret = process.env.JWT_SECRET || 'dev-secret';
-    const jwtToken = jwt.sign(
-      { 
-        userId: user.id, 
+    const jwtToken = signSessionToken(
+      {
+        userId: user.id,
         email: user.email,
-        globalRole: user.globalRole 
+        globalRole: user.globalRole,
       },
-      secret,
-      { expiresIn: '7d' }
+      '7d',
     );
 
     res.json({
@@ -524,15 +522,13 @@ router.post('/reset-password', async (req, res) => {
     console.log(`[AUTH] Password reset completed for user: ${passwordToken.user.email}`);
 
     // Generate JWT token for auto-login
-    const secret = process.env.JWT_SECRET || 'dev-secret';
-    const jwtToken = jwt.sign(
+    const jwtToken = signSessionToken(
       {
         userId: passwordToken.user.id,
         email: passwordToken.user.email,
         globalRole: passwordToken.user.globalRole,
       },
-      secret,
-      { expiresIn: '48h' }
+      '48h',
     );
 
     res.json({

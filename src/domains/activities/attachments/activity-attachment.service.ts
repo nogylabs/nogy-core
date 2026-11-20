@@ -188,7 +188,24 @@ export async function uploadActivityAttachment(params: {
 export async function resolveActivityAttachment(params: {
   activityId: string;
   attachmentId: string;
+  /** NGDEV-467 — viewer must hold VIEW_ACTIVITIES on the activity's workspace. */
+  viewerUserId: string;
+  viewerGlobalRole: GlobalRole | string | undefined;
 }) {
+  const activity = await loadActivityWorkspace(params.activityId);
+  if (!activity) {
+    return null;
+  }
+  const mayView = await can(
+    params.viewerUserId,
+    params.viewerGlobalRole as GlobalRole,
+    activity.workspaceId,
+    'VIEW_ACTIVITIES'
+  );
+  if (!mayView) {
+    throw new WorkspaceAuthzError('Access denied', 403);
+  }
+
   const link = await prisma.storedFileLink.findUnique({
     where: {
       fileId_ownerType_ownerId_kind: {

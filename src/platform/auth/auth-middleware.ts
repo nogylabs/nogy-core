@@ -1,4 +1,4 @@
-import jwt from 'jsonwebtoken';
+import { verifySessionToken } from './jwt-secret.js';
 import {
   isAdmin,
   isAdminOrSystemAdmin,
@@ -7,6 +7,7 @@ import {
 import { assertCan } from '../authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../authz/workspace-authz.errors.js';
 import type { PermissionKey } from '../authz/workspace-authz.types.js';
+import { assertActivityPermission } from '../authz/activity-authz.js';
 import prisma from '../persistence/prisma.js';
 import {
   assertUserMayAuthenticate,
@@ -44,10 +45,8 @@ function extractBearerToken(req: { headers?: Record<string, string | string[] | 
 }
 
 async function authenticateJwtBearer(req: any, res: any, token: string): Promise<boolean> {
-  const secret = process.env.JWT_SECRET || 'dev-secret';
-
   try {
-    const decoded = jwt.verify(token, secret) as { userId?: string };
+    const decoded = verifySessionToken<{ userId?: string }>(token);
     if (!decoded.userId) {
       res.status(401).json({ success: false, error: 'Invalid or expired token' });
       return false;
@@ -211,21 +210,26 @@ export const requireWorkspaceAccess = (accessLevel: 'read' | 'write') => {
   };
 };
 
+/**
+ * NGDEV-467 — resource identity wins over caller input. When the route addresses an existing board
+ * (`:id`), the workspace comes from that board row only; a body/query `workspaceId` is ignored.
+ * Body/query are used only for routes without a resource id (e.g. board create).
+ */
 async function resolveWorkspaceIdForBoardOrBody(req: any): Promise<string | null> {
-  const fromBody = req.body?.workspaceId;
-  const fromQuery = req.query?.workspaceId;
-  const fromParamsWs = req.params?.workspaceId;
-  if (typeof fromBody === 'string' && fromBody) return fromBody;
-  if (typeof fromQuery === 'string' && fromQuery) return fromQuery;
-  if (typeof fromParamsWs === 'string' && fromParamsWs) return fromParamsWs;
   const boardId = req.params?.id;
   if (typeof boardId === 'string' && boardId) {
     const board = await prisma.board.findUnique({
       where: { id: boardId },
       select: { workspaceId: true },
     });
-    if (board) return board.workspaceId;
+    return board ? board.workspaceId : null;
   }
+  const fromParamsWs = req.params?.workspaceId;
+  if (typeof fromParamsWs === 'string' && fromParamsWs) return fromParamsWs;
+  const fromBody = req.body?.workspaceId;
+  if (typeof fromBody === 'string' && fromBody) return fromBody;
+  const fromQuery = req.query?.workspaceId;
+  if (typeof fromQuery === 'string' && fromQuery) return fromQuery;
   return null;
 }
 
@@ -266,3 +270,30 @@ export const requireWorkspacePermission = (permission: PermissionKey) => {
 
 /** @deprecated name — NG-044 uses matrix MANAGE_BOARDS via requireWorkspacePermission. */
 export const requireWorkspaceAdminOrSystemAdmin = () => requireWorkspacePermission('MANAGE_BOARDS');
+
+
+/**
+ * NGDEV-467 — activity-scoped permission on the activity's own workspace.
+ * 404 when the activity does not exist, 403 when the caller may not act on it.
+ */
+export const requireActivityPermission = (permission: PermissionKey, param = 'id') => {
+  return async (req: any, res: any, next: any) => {
+    if (!req.user) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+    try {
+      req.activityAuthz = await assertActivityPermission(
+        { userId: req.user.userId, globalRole: req.user.globalRole },
+        req.params?.[param],
+        permission,
+      );
+      next();
+    } catch (e) {
+      if (e instanceof WorkspaceAuthzError) {
+        return res.status(e.statusCode).json({ success: false, error: e.message });
+      }
+      console.error('requireActivityPermission error:', e);
+      return res.status(500).json({ success: false, error: 'Authorization failed' });
+    }
+  };
+};

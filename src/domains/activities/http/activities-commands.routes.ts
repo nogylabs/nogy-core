@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { ActivityEventType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
-import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { authenticateToken, requireActivityPermission } from '../../../platform/auth/auth-middleware.js';
+import { assertActivitiesPermission, assertActivityPermission, assertWorkspacePermission } from '../../../platform/authz/activity-authz.js';
 import { generateJiraRank, getHighestRank, calculateRankBetween } from '../lib/rank.js';
 import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
 import { propagateParentStoryStatusFromAgentTask } from '../core/parent-status-propagation.js';
@@ -117,7 +118,7 @@ router.post('/move-to-workspace', authenticateToken, async (req, res) => {
 });
 
 // POST /api/activities/:id/clone - Clone activity (optionally subtree and attachments)
-router.post('/:id/clone', authenticateToken, async (req, res) => {
+router.post('/:id/clone', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), requireActivityPermission('CREATE_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const {
@@ -353,7 +354,7 @@ router.post('/:id/clone', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/activities/:id/sprint-memberships — sync SprintActivity rows (NG-402-P1)
-router.patch('/:id/sprint-memberships', authenticateToken, async (req, res) => {
+router.patch('/:id/sprint-memberships', authenticateToken, requireActivityPermission('EDIT_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const body = (req.body || {}) as { addSprintIds?: string[]; removeSprintIds?: string[] };
@@ -569,7 +570,7 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/activities/:id/parent - Set/clear parent relationship with scheme-level validation
-router.patch('/:id/parent', authenticateToken, async (req, res) => {
+router.patch('/:id/parent', authenticateToken, requireActivityPermission('EDIT_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const { parentId } = (req.body || {}) as { parentId?: string | null };
@@ -609,6 +610,16 @@ router.patch('/:id/parent', authenticateToken, async (req, res) => {
         select: { id: true, key: true, summary: true, workspaceId: true, activityTypeId: true },
       });
       if (!nextParent) return res.status(404).json({ error: 'Parent activity not found' });
+      try {
+        await assertActivityPermission(
+          { userId: actorId, globalRole: (req as any).user.globalRole },
+          nextParent.id,
+          'VIEW_ACTIVITIES',
+        );
+      } catch (e) {
+        if (e instanceof WorkspaceAuthzError) return res.status(e.statusCode).json({ error: e.message });
+        throw e;
+      }
     }
 
     if (nextParent) {
@@ -978,6 +989,19 @@ router.patch('/reorder-bulk', authenticateToken, async (req, res) => {
       return res.json({ success: true });
     }
 
+    // NGDEV-467: caller must be able to edit in this workspace, and every id must belong to it.
+    try {
+      const actor = { userId: (req as any).user.userId, globalRole: (req as any).user.globalRole };
+      await assertWorkspacePermission(actor, workspaceId, 'EDIT_ACTIVITIES');
+      const rows = await assertActivitiesPermission(actor, activityIds, 'EDIT_ACTIVITIES');
+      if (rows.some((r) => r.workspaceId !== workspaceId)) {
+        return res.status(400).json({ error: 'All activities must belong to workspaceId' });
+      }
+    } catch (e) {
+      if (e instanceof WorkspaceAuthzError) return res.status(e.statusCode).json({ error: e.message });
+      throw e;
+    }
+
     // Get all activities in workspace ordered by rank
     const allActivities = await prisma.activity.findMany({
       where: { workspaceId },
@@ -1083,9 +1107,8 @@ router.patch('/reorder-tree', authenticateToken, async (req, res) => {
 
     if (!dragged || !target) return res.status(404).json({ error: 'Activity not found' });
 
-    const { assertWorkspaceReadable } = await import('../../../platform/authz/workspace-authz.service.js');
-    await assertWorkspaceReadable(actorId, globalRole, dragged.workspaceId);
-    await assertWorkspaceReadable(actorId, globalRole, target.workspaceId);
+    await assertActivityPermission({ userId: actorId, globalRole }, dragged.id, 'EDIT_ACTIVITIES');
+    await assertActivityPermission({ userId: actorId, globalRole }, target.id, 'EDIT_ACTIVITIES');
 
     const newParentId = mode === 'inside' ? target.id : (target.parentId || null);
     const rankWorkspaceId = dragged.workspaceId;
@@ -1222,13 +1245,16 @@ router.patch('/reorder-tree', authenticateToken, async (req, res) => {
 
     res.json({ success: true, activity: updated });
   } catch (error) {
+    if (error instanceof WorkspaceAuthzError) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('Reorder tree error:', error);
     res.status(500).json({ error: 'Failed to reorder activity' });
   }
 });
 
 // PATCH /api/activities/:id/move-to-status - Move activity to new status (validates workflow transitions)
-router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
+router.patch('/:id/move-to-status', authenticateToken, requireActivityPermission('TRANSITION_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const { statusId } = req.body;
@@ -1446,11 +1472,16 @@ router.patch('/:id/move-to-status', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/activities/:id - Update activity fields
-router.patch('/:id', authenticateToken, async (req, res) => {
+router.patch('/:id', authenticateToken, requireActivityPermission('EDIT_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const actorId = (req as any).user.userId;
-    const result = await updateActivityFieldsShared({ activityId: id, actorUserId: actorId, patch: req.body });
+    const result = await updateActivityFieldsShared({
+      activityId: id,
+      actorUserId: actorId,
+      actorGlobalRole: (req as any).user.globalRole,
+      patch: req.body,
+    });
     if (!result.ok) {
       return res.status(result.status).json({ error: result.message });
     }
@@ -1462,7 +1493,7 @@ router.patch('/:id', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/activities/:id/reorder - Update activity rank for drag-and-drop ordering
-router.patch('/:id/reorder', authenticateToken, async (req, res) => {
+router.patch('/:id/reorder', authenticateToken, requireActivityPermission('EDIT_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const { rank } = req.body;

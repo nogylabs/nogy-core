@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { SprintServiceError } from '../../boards/shared/sprints.service.js';
-import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
+import { authenticateToken, requireActivityPermission } from '../../../platform/auth/auth-middleware.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
@@ -16,7 +16,7 @@ const router = Router();
 
 // GET /api/activities/:id/history - Paginated activity history feed
 // IMPORTANT: This route MUST be defined before /:identifier route
-router.get('/:id/history', authenticateToken, async (req, res) => {
+router.get('/:id/history', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
@@ -46,7 +46,7 @@ router.get('/:id/history', authenticateToken, async (req, res) => {
 
 // GET /api/activities/:id/status-history - Derived status timeline
 // IMPORTANT: This route MUST be defined before /:identifier route
-router.get('/:id/status-history', authenticateToken, async (req, res) => {
+router.get('/:id/status-history', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -69,7 +69,7 @@ router.get('/:id/status-history', authenticateToken, async (req, res) => {
 });
 
 // GET /api/activities/:id/child-type-options — allowed child activity types (NG-402-P1)
-router.get('/:id/child-type-options', authenticateToken, async (req, res) => {
+router.get('/:id/child-type-options', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const parent = await prisma.activity.findUnique({
@@ -133,7 +133,7 @@ router.get('/:id/child-type-options', authenticateToken, async (req, res) => {
 
 // GET /api/activities/:id/valid-transitions - Get valid next statuses from current status (based on workflow)
 // IMPORTANT: This route MUST be defined before /:identifier route
-router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
+router.get('/:id/valid-transitions', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -271,7 +271,7 @@ router.get('/:id/valid-transitions', authenticateToken, async (req, res) => {
 });
 
 // GET /api/activities/:id/type-change-preview — NG-401 flow/status pick before type change
-router.get('/:id/type-change-preview', authenticateToken, async (req, res) => {
+router.get('/:id/type-change-preview', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const targetActivityTypeId =
@@ -293,7 +293,7 @@ router.get('/:id/type-change-preview', authenticateToken, async (req, res) => {
 
 // GET /api/activities/:id/parent-candidates - get allowed parent candidates (one level above) within workspace
 // IMPORTANT: This route MUST be defined before /:identifier route
-router.get('/:id/parent-candidates', authenticateToken, async (req, res) => {
+router.get('/:id/parent-candidates', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
   try {
     const { id } = req.params;
     const limit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 8;

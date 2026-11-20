@@ -1,4 +1,5 @@
 import { marked } from 'marked';
+import { sanitizeWikiExportHtml } from './wiki-export-sanitize.js';
 import { markdownToBlocks } from '../blocks/wiki-block-parse.js';
 import type { WikiBlock } from '../blocks/wiki-block-types.js';
 import { escapeHtml } from '../utils/wiki-export-filename.js';
@@ -88,7 +89,8 @@ export async function renderWikiMarkdownToPdfBodyHtml(
   for (const block of blocks) {
     parts.push(await renderBlock(block, resolveImage, exportContext));
   }
-  return parts.join('\n');
+  // NGDEV-470: never hand raw page HTML to the server-side PDF browser.
+  return sanitizeWikiExportHtml(parts.join('\n'));
 }
 
 const PDF_PRINT_CSS = `

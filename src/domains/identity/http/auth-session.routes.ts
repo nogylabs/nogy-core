@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import jwt from 'jsonwebtoken';
+import { signSessionToken } from '../../../platform/auth/jwt-secret.js';
 import { StoredFileKind, StoredFileOwnerType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertUserMayAuthenticate } from '../../../platform/auth/authenticated-user.js';
@@ -105,11 +105,9 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ success: false, message: authGate.message });
     }
 
-    const secret = process.env.JWT_SECRET || 'dev-secret';
-    const token = jwt.sign(
+    const token = signSessionToken(
       { userId: userWithDirs.id, email: userWithDirs.email ?? '', globalRole: userWithDirs.globalRole },
-      secret,
-      { expiresIn: '48h' }
+      '48h',
     );
 
     const { emitPlatformUserLogin } = await import(

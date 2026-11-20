@@ -136,7 +136,13 @@ router.get(
   async (req, res) => {
     try {
       const { activityId, attachmentId } = req.params;
-      const meta = await resolveActivityAttachment({ activityId, attachmentId });
+      const user = (req as any).user;
+      const meta = await resolveActivityAttachment({
+        activityId,
+        attachmentId,
+        viewerUserId: user.userId,
+        viewerGlobalRole: user.globalRole,
+      });
       if (!meta) {
         return res.status(404).json({ error: 'Attachment not found' });
       }
@@ -151,6 +157,9 @@ router.get(
       res.setHeader('Content-Disposition', contentDisposition(meta.originalFileName, 'attachment'));
       return res.send(buffer);
     } catch (error: any) {
+      if (error instanceof WorkspaceAuthzError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
       console.error('Download activity attachment error:', error);
       return res.status(500).json({ error: 'Failed to download attachment' });
     }
@@ -163,7 +172,13 @@ router.get(
   async (req, res) => {
     try {
       const { activityId, attachmentId } = req.params;
-      const meta = await resolveActivityAttachment({ activityId, attachmentId });
+      const user = (req as any).user;
+      const meta = await resolveActivityAttachment({
+        activityId,
+        attachmentId,
+        viewerUserId: user.userId,
+        viewerGlobalRole: user.globalRole,
+      });
       if (!meta) {
         return res.status(404).json({ error: 'Attachment not found' });
       }
@@ -182,6 +197,9 @@ router.get(
       res.setHeader('Content-Disposition', contentDisposition(meta.originalFileName, 'inline'));
       return res.send(buffer);
     } catch (error: any) {
+      if (error instanceof WorkspaceAuthzError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
       console.error('Preview activity attachment error:', error);
       return res.status(500).json({ error: 'Failed to preview attachment' });
     }

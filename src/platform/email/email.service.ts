@@ -161,7 +161,7 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
       mailOptions.replyTo = smtp.replyToEmail;
     }
 
-    const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
+    const info = await transporter.sendMail(mailOptions as Parameters<typeof transporter.sendMail>[0]);
     const accepted = (info.accepted ?? []).map(smtpAddress).filter(Boolean);
     const messageId = info.messageId ?? null;
     if (accepted.length === 0) {
@@ -218,7 +218,7 @@ async function deliverInstanceEmail(
       mailOptions.replyTo = smtp.replyToEmail;
     }
 
-    const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
+    const info = await transporter.sendMail(mailOptions as Parameters<typeof transporter.sendMail>[0]);
     console.log(`[EMAIL] Message sent to ${to}: ${info?.messageId || 'unknown'}`);
     return true;
   } catch (error) {
@@ -320,7 +320,7 @@ export async function sendTestEmail(
       attachments: nodemailerAttachments(branding.attachments),
     };
 
-    const info = await transporter.sendMail(mailOptions as nodemailer.SendMailOptions);
+    const info = await transporter.sendMail(mailOptions as Parameters<typeof transporter.sendMail>[0]);
     console.log(`[EMAIL-TEST] Test email sent to ${email}: ${info?.messageId || 'unknown'}`);
 
     return {

@@ -7,6 +7,7 @@ import { composeBoardSharedEmail } from '../../../platform/email/templates/board
 import { emitPendingDomainEvent } from '../../notifications/domain-event.service.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
+import { assertBoardPermission } from '../../../platform/authz/activity-authz.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
   columnIncludeMappings,
@@ -109,6 +110,12 @@ router.patch('/:id/columns/reorder', authenticateToken, requireWorkspaceAdminOrS
 
     if (!Array.isArray(columnIds)) {
       return res.status(400).json({ error: 'columnIds must be an array' });
+    }
+
+    // NGDEV-467: every column must belong to this board (the board's workspace was authorized above).
+    const owned = await prisma.boardColumn.count({ where: { id: { in: columnIds }, boardId: id } });
+    if (owned !== new Set(columnIds).size) {
+      return res.status(404).json({ error: 'Column not found' });
     }
 
     await prisma.$transaction(
@@ -233,7 +240,11 @@ router.post('/:id/share', authenticateToken, async (req: any, res) => {
     }
 
     try {
-      await assertWorkspaceReadable(req.user.userId, req.user.globalRole, board.workspaceId);
+      await assertBoardPermission(
+        { userId: req.user.userId, globalRole: req.user.globalRole },
+        id,
+        'MANAGE_BOARDS',
+      );
     } catch (err) {
       if (sendAuthz(res, err)) return;
       throw err;

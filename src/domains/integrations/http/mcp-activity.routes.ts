@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { assertActivityPermission } from '../../../platform/authz/activity-authz.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import {
   mcpGetWorkspaceHierarchySchema,
@@ -511,6 +512,15 @@ router.post('/activities/:activityId/links/wiki', authenticateToken, async (req,
   if (!pageId) return res.status(422).json(mcpErr('VALIDATION_ERROR', 'pageId is required'));
 
   try {
+    const a = actor(req);
+    await assertActivityPermission(a, req.params.activityId, 'EDIT_ACTIVITIES');
+    const page = await prisma.wikiPage.findUnique({
+      where: { id: pageId },
+      select: { id: true, wikiSpace: { select: { workspaceId: true } } },
+    });
+    if (!page) return res.status(404).json(mcpErr('NOT_FOUND', 'Wiki page not found'));
+    await assertWikiView(a, page.wikiSpace.workspaceId);
+
     const relationshipType = resolveMcpActivityWikiLink(relationType);
     const result = await createOrReplace({
       sourceType: 'ACTIVITY',
@@ -518,7 +528,7 @@ router.post('/activities/:activityId/links/wiki', authenticateToken, async (req,
       targetType: 'WIKI_PAGE',
       targetId: pageId,
       relationshipType,
-      createdByUserId: actor(req).userId,
+      createdByUserId: a.userId,
       rejectDuplicateRelationshipType: true,
     });
     return res.status(201).json(
@@ -533,6 +543,9 @@ router.post('/activities/:activityId/links/wiki', authenticateToken, async (req,
       }),
     );
   } catch (e: any) {
+    if (e instanceof WorkspaceAuthzError) {
+      return res.status(e.statusCode).json(mcpErr(e.statusCode === 404 ? 'NOT_FOUND' : 'FORBIDDEN', e.message));
+    }
     if (e instanceof RelationshipValidationError) {
       const code =
         e.statusCode === 404 ? 'NOT_FOUND' : e.statusCode === 409 ? 'CONFLICT' : 'VALIDATION_ERROR';
