@@ -1,7 +1,7 @@
 import prisma from '../../persistence/prisma.js';
 
-/** Bumped when the shipped default catalog changes (v0.13.2 = 32 types). */
-export const ACTIVITY_TYPES_CATALOG_VERSION = 2;
+/** Bumped when the shipped default catalog changes (v0.13.2 = 32; NG-775 +PARTNER = 33). */
+export const ACTIVITY_TYPES_CATALOG_VERSION = 3;
 
 type ActivityTypeSeed = {
   key: string;
@@ -253,6 +253,14 @@ const defaultActivityTypes: ActivityTypeSeed[] = [
       'Potential business opportunity tracked through qualification, engagement, negotiation and outcome.',
     icon: 'Handshake',
     color: '#6366F1',
+  },
+  {
+    key: 'PARTNER',
+    name: 'Partner',
+    description:
+      'Partner, investor, customer/prospect, or collaborator relationship tracked with partner type, contact and follow-up.',
+    icon: 'Users',
+    color: '#0D9488',
   },
   {
     key: 'ESCALATION',

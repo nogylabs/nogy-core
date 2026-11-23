@@ -103,6 +103,15 @@ export async function runReferenceSeeds(): Promise<void> {
 export async function bootstrapWarmInstance(client: PrismaClient = prisma): Promise<void> {
   // Upgrade-safe activity-type catalog sync (idempotent upserts; no scheme auto-enable)
   await seedActivityTypes();
+  // NG-775 — warm-seed DEFAULT Ops/BizDev/Marketing fields, schemes, screens, flows
+  await seedActivityStatuses();
+  await seedCustomFields();
+  await seedFieldSchemes();
+  await seedActivityFlows();
+  await seedActivityTypeSchemes();
+  await seedScreens();
+  await seedScreenSchemes();
+  await seedActivityFlowSchemas();
   await seedPermissionsCatalog();
   await ensureDefaultMatricesForAllWorkspaces();
   await ensureOnboardingDeskWorkspace();

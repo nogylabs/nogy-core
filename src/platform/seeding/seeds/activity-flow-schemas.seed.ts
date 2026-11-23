@@ -111,6 +111,42 @@ const defaultFlowSchemes: FlowSchemeDefinition[] = [
       { activityTypeKey: 'AGENT_TASK', flowName: 'DEFAULT: MOBA Agent Task Workflow' },
     ],
   },
+  // NG-775
+  {
+    name: 'DEFAULT: Ops Flow Scheme',
+    description: 'Operations workflows (service + task copies)',
+    typeSchemeKey: 'DEFAULT: Ops Type Scheme',
+    mappings: [
+      { activityTypeKey: 'INCIDENT', flowName: 'DEFAULT: Ops Service Workflow' },
+      { activityTypeKey: 'PROBLEM', flowName: 'DEFAULT: Ops Service Workflow' },
+      { activityTypeKey: 'REQUEST', flowName: 'DEFAULT: Ops Service Workflow' },
+      { activityTypeKey: 'TASK', flowName: 'DEFAULT: Ops Task Workflow' },
+      { activityTypeKey: 'SUB_TASK', flowName: 'DEFAULT: Task Workflow' },
+    ],
+  },
+  {
+    name: 'DEFAULT: BizDev Flow Scheme',
+    description: 'Business development workflows',
+    typeSchemeKey: 'DEFAULT: BizDev Type Scheme',
+    mappings: [
+      { activityTypeKey: 'PARTNER', flowName: 'DEFAULT: BizDev Workflow' },
+      { activityTypeKey: 'OPPORTUNITY', flowName: 'DEFAULT: BizDev Workflow' },
+      { activityTypeKey: 'TASK', flowName: 'DEFAULT: BizDev Workflow' },
+      { activityTypeKey: 'SUB_TASK', flowName: 'DEFAULT: Task Workflow' },
+    ],
+  },
+  {
+    name: 'DEFAULT: Marketing Flow Scheme',
+    description: 'Marketing & community workflows',
+    typeSchemeKey: 'DEFAULT: Marketing Type Scheme',
+    mappings: [
+      { activityTypeKey: 'CAMPAIGN', flowName: 'DEFAULT: Marketing Workflow' },
+      { activityTypeKey: 'CONTENT', flowName: 'DEFAULT: Marketing Workflow' },
+      { activityTypeKey: 'EVENT', flowName: 'DEFAULT: Marketing Workflow' },
+      { activityTypeKey: 'TASK', flowName: 'DEFAULT: Marketing Workflow' },
+      { activityTypeKey: 'SUB_TASK', flowName: 'DEFAULT: Task Workflow' },
+    ],
+  },
 ];
 
 export async function seedActivityFlowSchemas() {

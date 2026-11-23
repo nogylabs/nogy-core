@@ -19,7 +19,9 @@ import { buildWorkspacePurgePreview } from '../services/workspace-purge-preview.
 import { executeWorkspacePurge } from '../services/workspace-purge.service.js';
 import {
   assertWorkspaceTypeAllowed,
+  portfolioChildCreateAllowedTypes,
   resolveWorkspaceCreationPolicy,
+  type WorkspaceCreationPolicy,
 } from '../core/workspace-creation-policy.js';
 import { resolvePortfolioTemplateForCreate } from '../core/portfolio-template-policy.js';
 import {
@@ -27,6 +29,10 @@ import {
   listCustomParentCandidates,
   listDevelopmentParentCandidates,
 } from '../core/workspace-parent-candidates.policy.js';
+import {
+  canLinkOrphanUnderPortfolio,
+  canManagePortfolioChildren,
+} from '../core/workspace-portfolio-child-auth.js';
 import {
   backfillGuestsOnNewChild,
   listPortfolioRollupChildWorkspaceIds,
@@ -39,6 +45,7 @@ import {
   rewriteActivityKeysForSlugChange,
 } from '../../activities/services/activity-key-allocation.service.js';
 import { findSchemeTypeKeyOverlap } from '../services/workspace-scheme-type-overlap.js';
+import { listLinkableChildCandidates } from '../services/workspace-linkable-children.service.js';
 
 const router = Router();
 
@@ -181,14 +188,15 @@ router.get('/', async (req: any, res) => {
   }
 });
 
-// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT; NG-761 CUSTOM
+// GET /api/workspaces/parent-candidates — NG-606 DEVELOPMENT; NG-761 CUSTOM; NG-775 OPS|BIZ_DEV|MARKETING
 router.get('/parent-candidates', async (req: any, res) => {
   try {
     const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'DEVELOPMENT';
-    if (type !== 'DEVELOPMENT' && type !== 'CUSTOM') {
+    const portfolioParentTypes = new Set(['DEVELOPMENT', 'OPS', 'BIZ_DEV', 'MARKETING']);
+    if (!portfolioParentTypes.has(type) && type !== 'CUSTOM') {
       return res.status(400).json({
         success: false,
-        message: 'Only type=DEVELOPMENT or type=CUSTOM is supported',
+        message: 'Supported types: DEVELOPMENT, OPS, BIZ_DEV, MARKETING, CUSTOM',
       });
     }
     const userId = req.user.userId as string;
@@ -265,7 +273,25 @@ router.post('/', async (req: any, res) => {
     let path = `/${key.toLowerCase()}`;
     let rootId: string | null = null;
 
-    const typeError = assertWorkspaceTypeAllowed(policy, type);
+    // NG-775-P5.a — portfolio owner/manager may create child types under their portfolio
+    let effectivePolicy: WorkspaceCreationPolicy = policy;
+    if (parentId) {
+      const parentPreview = await prisma.workspace.findUnique({
+        where: { id: parentId },
+        select: { id: true, type: true },
+      });
+      if (
+        parentPreview?.type === 'PORTFOLIO' &&
+        (await canManagePortfolioChildren(userId, globalRole, parentId))
+      ) {
+        effectivePolicy = {
+          canCreate: true,
+          allowedTypes: portfolioChildCreateAllowedTypes(),
+        };
+      }
+    }
+
+    const typeError = assertWorkspaceTypeAllowed(effectivePolicy, type);
     if (typeError) {
       return res.status(400).json({ success: false, message: typeError });
     }
@@ -383,7 +409,13 @@ router.post('/', async (req: any, res) => {
       console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
 
-    if (workspaceType === 'DEVELOPMENT' && parentId) {
+    if (
+      (workspaceType === 'DEVELOPMENT' ||
+        workspaceType === 'OPS' ||
+        workspaceType === 'BIZ_DEV' ||
+        workspaceType === 'MARKETING') &&
+      parentId
+    ) {
       try {
         await backfillGuestsOnNewChild(workspace.id, parentId, userId);
       } catch (syncErr) {
@@ -417,6 +449,50 @@ router.post('/', async (req: any, res) => {
       console.error('⚠️  Failed to cleanup partial workspace after error:', cleanupErr);
     }
     res.status(500).json({ success: false, message: 'Workspace create failed (template catalogue clone)' });
+  }
+});
+
+// GET /api/workspaces/:id/linkable-child-candidates — NG-775-P5.a orphan link picker
+router.get('/:id/linkable-child-candidates', async (req: any, res) => {
+  try {
+    const { id: portfolioId } = req.params;
+    const userId = req.user.userId as string;
+    const globalRole = req.user.globalRole as string | undefined;
+
+    const portfolio = await prisma.workspace.findUnique({
+      where: { id: portfolioId },
+      select: { id: true, type: true },
+    });
+    if (!portfolio || portfolio.type !== 'PORTFOLIO') {
+      return res.status(400).json({
+        success: false,
+        message: 'Linkable candidates require a Portfolio workspace',
+      });
+    }
+
+    try {
+      await assertWorkspaceReadable(userId, globalRole, portfolioId);
+    } catch (err) {
+      if (sendAuthzError(res, err)) return;
+      throw err;
+    }
+
+    if (!(await canManagePortfolioChildren(userId, globalRole, portfolioId))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only portfolio owners, managers, or admins can link child workspaces',
+      });
+    }
+
+    const items = await listLinkableChildCandidates(portfolioId, userId, globalRole);
+    return res.json({
+      canManage: true,
+      allowedChildTypes: portfolioChildCreateAllowedTypes(),
+      items,
+    });
+  } catch (error) {
+    console.error('Get linkable child candidates error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
@@ -685,6 +761,22 @@ router.patch('/:id', async (req: any, res) => {
         });
       }
       if (finalParentId !== existing.parentId) {
+        if (parentWsCheck.type === 'PORTFOLIO') {
+          // NG-775-P5.a — orphan link: dual membership (or admin)
+          if (existing.parentId !== null) {
+            return res.status(400).json({
+              success: false,
+              message: 'Only orphan workspaces (no parent) can be linked under a portfolio from Child Workspaces',
+            });
+          }
+          if (!(await canLinkOrphanUnderPortfolio(userId, globalRole, finalParentId, id))) {
+            return res.status(403).json({
+              success: false,
+              message:
+                'Link requires portfolio owner/manager and ownership or manager role on the orphan (admins exempt)',
+            });
+          }
+        }
         const overlap = await findSchemeTypeKeyOverlap(id, finalParentId);
         if (overlap.length > 0) {
           return res.status(400).json({
@@ -789,7 +881,11 @@ router.patch('/:id', async (req: any, res) => {
     }
 
     if (
-      existing.type === 'DEVELOPMENT' &&
+      (existing.type === 'DEVELOPMENT' ||
+        existing.type === 'OPS' ||
+        existing.type === 'BIZ_DEV' ||
+        existing.type === 'MARKETING' ||
+        existing.type === 'CUSTOM') &&
       parentId !== undefined &&
       finalParentId !== existing.parentId
     ) {

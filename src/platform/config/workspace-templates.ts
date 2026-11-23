@@ -9,6 +9,9 @@ export enum WorkspaceType {
   DEVELOPMENT = 'DEVELOPMENT',
   SERVICE_DESK = 'SERVICE_DESK',
   CUSTOM = 'CUSTOM',
+  OPS = 'OPS',
+  BIZ_DEV = 'BIZ_DEV',
+  MARKETING = 'MARKETING',
 }
 
 export interface WorkspaceTemplate {
@@ -36,6 +39,27 @@ export const WORKSPACE_TEMPLATES: Record<string, WorkspaceTemplate | null> = {
     fieldScheme: 'DEFAULT: Service Desk Field Scheme',
     screenScheme: 'DEFAULT: Service Desk Screen Scheme',
     flowSchema: 'DEFAULT: Service Desk Flow Scheme',
+  },
+  /** NG-775 — entry-level operations */
+  [WorkspaceType.OPS]: {
+    activityTypeScheme: 'DEFAULT: Ops Type Scheme',
+    fieldScheme: 'DEFAULT: Ops Field Scheme',
+    screenScheme: 'DEFAULT: Ops Screen Scheme',
+    flowSchema: 'DEFAULT: Ops Flow Scheme',
+  },
+  /** NG-775 — entry-level business development */
+  [WorkspaceType.BIZ_DEV]: {
+    activityTypeScheme: 'DEFAULT: BizDev Type Scheme',
+    fieldScheme: 'DEFAULT: BizDev Field Scheme',
+    screenScheme: 'DEFAULT: BizDev Screen Scheme',
+    flowSchema: 'DEFAULT: BizDev Flow Scheme',
+  },
+  /** NG-775 — entry-level marketing & community */
+  [WorkspaceType.MARKETING]: {
+    activityTypeScheme: 'DEFAULT: Marketing Type Scheme',
+    fieldScheme: 'DEFAULT: Marketing Field Scheme',
+    screenScheme: 'DEFAULT: Marketing Screen Scheme',
+    flowSchema: 'DEFAULT: Marketing Flow Scheme',
   },
   [WorkspaceType.CUSTOM]: null,
 };

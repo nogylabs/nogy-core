@@ -201,23 +201,35 @@ export async function ensureWorkingCalendar() {
   });
   if (cal) return cal;
 
-  cal = await prisma.$transaction(async (tx) => {
-    const created = await tx.workingCalendar.create({
-      data: {
-        instanceKey: INSTANCE_KEY,
-        workingDays: DEFAULT_WORKING_DAYS,
-        dailyHoursMinutes: DEFAULT_DAILY_MINUTES,
-        workStartTime: DEFAULT_START,
-        workEndTime: DEFAULT_END,
-      },
+  try {
+    cal = await prisma.$transaction(async (tx) => {
+      const created = await tx.workingCalendar.create({
+        data: {
+          instanceKey: INSTANCE_KEY,
+          workingDays: DEFAULT_WORKING_DAYS,
+          dailyHoursMinutes: DEFAULT_DAILY_MINUTES,
+          workStartTime: DEFAULT_START,
+          workEndTime: DEFAULT_END,
+        },
+      });
+      await appendRevision(tx, created.id, created);
+      return tx.workingCalendar.findUniqueOrThrow({
+        where: { id: created.id },
+        include: { holidays: { orderBy: { startDate: 'asc' } } },
+      });
     });
-    await appendRevision(tx, created.id, created);
-    return tx.workingCalendar.findUniqueOrThrow({
-      where: { id: created.id },
+    return cal;
+  } catch (err: unknown) {
+    // Concurrent first callers race on unique(instanceKey); winner creates, losers re-read.
+    const code = typeof err === 'object' && err && 'code' in err ? (err as { code?: string }).code : undefined;
+    if (code !== 'P2002') throw err;
+    cal = await prisma.workingCalendar.findUnique({
+      where: { instanceKey: INSTANCE_KEY },
       include: { holidays: { orderBy: { startDate: 'asc' } } },
     });
-  });
-  return cal;
+    if (!cal) throw err;
+    return cal;
+  }
 }
 
 export async function getWorkingCalendarView(): Promise<WorkingCalendarDto> {

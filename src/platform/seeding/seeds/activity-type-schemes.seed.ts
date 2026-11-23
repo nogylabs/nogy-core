@@ -99,6 +99,34 @@ const defaultSchemes: TypeSchemeDefinition[] = [
       ['PROJECT'],                   // L1 (highest)
     ],
   },
+  // NG-775
+  {
+    name: 'DEFAULT: Ops Type Scheme',
+    description: 'Operations: Request/Task/Incident/Problem with Sub-task children',
+    maxLevels: 2,
+    hierarchy: [
+      ['SUB_TASK'],
+      ['REQUEST', 'TASK', 'INCIDENT', 'PROBLEM'],
+    ],
+  },
+  {
+    name: 'DEFAULT: BizDev Type Scheme',
+    description: 'Business development: Partner/Opportunity/Task with Sub-task children',
+    maxLevels: 2,
+    hierarchy: [
+      ['SUB_TASK'],
+      ['PARTNER', 'OPPORTUNITY', 'TASK'],
+    ],
+  },
+  {
+    name: 'DEFAULT: Marketing Type Scheme',
+    description: 'Marketing & community: Campaign/Content/Event/Task with Sub-task children',
+    maxLevels: 2,
+    hierarchy: [
+      ['SUB_TASK'],
+      ['CAMPAIGN', 'CONTENT', 'EVENT', 'TASK'],
+    ],
+  },
 ];
 
 export async function seedActivityTypeSchemes() {
