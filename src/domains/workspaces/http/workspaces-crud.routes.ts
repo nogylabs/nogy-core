@@ -332,7 +332,31 @@ router.post('/', async (req: any, res) => {
     }
     const portfolioTemplateValue = portfolioResolved.value;
 
-    const effectiveOwnerId = isAdminOrSystemAdmin(globalRole) ? ownerId ?? userId : userId;
+    // NG-775-P8 — portfolio owner/manager may assign any ACTIVE user as child owner;
+    // admins already could; other creators stay forced to self.
+    let mayChooseOwner = isAdminOrSystemAdmin(globalRole);
+    if (!mayChooseOwner && parentId) {
+      mayChooseOwner = await canManagePortfolioChildren(userId, globalRole, parentId);
+    }
+    let effectiveOwnerId = userId;
+    if (mayChooseOwner) {
+      if (ownerId) {
+        const ownerRow = await prisma.user.findUnique({
+          where: { id: ownerId },
+          select: { id: true, lifecycleStatus: true },
+        });
+        if (!ownerRow || ownerRow.lifecycleStatus !== 'ACTIVE') {
+          return res.status(400).json({
+            success: false,
+            message: 'Owner must be an active user',
+          });
+        }
+        // NG-775-P8 — any ACTIVE system user (incl. ADMIN / SYSTEM_ADMIN) may be child owner.
+        effectiveOwnerId = ownerRow.id;
+      } else {
+        effectiveOwnerId = userId;
+      }
+    }
     const ownerUserId = await resolveOwnerUserId(effectiveOwnerId);
 
     const visibilityEnum =

@@ -42,8 +42,18 @@ export async function loadSchemeLevelProfile(schemeId: string | null): Promise<S
   return { schemeId, minLevel, maxLevel, typeIdToLevel, typeKeys };
 }
 
-/** Child workspace types eligible for Portfolio leaf → child-root parent bridge (NG-606 + NGB-102). */
-export const PORTFOLIO_BRIDGE_CHILD_TYPES = ['DEVELOPMENT', 'CUSTOM'] as const;
+/**
+ * Child workspace types eligible for Portfolio leaf → child-root parent bridge
+ * (NG-606 + NGB-102 CUSTOM + NGB-115 / NG-777 OPS|BIZ_DEV|MARKETING).
+ * Keep aligned with PORTFOLIO_ROLLUP_CHILD_TYPES.
+ */
+export const PORTFOLIO_BRIDGE_CHILD_TYPES = [
+  'DEVELOPMENT',
+  'CUSTOM',
+  'OPS',
+  'BIZ_DEV',
+  'MARKETING',
+] as const;
 export type PortfolioBridgeChildType = (typeof PORTFOLIO_BRIDGE_CHILD_TYPES)[number];
 
 export function isPortfolioBridgeChildType(type: string): type is PortfolioBridgeChildType {
@@ -60,7 +70,7 @@ export function assertNoTypeKeyOverlap(parent: SchemeLevelProfile, child: Scheme
   }
 }
 
-/** R1–R7: Portfolio leaf may parent DEVELOPMENT|CUSTOM scheme-root in a direct child workspace. */
+/** R1–R7: Portfolio leaf may parent bridge-child scheme-root in a direct child workspace. */
 export async function assertAllowedCrossWorkspaceParent(params: {
   portfolioWorkspaceId: string;
   childWorkspaceId: string;
@@ -89,7 +99,7 @@ export async function assertAllowedCrossWorkspaceParent(params: {
   }
   if (!childWs || !isPortfolioBridgeChildType(childWs.type)) {
     throw new CrossWorkspaceParentError(
-      'Child activity must belong to a Development or Custom workspace under the Portfolio'
+      'Child activity must belong to a Development, Custom, Ops, BizDev, or Marketing workspace under the Portfolio'
     );
   }
   if (childWs.parentId !== portfolioWorkspaceId) {
@@ -131,7 +141,7 @@ export type PortfolioBridgeLevels = {
   childSchemeMaxLevel: number;
 };
 
-/** Scheme bounds for portfolio ↔ DEVELOPMENT|CUSTOM bridge (NG-606 / NGB-102). */
+/** Scheme bounds for portfolio ↔ bridge-child workspace (NG-606 / NGB-102 / NGB-115). */
 export async function resolvePortfolioBridgeLevels(
   childWorkspaceId: string
 ): Promise<PortfolioBridgeLevels | null> {
@@ -182,7 +192,8 @@ export function isCrossWorkspaceBridgeInsideDrop(params: {
 }
 
 /**
- * Resolve Portfolio parent for a DEVELOPMENT or CUSTOM direct child (NGB-102).
+ * Resolve Portfolio parent for a bridge-eligible direct child
+ * (DEVELOPMENT|CUSTOM|OPS|BIZ_DEV|MARKETING — NGB-102 / NGB-115).
  * Kept name `resolvePortfolioForDevelopmentWorkspace` as stable export alias.
  */
 export async function resolvePortfolioForBridgeChildWorkspace(
@@ -198,7 +209,7 @@ export async function resolvePortfolioForBridgeChildWorkspace(
   return { portfolioId: ws.parentId };
 }
 
-/** @deprecated Prefer resolvePortfolioForBridgeChildWorkspace — same behavior (DEVELOPMENT|CUSTOM). */
+/** @deprecated Prefer resolvePortfolioForBridgeChildWorkspace — same bridge allowlist. */
 export async function resolvePortfolioForDevelopmentWorkspace(
   childWorkspaceId: string
 ): Promise<{ portfolioId: string } | null> {
