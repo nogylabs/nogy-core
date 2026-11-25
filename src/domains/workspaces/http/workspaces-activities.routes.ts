@@ -21,9 +21,11 @@ import {
 } from '../../identity/user-avatar-enrichment.service.js';
 import { getActivityTypeUsageCount } from '../services/workspace-metadata.js';
 import {
+  applyListFiltersToRollupFlatRows,
   filterRollupRootRows,
   loadPortfolioRollupFlatRows,
 } from '../services/workspace-portfolio-rollup.service.js';
+import { buildRootsWhere } from '../services/workspace-activity-list-roots.service.js';
 import { withColumnFieldDisplays } from '../../activities/services/column-field-displays.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
@@ -157,7 +159,11 @@ function mapRowsWithLevel(
   }));
 }
 
-/** NG-113: resolve root id for an activity in a workspace (walk parent chain). */
+/**
+ * NG-113 / NG-779-P7: resolve list-root id for an activity in a workspace.
+ * Walks same-workspace parents only; stops when parent is null or outside this workspace
+ * (foreign parent → current row is a synthetic list root).
+ */
 async function resolveRootActivityId(workspaceId: string, activityId: string): Promise<string | null> {
   let cur = activityId;
   const seen = new Set<string>();
@@ -165,10 +171,16 @@ async function resolveRootActivityId(workspaceId: string, activityId: string): P
     seen.add(cur);
     const row = await prisma.activity.findFirst({
       where: { id: cur, workspaceId },
-      select: { id: true, parentId: true },
+      select: {
+        id: true,
+        parentId: true,
+        parent: { select: { workspaceId: true } },
+      },
     });
     if (!row) return null;
     if (!row.parentId) return row.id;
+    // Parent missing or other workspace → current is a list root (same as buildRootsWhere)
+    if (!row.parent || row.parent.workspaceId !== workspaceId) return row.id;
     cur = row.parentId;
   }
   return null;
@@ -217,6 +229,8 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
       statusKeys,
       statusCategories: statusCategoryQuery.values,
     });
+    // NG-779-P7: identical root membership as listMode=roots (non-rollup)
+    const rootsWhere = buildRootsWhere(id, filterWhere);
 
     const rootId = await resolveRootActivityId(id, activityId);
     if (!rootId) {
@@ -224,7 +238,7 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
     }
 
     const target = await prisma.activity.findFirst({
-      where: { AND: [filterWhere, { parentId: null }, { id: rootId }] },
+      where: { AND: [rootsWhere, { id: rootId }] },
       select: { id: true, createdAt: true },
     });
     if (!target) {
@@ -234,8 +248,7 @@ router.get('/:id/activities/highlight-offset', async (req: any, res) => {
     const newerCount = await prisma.activity.count({
       where: {
         AND: [
-          filterWhere,
-          { parentId: null },
+          rootsWhere,
           {
             OR: [
               { createdAt: { gt: target.createdAt } },
@@ -444,7 +457,16 @@ router.get('/:id/activities', async (req: any, res) => {
       }
       const userId = req.user.userId as string;
       const globalRole = req.user.globalRole as string | undefined;
-      const { rows: flatRows, bridgeLevels } = await loadPortfolioRollupFlatRows(id, userId, globalRole);
+      const { rows: loadedRows, bridgeLevels } = await loadPortfolioRollupFlatRows(id, userId, globalRole);
+      // NG-779-P7 / NGB-117: rollup must honor the same list filters as child workspaces.
+      const flatRows = await applyListFiltersToRollupFlatRows(loadedRows, {
+        q,
+        assigneeIds,
+        reporterIds,
+        typeKeys,
+        statusKeys,
+        statusCategories: statusCategoryQuery.values,
+      });
       const federatedIds = new Set(flatRows.map((r) => r.id));
       const hasChildInRollupTree = (childActivityId: string) =>
         flatRows.some((r) => r.parentId === childActivityId);
@@ -576,7 +598,8 @@ router.get('/:id/activities', async (req: any, res) => {
     });
 
     if (listMode === 'roots') {
-      const rootWhere = { AND: [filterWhere, { parentId: null }] };
+      // NG-779-P7 Part B: parentId null OR parent in another workspace (not absolute orphans only)
+      const rootWhere = buildRootsWhere(id, filterWhere);
 
       const [rows, total] = await Promise.all([
         prisma.activity.findMany({

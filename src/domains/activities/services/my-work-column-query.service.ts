@@ -22,6 +22,12 @@ export type MyWorkColumnCard = {
   statusKey: string;
   statusName: string;
   statusCategory: string;
+  activityType: {
+    key: string;
+    name: string;
+    icon: string | null;
+    color: string | null;
+  } | null;
   assignee: ReturnType<typeof nullableUserLite> | null;
   reporter: ReturnType<typeof nullableUserLite> | null;
   reporterId: string | null;
@@ -161,6 +167,7 @@ const rowSelect = {
   updatedAt: true,
   workspace: { select: { id: true, name: true } },
   currentStatus: { select: { key: true, name: true, category: true } },
+  activityType: { select: { key: true, name: true, icon: true, color: true } },
   assignee: { select: { id: true, email: true, fullName: true } },
   reporter: { select: { id: true, email: true, fullName: true } },
   priorityOption: { select: { key: true, name: true, weight: true } },
@@ -187,6 +194,7 @@ type Row = {
   updatedAt: Date;
   workspace: { id: string; name: string };
   currentStatus: { key: string; name: string; category: string };
+  activityType: { key: string; name: string; icon: string | null; color: string | null } | null;
   assignee: { id: string; email: string; fullName: string | null } | null;
   reporter: { id: string; email: string; fullName: string | null } | null;
   priorityOption: { key: string; name: string; weight: number } | null;
@@ -439,6 +447,14 @@ export async function queryMyWorkColumn(args: {
     statusKey: row.currentStatus.key,
     statusName: row.currentStatus.name,
     statusCategory: String(row.currentStatus.category),
+    activityType: row.activityType
+      ? {
+          key: row.activityType.key,
+          name: row.activityType.name,
+          icon: row.activityType.icon,
+          color: row.activityType.color,
+        }
+      : null,
     assignee: row.assignee ? nullableUserLite(row.assignee, avatarMap) : null,
     reporter: row.reporter ? nullableUserLite(row.reporter, avatarMap) : null,
     reporterId: row.reporterId,
