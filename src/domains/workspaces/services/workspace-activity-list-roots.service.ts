@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import prisma from '../../../platform/persistence/prisma.js';
 
 /**
  * NG-779-P7 Part B / NGB-117 — non-rollup Activities `listMode=roots`.
@@ -38,4 +39,34 @@ export function isWorkspaceListRoot(params: {
   // Missing parent row or other workspace → outside this workspace's tree
   if (!params.parentWorkspaceId || params.parentWorkspaceId !== params.workspaceId) return true;
   return false;
+}
+
+/**
+ * NG-779-P7-perf-opt Phase 1 — page-bounded, workspace-scoped expand presence.
+ *
+ * Replaces Prisma `_count.children` (global GROUP BY parentId over the whole Activity table).
+ * Only parents on the current page are probed; only non-archived children in `workspaceId` count.
+ */
+export async function loadWorkspaceTreeHasChildrenSet(
+  workspaceId: string,
+  parentIds: string[],
+): Promise<Set<string>> {
+  const ids = [...new Set(parentIds.filter(Boolean))];
+  if (ids.length === 0) return new Set();
+
+  const groups = await prisma.activity.groupBy({
+    by: ['parentId'],
+    where: {
+      workspaceId,
+      archivedAt: null,
+      parentId: { in: ids },
+    },
+    _count: { _all: true },
+  });
+
+  const out = new Set<string>();
+  for (const g of groups) {
+    if (g.parentId && g._count._all > 0) out.add(g.parentId);
+  }
+  return out;
 }

@@ -892,6 +892,12 @@ model Activity {
   @@index([lastActivityAt, id])
   @@index([workspaceId, lastActivityAt, id])
   @@index([formCode])
+  /// NG-779-P7-perf-opt — roots list ORDER BY createdAt/id within workspace
+  @@index([workspaceId, createdAt, id])
+  /// NG-779-P7-perf-opt — page-bounded child presence / expand children
+  @@index([workspaceId, parentId, archivedAt])
+  /// NG-779-P7-perf-opt — parent join for buildRootsWhere (parent.workspaceId check)
+  @@index([parentId])
 }
 
 /// NG-727-P1 — issued form code. The row stays after the form is deleted so the code is never reused.

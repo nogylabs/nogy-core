@@ -25,7 +25,10 @@ import {
   filterRollupRootRows,
   loadPortfolioRollupFlatRows,
 } from '../services/workspace-portfolio-rollup.service.js';
-import { buildRootsWhere } from '../services/workspace-activity-list-roots.service.js';
+import {
+  buildRootsWhere,
+  loadWorkspaceTreeHasChildrenSet,
+} from '../services/workspace-activity-list-roots.service.js';
 import { withColumnFieldDisplays } from '../../activities/services/column-field-displays.js';
 
 /** NG-095 IMP-095-1: union of each root id + all descendant activity ids in workspace (DB). */
@@ -341,15 +344,16 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
       where: { workspaceId: id, parentId: activityId, archivedAt: null },
       select: {
         ...ACTIVITY_LIST_SELECT,
-        // NGDEV-406 / NGB-105: expand indicator ignores archived-only children
-        _count: { select: { children: { where: { archivedAt: null } } } },
       },
       orderBy: [{ rank: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
     });
 
-    const items = mapRowsWithLevel(rows, typeIdToLevel, (row) => (row._count?.children ?? 0) > 0).map(
-      ({ _count, ...rest }: any) => rest,
+    // NG-779-P7-perf-opt: page/WS-scoped presence — no global _count.children
+    const hasChildren = await loadWorkspaceTreeHasChildrenSet(
+      id,
+      rows.map((r) => r.id),
     );
+    const items = mapRowsWithLevel(rows, typeIdToLevel, (row) => hasChildren.has(row.id));
 
     const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(items));
     const enriched = await withColumnFieldDisplays(
@@ -606,8 +610,6 @@ router.get('/:id/activities', async (req: any, res) => {
           where: rootWhere,
           select: {
             ...ACTIVITY_LIST_SELECT,
-            // NGDEV-406 / NGB-105: expand indicator ignores archived-only children
-            _count: { select: { children: { where: { archivedAt: null } } } },
           },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take,
@@ -616,9 +618,13 @@ router.get('/:id/activities', async (req: any, res) => {
         prisma.activity.count({ where: rootWhere }),
       ]);
 
-      const mapped = mapRowsWithLevel(rows, typeIdToLevel, (row) => (row._count?.children ?? 0) > 0).map(
-        ({ _count, ...rest }: any) => rest,
+      // NG-779-P7-perf-opt Phase 1: page-bounded + workspace-scoped treeHasChildren
+      // (replaces Prisma _count.children which aggregated across the whole Activity table)
+      const hasChildren = await loadWorkspaceTreeHasChildrenSet(
+        id,
+        rows.map((r) => r.id),
       );
+      const mapped = mapRowsWithLevel(rows, typeIdToLevel, (row) => hasChildren.has(row.id));
 
       const avatarMap = await loadAvatarMetaByUserIds(collectReporterAssigneeIds(mapped));
       const enriched = await withColumnFieldDisplays(
