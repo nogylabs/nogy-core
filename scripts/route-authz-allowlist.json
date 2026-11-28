@@ -65,6 +65,7 @@
     "GET workspaces/http/ws-settings-screens.routes.ts /screens": "instance-level scheme/field catalog reads (no workspace data)",
     "GET workspaces/http/ws-settings-screens.routes.ts /screens/:id": "instance-level scheme/field catalog reads (no workspace data)",
     "GET workspaces/http/ws-settings-types.routes.ts /activity-schemes": "instance-level scheme/field catalog reads (no workspace data)",
-    "GET workspaces/http/ws-settings-types.routes.ts /activity-schemes/:id": "instance-level scheme/field catalog reads (no workspace data)"
+    "GET workspaces/http/ws-settings-types.routes.ts /activity-schemes/:id": "instance-level scheme/field catalog reads (no workspace data)",
+    "GET activity-types/http/activity-types.routes.ts /": "instance-level activity-type catalogue read for type-scheme editors; create/update/delete stay admin-gated"
   }
 }

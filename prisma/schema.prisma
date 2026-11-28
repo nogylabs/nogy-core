@@ -1239,6 +1239,7 @@ model FieldScheme {
   id            String             @id @default(uuid())
   name          String             @unique
   description   String?
+  isDefault     Boolean            @default(false)
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
   fields        FieldSchemeField[]
@@ -1266,6 +1267,7 @@ model Screen {
   name        String             @unique
   screenType  ScreenType
   description String?
+  isDefault   Boolean            @default(false)
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
   assignments ScreenAssignment[]
@@ -1309,6 +1311,7 @@ model ScreenScheme {
   id                   String             @id @default(uuid())
   name                 String             @unique
   description          String?
+  isDefault            Boolean            @default(false)
   activityTypeSchemeId String
   fieldSchemeId        String
   createdAt            DateTime           @default(now())

@@ -364,6 +364,7 @@ export async function seedScreens() {
         name: screenDef.name,
         description: screenDef.description,
         screenType: 'STANDARD',
+        isDefault: true,
       },
       update: {}, // Don't update if already exists
     });

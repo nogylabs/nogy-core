@@ -18,7 +18,7 @@ router.get('/', async (req, res) => {
       },
       orderBy: { createdAt: 'desc' },
     });
-    
+
     // Transform to include hasDraft flag
     // hasDraft = true when v0 draft is different from latest published version
     const flowsWithDraft = await Promise.all(flows.map(async (flow: any) => {
@@ -78,9 +78,10 @@ router.get('/', async (req, res) => {
       return {
         ...flow,
         hasDraft,
+        usageCount: flow._count?.assignments || 0,
       };
     }));
-    
+
     res.json(flowsWithDraft);
   } catch (error) {
     console.error('Get flows error:', error);

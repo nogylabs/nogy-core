@@ -13,6 +13,8 @@ import configRouter from './workspaces-config.routes.js';
 import notificationSchemeRouter from './workspaces-notification-scheme.routes.js';
 import prioritySchemeRouter from './workspaces-priority-scheme.routes.js';
 import estimationDefaultsRouter from './workspaces-estimation-defaults.routes.js';
+import workspaceActivityScreensRouter from './workspace-activity-screens.routes.js';
+import workspaceActivityFieldSchemesRouter from './workspace-activity-field-schemes.routes.js';
 import whiteboardsRouter from '../../whiteboards/http/whiteboard.routes.js';
 
 const router = Router();
@@ -23,6 +25,8 @@ router.use(membersRouter);
 router.use(notificationSchemeRouter);
 router.use(prioritySchemeRouter);
 router.use(estimationDefaultsRouter);
+router.use(workspaceActivityScreensRouter);
+router.use(workspaceActivityFieldSchemesRouter);
 router.use(permissionMatrixRouter);
 router.use(capabilitiesRouter);
 router.use(insightsRouter);

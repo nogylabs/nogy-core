@@ -20,13 +20,23 @@ router.get('/activity-schemes', authenticateToken, async (req, res) => {
           orderBy: { level: 'asc' },
         },
         _count: {
-          select: { workspaces: true },
+          select: { workspaces: true, flowSchemas: true, screenSchemes: true },
         },
       },
       orderBy: { name: 'asc' },
     });
-    
-    res.json(schemes);
+
+    // Flatten usageCount for selectors (shared when > 1 parent).
+    res.json(
+      schemes.map((s) => ({
+        ...s,
+        usageCount: Math.max(
+          s._count?.workspaces || 0,
+          s._count?.flowSchemas || 0,
+          s._count?.screenSchemes || 0
+        ),
+      }))
+    );
   } catch (error) {
     console.error('Get schemes error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
@@ -133,53 +143,10 @@ router.patch('/activity-schemes/:id', authenticateToken, requireAdminOrSystemAdm
   }
 });
 
-// PUT /activity-schemes/:id/levels - Update scheme levels (admin only)
-router.put('/activity-schemes/:id/levels', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { levels } = req.body as {
-      levels?: Array<{
-        level: number;
-        typeIds: string[];
-      }>;
-    };
-
-    if (!levels) {
-      return res.status(400).json({ success: false, message: 'Levels array is required' });
-    }
-
-    await prisma.activityTypeSchemeLevel.deleteMany({
-      where: { schemeId: id },
-    });
-
-    for (const levelData of levels) {
-      const schemeLevel = await prisma.activityTypeSchemeLevel.create({
-        data: {
-          schemeId: id,
-          level: levelData.level,
-        },
-      });
-
-      for (let i = 0; i < levelData.typeIds.length; i++) {
-        await prisma.activityTypeSchemeAssignment.create({
-          data: {
-            schemeLevelId: schemeLevel.id,
-            typeId: levelData.typeIds[i],
-            orderIndex: i,
-          },
-        });
-      }
-    }
-
-    res.json({
-      success: true,
-      message: 'Scheme levels updated',
-    });
-  } catch (error) {
-    console.error('Update scheme levels error:', error);
-    res.status(500).json({ success: false, message: 'Internal server error' });
-  }
-});
+// PUT /activity-schemes/:id/levels — removed (NGDEV-570-P13).
+// Canonical writer: activity-schemes.routes.ts PUT /:id/levels
+// (flowAssignments / screenAssignments / remaps). This legacy handler
+// was mounted first under /api/workspace-settings and shadowed P12 persist.
 
 // DELETE /activity-schemes/:id - Delete activity scheme (admin only)
 router.delete('/activity-schemes/:id', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {

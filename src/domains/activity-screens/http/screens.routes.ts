@@ -1,8 +1,41 @@
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  assertCanMutateManual,
+  rejectProtectedResourceMutation,
+} from '../../workspaces/services/workspace-config-edit-authz.service.js';
+import {
+  ConfigurationSaveConflictError,
+  ProtectedConfigurationError,
+} from '../../workspaces/services/workspace-config-edit.errors.js';
+import { saveScreenConfiguration } from '../services/screen-configuration-save.service.js';
 
 const router = Router();
+
+function sendConfigError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  if (err instanceof ProtectedConfigurationError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message });
+    return true;
+  }
+  if (err instanceof ConfigurationSaveConflictError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  return false;
+}
+
+function actorFromReq(req: any) {
+  return {
+    userId: req.user.userId as string,
+    globalRole: req.user.globalRole as string | undefined,
+  };
+}
 
 // GET /api/screens - List all screens
 router.get('/', async (req, res) => {
@@ -129,6 +162,13 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
     const { id } = req.params;
     const { name, description } = req.body;
 
+    await assertCanMutateManual({
+      kind: 'SCREEN',
+      id,
+      actor: actorFromReq(req),
+      operation: 'UPDATE',
+    });
+
     const existing = await prisma.screen.findUnique({
       where: { id },
     });
@@ -147,6 +187,7 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 
     res.json(screen);
   } catch (error: any) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update screen:', error);
     if (error.code === 'P2002') {
       res.status(400).json({ error: 'Screen with this name already exists' });
@@ -160,88 +201,58 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { fields } = req.body; // Array of { fieldId, orderIndex, required, isLocked }
+    const { fields, expectedUpdatedAt } = req.body;
 
     if (!Array.isArray(fields)) {
       return res.status(400).json({ error: 'Fields array is required' });
     }
-
-    const screen = await prisma.screen.findUnique({
-      where: { id },
-      include: {
-        fields: {
-          where: { isLocked: true },
-        },
-      },
-    });
-
-    if (!screen) {
-      return res.status(404).json({ error: 'Screen not found' });
+    if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) {
+      return res.status(400).json({ error: 'expectedUpdatedAt is required' });
     }
 
-    // For STANDARD screens, ensure locked fields are included
-    if (screen.screenType === 'STANDARD') {
-      const lockedFieldIds = screen.fields.map(f => f.fieldId);
-      const providedFieldIds = fields.map((f: any) => f.fieldId);
-      const missingLockedFields = lockedFieldIds.filter(id => !providedFieldIds.includes(id));
-
-      if (missingLockedFields.length > 0) {
-        return res.status(400).json({
-          error: 'Locked system fields cannot be removed from STANDARD screens',
-        });
-      }
-    }
-
-    // Update fields in transaction
-    const updated = await prisma.$transaction(async (tx: any) => {
-      // Delete non-locked fields
-      await tx.screenField.deleteMany({
-        where: {
-          screenId: id,
-          isLocked: false,
-        },
-      });
-
-      // Upsert all fields
-      for (const field of fields) {
-        await tx.screenField.upsert({
-          where: {
-            screenId_fieldId: {
-              screenId: id,
-              fieldId: field.fieldId,
-            },
-          },
-          update: {
-            orderIndex: field.orderIndex || 0,
-            required: field.required || false,
-          },
-          create: {
-            screenId: id,
-            fieldId: field.fieldId,
-            orderIndex: field.orderIndex || 0,
-            required: field.required || false,
-            isLocked: field.isLocked || false,
-          },
-        });
-      }
-
-      return tx.screen.findUnique({
-        where: { id },
-        include: {
-          fields: {
-            include: {
-              field: true,
-            },
-            orderBy: { orderIndex: 'asc' },
-          },
-        },
-      });
+    const updated = await saveScreenConfiguration({
+      id,
+      fields,
+      expectedUpdatedAt,
+      actor: actorFromReq(req),
     });
 
     res.json(updated);
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update screen fields:', error);
     res.status(500).json({ error: 'Failed to update screen fields' });
+  }
+});
+
+// PUT /api/screens/:id/field-configurations - Atomic metadata + fields + layout
+router.put('/:id/field-configurations', authenticateToken, requireSystemAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, description, fields, fieldConfigurations, expectedUpdatedAt } = req.body ?? {};
+
+    if (!Array.isArray(fields)) {
+      return res.status(400).json({ error: 'Fields array is required' });
+    }
+    if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) {
+      return res.status(400).json({ error: 'expectedUpdatedAt is required' });
+    }
+
+    const updated = await saveScreenConfiguration({
+      id,
+      name,
+      description,
+      fields,
+      fieldConfigurations,
+      expectedUpdatedAt,
+      actor: actorFromReq(req),
+    });
+
+    res.json(updated);
+  } catch (error) {
+    if (sendConfigError(res, error)) return;
+    console.error('Failed to save screen field configurations:', error);
+    res.status(500).json({ error: 'Failed to save screen field configurations' });
   }
 });
 
@@ -249,6 +260,13 @@ router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res
 router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+
+    await assertCanMutateManual({
+      kind: 'SCREEN',
+      id,
+      actor: actorFromReq(req),
+      operation: 'DELETE',
+    });
 
     const screen = await prisma.screen.findUnique({
       where: { id },
@@ -277,6 +295,7 @@ router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) =>
 
     res.status(204).send();
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to delete screen:', error);
     res.status(500).json({ error: 'Failed to delete screen' });
   }
@@ -286,6 +305,8 @@ router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) =>
 router.put('/:id/fields/:fieldId/layout-settings', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id, fieldId } = req.params;
+
+    await rejectProtectedResourceMutation('SCREEN', id);
     const { creationDefaultValue, creationRequiredTo, creationHideTo, viewHideTo, viewEditableBy } = req.body;
 
     // Verify screen field exists
@@ -322,6 +343,7 @@ router.put('/:id/fields/:fieldId/layout-settings', authenticateToken, requireSys
 
     res.json(layoutSettings);
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update layout settings:', error);
     res.status(500).json({ error: 'Failed to update layout settings' });
   }

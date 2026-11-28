@@ -205,6 +205,7 @@ async function processScreenScheme(schemeDef: ScreenSchemeDefinition) {
       description: schemeDef.description,
       activityTypeSchemeId: activityTypeScheme.id,
       fieldSchemeId: fieldScheme.id,
+      isDefault: true,
     },
     update: {}, // Don't update if already exists
   });

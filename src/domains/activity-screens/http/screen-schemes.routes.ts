@@ -1,8 +1,34 @@
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  assertCanMutateManual,
+  rejectProtectedScreenSchemeMutation,
+} from '../../workspaces/services/workspace-config-edit-authz.service.js';
+import { ProtectedConfigurationError } from '../../workspaces/services/workspace-config-edit.errors.js';
 
 const router = Router();
+
+function resolveWorkspaceId(req: any): string | undefined {
+  const fromBody = req.body?.workspaceId;
+  const fromQuery = req.query?.workspaceId;
+  if (typeof fromBody === 'string' && fromBody) return fromBody;
+  if (typeof fromQuery === 'string' && fromQuery) return fromQuery;
+  return undefined;
+}
+
+function sendConfigError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  if (err instanceof ProtectedConfigurationError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message });
+    return true;
+  }
+  return false;
+}
 
 // GET /api/workspace-settings/screen-schemes/:id/usage - usage in workspaces
 router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
@@ -66,10 +92,20 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
 });
 
 // PUT /api/screen-schemes/:id - Update scheme metadata
-router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.put('/:id', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
     const { name, description, activityTypeSchemeId, fieldSchemeId } = req.body;
+
+    await assertCanMutateManual({
+      kind: 'SCREEN_SCHEME',
+      id,
+      workspaceId: resolveWorkspaceId(req),
+      actor: { userId: req.user.userId, globalRole: req.user.globalRole },
+      operation: 'UPDATE',
+    });
+
+    await rejectProtectedScreenSchemeMutation(id);
 
     const existing = await prisma.screenScheme.findUnique({
       where: { id },
@@ -99,6 +135,7 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 
     res.json(scheme);
   } catch (error: any) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update screen scheme:', error);
     if (error.code === 'P2002') {
       res.status(400).json({ error: 'Screen scheme with this name already exists' });
@@ -109,10 +146,20 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 });
 
 // PUT /api/screen-schemes/:id/assignments - Update assignments
-router.put('/:id/assignments', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.put('/:id/assignments', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
     const { assignments } = req.body; // Array of { activityTypeId, screenId }
+
+    await assertCanMutateManual({
+      kind: 'SCREEN_SCHEME',
+      id,
+      workspaceId: resolveWorkspaceId(req),
+      actor: { userId: req.user.userId, globalRole: req.user.globalRole },
+      operation: 'UPDATE',
+    });
+
+    await rejectProtectedScreenSchemeMutation(id);
 
     if (!Array.isArray(assignments)) {
       return res.status(400).json({ error: 'Assignments array is required' });
@@ -175,6 +222,7 @@ router.put('/:id/assignments', authenticateToken, requireSystemAdmin, async (req
 
     res.json(scheme);
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update assignments:', error);
     res.status(500).json({ error: 'Failed to update assignments' });
   }
@@ -184,6 +232,8 @@ router.put('/:id/assignments', authenticateToken, requireSystemAdmin, async (req
 router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+
+    await rejectProtectedScreenSchemeMutation(id);
 
     const scheme = await prisma.screenScheme.findUnique({
       where: { id },
@@ -201,6 +251,7 @@ router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) =>
 
     res.status(204).send();
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to delete screen scheme:', error);
     res.status(500).json({ error: 'Failed to delete screen scheme' });
   }

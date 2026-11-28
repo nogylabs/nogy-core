@@ -15,6 +15,7 @@ import {
   type GovernanceLifecycleFilter,
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import { getConfigEditCapability } from '../services/workspace-config-edit-authz.service.js';
 import { buildWorkspacePurgePreview } from '../services/workspace-purge-preview.service.js';
 import { executeWorkspacePurge } from '../services/workspace-purge.service.js';
 import {
@@ -1234,11 +1235,87 @@ router.get('/:id/schemes', async (req: any, res) => {
       throw err;
     }
 
+    const actor = {
+      userId: req.user.userId as string,
+      globalRole: req.user.globalRole as string | undefined,
+    };
+
+    const fieldSchemeBase = workspace.screenScheme?.fieldScheme ?? null;
+    const fieldScheme = fieldSchemeBase
+      ? {
+          ...fieldSchemeBase,
+          ...(await getConfigEditCapability({
+            kind: 'FIELD_SCHEME',
+            id: fieldSchemeBase.id,
+            workspaceId: id,
+            actor,
+          })),
+        }
+      : null;
+
+    const activityTypeSchemeBase = workspace.screenScheme?.activityTypeScheme ?? null;
+    const activityTypeScheme = activityTypeSchemeBase
+      ? {
+          ...activityTypeSchemeBase,
+          ...(await getConfigEditCapability({
+            kind: 'ACTIVITY_TYPE_SCHEME',
+            id: activityTypeSchemeBase.id,
+            workspaceId: id,
+            actor,
+          })),
+        }
+      : null;
+
+    const activityFlowSchemaBase = workspace.activityFlowSchema ?? null;
+    const activityFlowSchema = activityFlowSchemaBase
+      ? {
+          ...activityFlowSchemaBase,
+          ...(await getConfigEditCapability({
+            kind: 'ACTIVITY_FLOW_SCHEMA',
+            id: activityFlowSchemaBase.id,
+            workspaceId: id,
+            actor,
+          })),
+        }
+      : null;
+
+    const screenSchemeCapability = workspace.screenScheme
+      ? await getConfigEditCapability({
+          kind: 'SCREEN_SCHEME',
+          id: workspace.screenScheme.id,
+          workspaceId: id,
+          actor,
+        })
+      : null;
+
+    const screenScheme = workspace.screenScheme
+      ? {
+          ...workspace.screenScheme,
+          ...screenSchemeCapability,
+          fieldScheme,
+          activityTypeScheme,
+          assignments: await Promise.all(
+            workspace.screenScheme.assignments.map(async (assignment) => ({
+              ...assignment,
+              screen: {
+                ...assignment.screen,
+                ...(await getConfigEditCapability({
+                  kind: 'SCREEN',
+                  id: assignment.screen.id,
+                  workspaceId: id,
+                  actor,
+                })),
+              },
+            })),
+          ),
+        }
+      : null;
+
     res.json({
-      screenScheme: workspace.screenScheme,
-      activityTypeScheme: workspace.screenScheme?.activityTypeScheme || null,
-      fieldScheme: workspace.screenScheme?.fieldScheme || null,
-      activityFlowSchema: workspace.activityFlowSchema,
+      screenScheme,
+      activityTypeScheme,
+      fieldScheme,
+      activityFlowSchema,
       hasActivities: workspace._count.activities > 0,
     });
   } catch (error) {

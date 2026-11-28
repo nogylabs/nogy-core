@@ -50,7 +50,12 @@ router.get('/screen-schemes', authenticateToken, async (req, res) => {
       orderBy: { updatedAt: 'desc' },
     });
 
-    res.json(schemes);
+    res.json(
+      schemes.map((s) => ({
+        ...s,
+        usageCount: s._count?.Workspace || 0,
+      }))
+    );
   } catch (error) {
     console.error('Failed to fetch screen schemes:', error);
     res.status(500).json({ error: 'Failed to fetch screen schemes' });
@@ -122,7 +127,12 @@ router.get('/screens', authenticateToken, async (req, res) => {
       orderBy: { name: 'asc' },
     });
 
-    res.json(screens);
+    res.json(
+      screens.map((s) => ({
+        ...s,
+        usageCount: s._count?.assignments || 0,
+      }))
+    );
   } catch (error) {
     console.error('Failed to fetch screens:', error);
     res.status(500).json({ error: 'Failed to fetch screens' });

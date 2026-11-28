@@ -772,6 +772,7 @@ erDiagram
     string id
     string name
     string description
+    boolean isDefault
     datetime createdAt
     datetime updatedAt
   }
@@ -834,8 +835,7 @@ erDiagram
     string name
     string screenType
     string description
-    %% FK -> FIELD_SCHEME.id (nullable)
-    string fieldSchemeId
+    boolean isDefault
     datetime createdAt
     datetime updatedAt
   }
@@ -857,6 +857,7 @@ erDiagram
     string id
     string name
     string description
+    boolean isDefault
     %% FK -> ACTIVITY_TYPE_SCHEME.id
     string activityTypeSchemeId
     %% FK -> FIELD_SCHEME.id

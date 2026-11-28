@@ -237,6 +237,7 @@ export async function seedFieldSchemes() {
       create: {
         name: schemeDef.name,
         description: schemeDef.description,
+        isDefault: true,
       },
       update: {}, // Don't update if already exists
     });
