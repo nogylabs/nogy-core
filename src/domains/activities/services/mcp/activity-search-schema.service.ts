@@ -2,6 +2,7 @@ import prisma from '../../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../../platform/authz/workspace-authz.errors.js';
 import { ActivitySearchValidationError } from './activity-search.service.js';
+import { loadWorkspaceApplicableFields, type ApplicableField } from './workspace-field-catalog.js';
 
 /**
  * NGDEV-362-P1 — searchable field contract for MCP agents.
@@ -12,6 +13,7 @@ import { ActivitySearchValidationError } from './activity-search.service.js';
  */
 
 export type ActivitySearchSchemaField = {
+  id?: string;
   key: string;
   name: string;
   type: string;
@@ -20,6 +22,7 @@ export type ActivitySearchSchemaField = {
   valueIdentifier: string;
   options?: Array<{ id: string; key: string; name: string }>;
   optionsLookupRequired?: boolean;
+  optionsTruncated?: boolean;
   builtIn?: boolean;
 };
 
@@ -140,6 +143,28 @@ function operatorsForFieldType(type: string): { operators: string[]; valueIdenti
   }
 }
 
+function schemaFieldFromApplicable(f: ApplicableField): ActivitySearchSchemaField {
+  const meta = operatorsForFieldType(f.type);
+  const inlineOptions =
+    f.options.length > 0 ? f.options.map((o) => ({ id: o.id, key: o.key, name: o.label })) : undefined;
+  const keyUpper = f.key.toUpperCase();
+  const searchable =
+    SEARCHABLE_SCHEME_TYPES.has(f.type) || keyUpper === 'LABELS' || keyUpper === 'TAGS';
+  return {
+    id: f.id,
+    key: f.key,
+    name: f.name,
+    type: f.type,
+    searchable,
+    operators: meta.operators,
+    valueIdentifier: meta.valueIdentifier,
+    options: inlineOptions,
+    optionsLookupRequired: meta.optionsLookupRequired ?? (!inlineOptions || inlineOptions.length === 0),
+    ...(f.optionsTruncated ? { optionsTruncated: true } : {}),
+    builtIn: false,
+  };
+}
+
 export async function getActivitySearchSchema(params: {
   actorId: string;
   globalRole?: string;
@@ -151,35 +176,7 @@ export async function getActivitySearchSchema(params: {
 
   const workspace = await prisma.workspace.findUnique({
     where: { id: params.workspaceId },
-    select: {
-      id: true,
-      screenScheme: {
-        select: {
-          fieldScheme: {
-            select: {
-              fields: {
-                select: {
-                  field: {
-                    select: {
-                      id: true,
-                      key: true,
-                      name: true,
-                      type: true,
-                      options: {
-                        select: { id: true, key: true, label: true },
-                        orderBy: { orderIndex: 'asc' },
-                        take: 40,
-                      },
-                    },
-                  },
-                },
-                orderBy: { orderIndex: 'asc' },
-              },
-            },
-          },
-        },
-      },
-    },
+    select: { id: true },
   });
   if (!workspace) throw new WorkspaceAuthzError('Workspace not found', 404);
 
@@ -197,28 +194,8 @@ export async function getActivitySearchSchema(params: {
     );
   }
 
-  const schemeFields: ActivitySearchSchemaField[] =
-    workspace.screenScheme?.fieldScheme?.fields.map(({ field: f }) => {
-      const meta = operatorsForFieldType(f.type);
-      const inlineOptions =
-        f.options.length > 0
-          ? f.options.map((o) => ({ id: o.id, key: o.key, name: o.label }))
-          : undefined;
-      const keyUpper = f.key.toUpperCase();
-      const searchable =
-        SEARCHABLE_SCHEME_TYPES.has(f.type) || keyUpper === 'LABELS' || keyUpper === 'TAGS';
-      return {
-        key: f.key,
-        name: f.name,
-        type: f.type,
-        searchable,
-        operators: meta.operators,
-        valueIdentifier: meta.valueIdentifier,
-        options: inlineOptions,
-        optionsLookupRequired: meta.optionsLookupRequired ?? (!inlineOptions || inlineOptions.length === 0),
-        builtIn: false,
-      };
-    }) ?? [];
+  const catalog = await loadWorkspaceApplicableFields(params.workspaceId);
+  const schemeFields: ActivitySearchSchemaField[] = catalog.map((f) => schemaFieldFromApplicable(f));
 
   // Prefer built-ins for STATUS/ASSIGNEE/LABELS; drop scheme duplicates by key.
   const builtInKeys = new Set(BUILT_INS.map((f) => f.key.toUpperCase()));

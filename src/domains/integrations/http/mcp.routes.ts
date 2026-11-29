@@ -34,6 +34,7 @@ import {
 } from '../../activities/services/mcp/activity-search.service.js';
 import { getActivityCatalog } from '../../activities/services/mcp/activity-catalog.service.js';
 import { getActivitySearchSchema } from '../../activities/services/mcp/activity-search-schema.service.js';
+import { mcpStoredFieldValueSelect, toMcpActivityFieldValue } from '../../activities/services/mcp/mcp-field-value.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { assertActivityPermission, assertWorkspacePermission } from '../../../platform/authz/activity-authz.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
@@ -629,11 +630,18 @@ router.get('/activities/:id', authenticateToken, async (req, res) => {
         creator: { select: { id: true, email: true, fullName: true } },
         priorityOption: { select: { id: true, key: true, name: true, color: true, weight: true } },
         workspace: { select: { id: true } },
-        fieldValues: true,
+        fieldValues: { select: { id: true, createdAt: true, updatedAt: true, ...mcpStoredFieldValueSelect } },
       },
     });
     if (!activity) return res.status(404).json(mcpErr('NOT_FOUND', 'Activity not found'));
-    return res.json(mcpOk({ activity }));
+    return res.json(
+      mcpOk({
+        activity: {
+          ...activity,
+          fieldValues: activity.fieldValues.map((row) => toMcpActivityFieldValue(row)),
+        },
+      }),
+    );
   } catch (e: any) {
     return res.status(500).json(mcpErr('INTERNAL_ERROR', 'getActivity failed', { message: e?.message }));
   }

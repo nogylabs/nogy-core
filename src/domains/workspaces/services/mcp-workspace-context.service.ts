@@ -6,6 +6,7 @@ import {
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { loadSchemeLevelProfile } from '../../activities/services/cross-workspace-parent.validation.js';
+import { loadWorkspaceApplicableFields } from '../../activities/services/mcp/workspace-field-catalog.js';
 
 export type McpActor = { userId: string; globalRole: string | undefined };
 
@@ -55,73 +56,52 @@ export async function mcpListWorkspaces(actor: McpActor) {
 export async function mcpGetWorkspaceSummary(workspaceId: string, actor: McpActor) {
   await assertWorkspaceReadable(actor.userId, actor.globalRole, workspaceId);
 
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      type: true,
-      screenScheme: {
-        select: {
-          activityTypeScheme: {
-            select: {
-              levels: {
-                select: {
-                  level: true,
-                  assignments: {
-                    select: {
-                      type: { select: { id: true, key: true, name: true } },
-                    },
-                    orderBy: { orderIndex: 'asc' },
-                  },
-                },
-                orderBy: { level: 'asc' },
-              },
-            },
-          },
-          fieldScheme: {
-            select: {
-              fields: {
-                select: {
-                  field: {
-                    select: {
-                      id: true,
-                      key: true,
-                      name: true,
-                      type: true,
-                      isSystem: true,
-                      options: {
-                        select: { id: true, key: true, label: true },
-                        orderBy: { orderIndex: 'asc' },
-                        take: 20,
+  const [workspace, catalog, role] = await Promise.all([
+    prisma.workspace.findUnique({
+      where: { id: workspaceId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        type: true,
+        screenScheme: {
+          select: {
+            activityTypeScheme: {
+              select: {
+                levels: {
+                  select: {
+                    level: true,
+                    assignments: {
+                      select: {
+                        type: { select: { id: true, key: true, name: true } },
                       },
+                      orderBy: { orderIndex: 'asc' },
                     },
                   },
+                  orderBy: { level: 'asc' },
                 },
-                orderBy: { orderIndex: 'asc' },
+              },
+            },
+          },
+        },
+        activityFlowSchema: {
+          select: {
+            assignments: {
+              select: {
+                activityType: { select: { key: true, name: true } },
               },
             },
           },
         },
       },
-      activityFlowSchema: {
-        select: {
-          assignments: {
-            select: {
-              activityType: { select: { key: true, name: true } },
-            },
-          },
-        },
-      },
-    },
-  });
+    }),
+    loadWorkspaceApplicableFields(workspaceId),
+    getEffectiveWorkspaceRole(actor.userId, actor.globalRole, workspaceId),
+  ]);
 
   if (!workspace) {
     throw new WorkspaceAuthzError('Workspace not found', 404);
   }
-
-  const role = await getEffectiveWorkspaceRole(actor.userId, actor.globalRole, workspaceId);
   const typeScheme = workspace.screenScheme?.activityTypeScheme;
   const activityTypes =
     typeScheme?.levels.flatMap((lvl) =>
@@ -138,22 +118,21 @@ export async function mcpGetWorkspaceSummary(workspaceId: string, actor: McpActo
       activityTypeKeys: lvl.assignments.map((a) => a.type.key),
     })) ?? [];
 
-  const fields =
-    workspace.screenScheme?.fieldScheme?.fields.map((sf) => {
-      const f = sf.field;
-      const editable = f.key !== 'PRIORITY';
-      return {
-        key: f.key,
-        name: f.name,
-        type: f.type,
-        editable,
-        readOnly: !editable,
-        options:
-          f.options.length > 0
-            ? f.options.map((o) => ({ id: o.id, key: o.key, name: o.label }))
-            : undefined,
-      };
-    }) ?? [];
+  const fields = catalog.map((f) => {
+    const editable = f.key !== 'PRIORITY';
+    return {
+      id: f.id,
+      key: f.key,
+      name: f.name,
+      type: f.type,
+      editable,
+      readOnly: !editable,
+      ...(f.options.length > 0
+        ? { options: f.options.map((o) => ({ id: o.id, key: o.key, name: o.label })) }
+        : {}),
+      ...(f.optionsTruncated ? { optionsTruncated: true } : {}),
+    };
+  });
 
   return {
     workspaceId: workspace.id,

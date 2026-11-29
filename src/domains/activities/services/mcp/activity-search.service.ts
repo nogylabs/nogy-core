@@ -7,6 +7,11 @@ import {
   type CustomFieldFilter,
   type LabelsFilterOperator,
 } from '../../../search/shared/field-filters.js';
+import {
+  mcpStoredFieldValueSelect,
+  toMcpSearchCustomField,
+  type McpSearchCustomField,
+} from './mcp-field-value.js';
 
 /**
  * NGDEV-362-P1 — MCP activity search adapter.
@@ -135,7 +140,7 @@ function compactUser(u: { id: string; email: string; fullName: string | null } |
 export function projectActivitySearchRow(
   row: any,
   fields: AllowedField[],
-  customByActivity?: Map<string, Array<{ fieldId: string; value: unknown }>>,
+  customByActivity?: Map<string, McpSearchCustomField[]>,
 ): Record<string, unknown> & { id: string } {
   const out: Record<string, unknown> & { id: string } = { id: row.id };
   const want = new Set(fields);
@@ -256,45 +261,18 @@ async function resolveCustomFieldFilters(
   return out;
 }
 
-async function loadCustomFieldValues(
-  activityIds: string[],
-): Promise<Map<string, Array<{ fieldId: string; value: unknown }>>> {
-  const map = new Map<string, Array<{ fieldId: string; value: unknown }>>();
+async function loadCustomFieldValues(activityIds: string[]): Promise<Map<string, McpSearchCustomField[]>> {
+  const map = new Map<string, McpSearchCustomField[]>();
   if (activityIds.length === 0) return map;
 
   const rows = await prisma.activityFieldValue.findMany({
     where: { activityId: { in: activityIds } },
-    select: {
-      activityId: true,
-      fieldId: true,
-      stringValue: true,
-      textValue: true,
-      numberValue: true,
-      dateValue: true,
-      dateTimeValue: true,
-      optionId: true,
-      userId: true,
-      boolValue: true,
-      multiOptions: { select: { optionId: true } },
-      multiUsers: { select: { userId: true } },
-    },
+    select: mcpStoredFieldValueSelect,
   });
 
   for (const r of rows) {
-    let value: unknown = null;
-    if (r.multiOptions.length > 0) value = r.multiOptions.map((o) => o.optionId);
-    else if (r.multiUsers.length > 0) value = r.multiUsers.map((u) => u.userId);
-    else if (r.optionId != null) value = r.optionId;
-    else if (r.userId != null) value = r.userId;
-    else if (r.stringValue != null) value = r.stringValue;
-    else if (r.textValue != null) value = r.textValue;
-    else if (r.numberValue != null) value = r.numberValue;
-    else if (r.dateTimeValue != null) value = r.dateTimeValue.toISOString();
-    else if (r.dateValue != null) value = r.dateValue.toISOString();
-    else if (r.boolValue != null) value = r.boolValue;
-
     const list = map.get(r.activityId) ?? [];
-    list.push({ fieldId: r.fieldId, value });
+    list.push(toMcpSearchCustomField(r));
     map.set(r.activityId, list);
   }
   return map;
@@ -385,7 +363,7 @@ export async function mcpSearchActivities(params: ActivitySearchParams): Promise
     cursor: decodeMcpSearchCursor(params.cursor),
   });
 
-  let customByActivity: Map<string, Array<{ fieldId: string; value: unknown }>> | undefined;
+  let customByActivity: Map<string, McpSearchCustomField[]> | undefined;
   if (fields.includes('customFields')) {
     customByActivity = await loadCustomFieldValues(rows.map((r: any) => r.id));
   }

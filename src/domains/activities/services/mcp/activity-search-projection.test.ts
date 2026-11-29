@@ -46,9 +46,17 @@ describe('projectActivitySearchRow (NGDEV-362-P1)', () => {
   });
 
   it('attaches customFields map when requested', () => {
-    const map = new Map([['a1', [{ fieldId: 'f1', value: 'x' }]]]);
+    const entry = {
+      fieldId: 'f1',
+      value: 'opt-1',
+      fieldKey: 'BRAND_NAME',
+      fieldName: 'Brand Name',
+      fieldType: 'SINGLE_SELECT',
+      optionLabel: 'Aira',
+    };
+    const map = new Map([['a1', [entry]]]);
     const out = projectActivitySearchRow(row, ['customFields'], map);
-    assert.deepEqual(out.customFields, [{ fieldId: 'f1', value: 'x' }]);
+    assert.deepEqual(out.customFields, [entry]);
   });
 });
 
