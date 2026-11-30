@@ -189,6 +189,170 @@ export async function seedScreens() {
         "Start Date"
       ],
       types: ["Sub-task"]
+    },
+    // NG-775
+    {
+      name: "DEFAULT: Ops General Screen",
+      description: "General screen for operations tasks and requests",
+      fieldScheme: "DEFAULT: Ops Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Due Date",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Task", "Request", "Sub-task"]
+    },
+    {
+      name: "DEFAULT: Ops Incident Screen",
+      description: "Incident and problem screen with severity and business impact",
+      fieldScheme: "DEFAULT: Ops Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Due Date",
+        "Labels",
+        "Product",
+        "Service",
+        "Component",
+        "Severity",
+        "Business Impact"
+      ],
+      types: ["Incident", "Problem"]
+    },
+    {
+      name: "DEFAULT: BizDev Partner Screen",
+      description: "Partner screen with partner type, organization and follow-up",
+      fieldScheme: "DEFAULT: BizDev Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Partner Type (Required)",
+        "Organization",
+        "Primary Contact",
+        "Source",
+        "Next Follow Up",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Partner"]
+    },
+    {
+      name: "DEFAULT: BizDev Opportunity Screen",
+      description: "Opportunity screen with organization and follow-up",
+      fieldScheme: "DEFAULT: BizDev Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Organization",
+        "Primary Contact",
+        "Source",
+        "Next Follow Up",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Opportunity"]
+    },
+    {
+      name: "DEFAULT: BizDev General Screen",
+      description: "General task screen for business development",
+      fieldScheme: "DEFAULT: BizDev Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Due Date",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Task", "Sub-task"]
+    },
+    {
+      name: "DEFAULT: Marketing Campaign Screen",
+      description: "Campaign and content screen with planning dates",
+      fieldScheme: "DEFAULT: Marketing Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Start Date",
+        "Due Date",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Campaign", "Content"]
+    },
+    {
+      name: "DEFAULT: Marketing Event Screen",
+      description: "Event and conference screen with location and URL",
+      fieldScheme: "DEFAULT: Marketing Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Start Date",
+        "Due Date",
+        "Event Location",
+        "Event Url",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Event"]
+    },
+    {
+      name: "DEFAULT: Marketing General Screen",
+      description: "General task screen for marketing & community",
+      fieldScheme: "DEFAULT: Marketing Field Scheme",
+      fields: [
+        "Summary (Required)",
+        "Description",
+        "Assignee",
+        "Reporter (Required)",
+        "Parent",
+        "Priority (Required)",
+        "Due Date",
+        "Labels",
+        "Product",
+        "Service",
+        "Component"
+      ],
+      types: ["Task", "Sub-task"]
     }
   ];
 
@@ -200,6 +364,7 @@ export async function seedScreens() {
         name: screenDef.name,
         description: screenDef.description,
         screenType: 'STANDARD',
+        isDefault: true,
       },
       update: {}, // Don't update if already exists
     });

@@ -6,8 +6,29 @@ export type WorkspaceCreationPolicy = {
   allowedTypes: string[];
 };
 
-const ADMIN_ALLOWED_TYPES = ['PORTFOLIO', 'DEVELOPMENT', 'CUSTOM'] as const;
+/** NG-775 — OPS / BIZ_DEV / MARKETING selectable like DEVELOPMENT (admins). */
+const ADMIN_ALLOWED_TYPES = [
+  'PORTFOLIO',
+  'DEVELOPMENT',
+  'CUSTOM',
+  'OPS',
+  'BIZ_DEV',
+  'MARKETING',
+] as const;
 const USER_ALLOWED_TYPES = ['DEVELOPMENT'] as const;
+
+/** NG-775-P5.a — types allowed when creating a child under a Portfolio (never Portfolio itself). */
+export const PORTFOLIO_CHILD_CREATE_TYPES = [
+  'DEVELOPMENT',
+  'CUSTOM',
+  'OPS',
+  'BIZ_DEV',
+  'MARKETING',
+] as const;
+
+export function portfolioChildCreateAllowedTypes(): string[] {
+  return [...PORTFOLIO_CHILD_CREATE_TYPES];
+}
 
 export async function resolveWorkspaceCreationPolicy(
   globalRole: string | undefined

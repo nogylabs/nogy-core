@@ -161,6 +161,70 @@ const defaultFieldSchemes: FieldSchemeDefinition[] = [
       { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 8 },
     ],
   },
+  // NG-775
+  {
+    name: 'DEFAULT: Ops Field Scheme',
+    description: 'Fields for operations workspaces (requests, incidents, problems, tasks)',
+    fields: [
+      { fieldKey: 'SUMMARY', required: true, hidden: false, orderIndex: 0 },
+      { fieldKey: 'DESCRIPTION', required: false, hidden: false, orderIndex: 1 },
+      { fieldKey: 'REPORTER', required: true, hidden: false, orderIndex: 2 },
+      { fieldKey: 'PARENT', required: false, hidden: false, orderIndex: 3 },
+      { fieldKey: 'ASSIGNEE', required: false, hidden: false, orderIndex: 4 },
+      { fieldKey: 'PRIORITY', required: true, hidden: false, orderIndex: 5 },
+      { fieldKey: 'LABELS', required: false, hidden: false, orderIndex: 6 },
+      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 8 },
+      { fieldKey: 'PRODUCT', required: false, hidden: false, orderIndex: 9 },
+      { fieldKey: 'SERVICE', required: false, hidden: false, orderIndex: 10 },
+      { fieldKey: 'COMPONENT', required: false, hidden: false, orderIndex: 11 },
+      { fieldKey: 'SEVERITY', required: false, hidden: false, orderIndex: 12 },
+      { fieldKey: 'BUSINESS_IMPACT', required: false, hidden: false, orderIndex: 13 },
+    ],
+  },
+  {
+    name: 'DEFAULT: BizDev Field Scheme',
+    description: 'Fields for business development & partnerships workspaces',
+    fields: [
+      { fieldKey: 'SUMMARY', required: true, hidden: false, orderIndex: 0 },
+      { fieldKey: 'DESCRIPTION', required: false, hidden: false, orderIndex: 1 },
+      { fieldKey: 'REPORTER', required: true, hidden: false, orderIndex: 2 },
+      { fieldKey: 'PARENT', required: false, hidden: false, orderIndex: 3 },
+      { fieldKey: 'ASSIGNEE', required: false, hidden: false, orderIndex: 4 },
+      { fieldKey: 'PRIORITY', required: true, hidden: false, orderIndex: 5 },
+      { fieldKey: 'LABELS', required: false, hidden: false, orderIndex: 6 },
+      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 8 },
+      { fieldKey: 'PRODUCT', required: false, hidden: false, orderIndex: 9 },
+      { fieldKey: 'SERVICE', required: false, hidden: false, orderIndex: 10 },
+      { fieldKey: 'COMPONENT', required: false, hidden: false, orderIndex: 11 },
+      { fieldKey: 'PARTNER_TYPE', required: true, hidden: false, orderIndex: 12 },
+      { fieldKey: 'ORGANIZATION', required: false, hidden: false, orderIndex: 13 },
+      { fieldKey: 'PRIMARY_CONTACT', required: false, hidden: false, orderIndex: 14 },
+      { fieldKey: 'SOURCE', required: false, hidden: false, orderIndex: 15 },
+      { fieldKey: 'NEXT_FOLLOW_UP', required: false, hidden: false, orderIndex: 16 },
+    ],
+  },
+  {
+    name: 'DEFAULT: Marketing Field Scheme',
+    description: 'Fields for marketing & community workspaces',
+    fields: [
+      { fieldKey: 'SUMMARY', required: true, hidden: false, orderIndex: 0 },
+      { fieldKey: 'DESCRIPTION', required: false, hidden: false, orderIndex: 1 },
+      { fieldKey: 'REPORTER', required: true, hidden: false, orderIndex: 2 },
+      { fieldKey: 'PARENT', required: false, hidden: false, orderIndex: 3 },
+      { fieldKey: 'ASSIGNEE', required: false, hidden: false, orderIndex: 4 },
+      { fieldKey: 'PRIORITY', required: true, hidden: false, orderIndex: 5 },
+      { fieldKey: 'LABELS', required: false, hidden: false, orderIndex: 6 },
+      { fieldKey: 'DUE_DATE', required: false, hidden: false, orderIndex: 7 },
+      { fieldKey: 'START_DATE', required: false, hidden: false, orderIndex: 8 },
+      { fieldKey: 'PRODUCT', required: false, hidden: false, orderIndex: 9 },
+      { fieldKey: 'SERVICE', required: false, hidden: false, orderIndex: 10 },
+      { fieldKey: 'COMPONENT', required: false, hidden: false, orderIndex: 11 },
+      { fieldKey: 'EVENT_LOCATION', required: false, hidden: false, orderIndex: 12 },
+      { fieldKey: 'EVENT_URL', required: false, hidden: false, orderIndex: 13 },
+    ],
+  },
 ];
 
 export async function seedFieldSchemes() {
@@ -173,6 +237,7 @@ export async function seedFieldSchemes() {
       create: {
         name: schemeDef.name,
         description: schemeDef.description,
+        isDefault: true,
       },
       update: {}, // Don't update if already exists
     });

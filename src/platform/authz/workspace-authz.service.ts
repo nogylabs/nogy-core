@@ -17,10 +17,33 @@ async function loadWorkspaceGate(workspaceId: string) {
     select: {
       id: true,
       ownerUserId: true,
+      parentId: true,
       visibility: true,
       lifecycleStatus: true,
     },
   });
+}
+
+/**
+ * NG-775-P9 — true when user owns any ancestor workspace (walk parentId chain).
+ * Does not count the workspace itself (caller checks ownerUserId first).
+ */
+async function isAncestorWorkspaceOwner(userId: string, startParentId: string | null): Promise<boolean> {
+  let parentId: string | null = startParentId;
+  const seen = new Set<string>();
+  while (parentId) {
+    if (seen.has(parentId)) break;
+    seen.add(parentId);
+    const parent: { ownerUserId: string; parentId: string | null } | null =
+      await prisma.workspace.findUnique({
+        where: { id: parentId },
+        select: { ownerUserId: true, parentId: true },
+      });
+    if (!parent) break;
+    if (parent.ownerUserId === userId) return true;
+    parentId = parent.parentId;
+  }
+  return false;
 }
 
 /**
@@ -39,6 +62,12 @@ export async function getEffectiveWorkspaceRole(
   if (!ws) return 'NONE';
 
   if (ws.ownerUserId === userId) return 'WORKSPACE_OWNER';
+
+  // NG-775-P9 — parent (ancestor) owner keeps owner-equivalent rights on sub-workspaces
+  // even when another user is the child's ownerUserId.
+  if (await isAncestorWorkspaceOwner(userId, ws.parentId)) {
+    return 'WORKSPACE_OWNER';
+  }
 
   const membership = await prisma.workspaceMembership.findUnique({
     where: { workspaceId_userId: { workspaceId, userId } },
@@ -73,10 +102,28 @@ export async function listDiscoverableWorkspaceIds(
     return rows.map((r) => r.id);
   }
 
+  const owned = await prisma.workspace.findMany({
+    where: { ownerUserId: userId, lifecycleStatus: 'ACTIVE' },
+    select: { id: true, parentId: true, rootId: true },
+  });
+  const ownedIds = owned.map((w) => w.id);
+  // Roots the user owns (portfolio / top-level) → all descendants via rootId.
+  const ownedRootIds = owned
+    .filter((w) => !w.parentId)
+    .map((w) => w.id);
+
   const rows = await prisma.workspace.findMany({
     where: {
       lifecycleStatus: 'ACTIVE',
-      OR: [{ ownerUserId: userId }, { memberships: { some: { userId } } }, { visibility: 'OPEN' }],
+      OR: [
+        { ownerUserId: userId },
+        { memberships: { some: { userId } } },
+        { visibility: 'OPEN' },
+        // NG-775-P9 — direct children of any workspace I own
+        ...(ownedIds.length ? [{ parentId: { in: ownedIds } }] : []),
+        // …and full tree under owned top-level workspaces
+        ...(ownedRootIds.length ? [{ rootId: { in: ownedRootIds } }] : []),
+      ],
     },
     select: { id: true },
     orderBy: { createdAt: 'asc' },
@@ -220,7 +267,7 @@ export async function assertCanRestoreWorkspace(
 ): Promise<void> {
   const ws = await prisma.workspace.findUnique({
     where: { id: workspaceId },
-    select: { lifecycleStatus: true, ownerUserId: true },
+    select: { lifecycleStatus: true, ownerUserId: true, parentId: true },
   });
   if (!ws) {
     throw new WorkspaceAuthzError('Workspace not found', 404);
@@ -232,6 +279,10 @@ export async function assertCanRestoreWorkspace(
     return;
   }
   if (ws.ownerUserId === userId) {
+    return;
+  }
+  // NG-775-P9 — parent/ancestor owner may restore archived sub-workspaces
+  if (await isAncestorWorkspaceOwner(userId, ws.parentId)) {
     return;
   }
   throw new WorkspaceAuthzError('Access denied', 403);

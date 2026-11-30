@@ -373,8 +373,19 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
     await assertCan(userId, globalRole, workspaceId, 'MANAGE_MEMBERS', { directResource: true });
 
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    // NG-775-P8 — owner pick on Create child workspace: include existing members (incl. self)
+    // and any ACTIVE system user (ADMIN / SYSTEM_ADMIN included).
+    const includeExisting =
+      req.query.includeExisting === '1' ||
+      req.query.includeExisting === 'true' ||
+      req.query.scope === 'ownerPick';
     const takeRaw = Number(req.query.take);
-    const take = Number.isFinite(takeRaw) ? Math.min(Math.max(takeRaw, 1), 50) : 20;
+    const takeCap = includeExisting ? 200 : 50;
+    const take = Number.isFinite(takeRaw)
+      ? Math.min(Math.max(takeRaw, 1), takeCap)
+      : includeExisting
+        ? 100
+        : 20;
 
     const ws = await prisma.workspace.findUnique({
       where: { id: workspaceId },
@@ -387,18 +398,19 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
-    const excluded = new Set<string>([ws.ownerUserId, ...ws.memberships.map((m) => m.userId)]);
-    const excludedIds = [...excluded];
+    const excluded = includeExisting
+      ? []
+      : [...new Set<string>([ws.ownerUserId, ...ws.memberships.map((m) => m.userId)])];
 
     const users = await prisma.user.findMany({
       where:
         q.length < 1
           ? {
-              id: { notIn: excludedIds },
+              ...(excluded.length ? { id: { notIn: excluded } } : {}),
               lifecycleStatus: 'ACTIVE',
             }
           : {
-              id: { notIn: excludedIds },
+              ...(excluded.length ? { id: { notIn: excluded } } : {}),
               lifecycleStatus: 'ACTIVE',
               OR: [
                 { email: { contains: q, mode: 'insensitive' } },

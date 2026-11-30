@@ -1,8 +1,40 @@
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
+import {
+  assertCanMutateManual,
+} from '../../workspaces/services/workspace-config-edit-authz.service.js';
+import {
+  ConfigurationSaveConflictError,
+  ProtectedConfigurationError,
+} from '../../workspaces/services/workspace-config-edit.errors.js';
+import { saveFieldSchemeConfiguration } from '../services/field-scheme-configuration-save.service.js';
 
 const router = Router();
+
+function sendConfigError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  if (err instanceof ProtectedConfigurationError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message });
+    return true;
+  }
+  if (err instanceof ConfigurationSaveConflictError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  return false;
+}
+
+function actorFromReq(req: any) {
+  return {
+    userId: req.user.userId as string,
+    globalRole: req.user.globalRole as string | undefined,
+  };
+}
 
 // GET /api/workspace-settings/field-schemes/:id/usage - usage in workspaces (via screen schemes)
 router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
@@ -76,6 +108,13 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
     const { id } = req.params;
     const { name, description } = req.body;
 
+    await assertCanMutateManual({
+      kind: 'FIELD_SCHEME',
+      id,
+      actor: actorFromReq(req),
+      operation: 'UPDATE',
+    });
+
     const existing = await prisma.fieldScheme.findUnique({
       where: { id },
     });
@@ -94,6 +133,7 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 
     res.json(scheme);
   } catch (error: any) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update field scheme:', error);
     if (error.code === 'P2002') {
       res.status(400).json({ error: 'Field scheme with this name already exists' });
@@ -107,63 +147,25 @@ router.put('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { fields } = req.body; // Array of { fieldId, required, hidden, orderIndex }
+    const { fields, expectedUpdatedAt } = req.body;
 
     if (!Array.isArray(fields)) {
       return res.status(400).json({ error: 'Fields array is required' });
     }
+    if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) {
+      return res.status(400).json({ error: 'expectedUpdatedAt is required' });
+    }
 
-    const systemFields = await prisma.fieldDefinition.findMany({
-      where: { isSystem: true },
-      select: { id: true, key: true },
-    });
-
-    const providedFieldIds = new Set(fields.map((f: any) => f.fieldId));
-    const missingSystemFields = systemFields.filter((field) => !providedFieldIds.has(field.id));
-    const fieldsToSave = [
-      ...fields,
-      ...missingSystemFields.map((field, index) => ({
-        fieldId: field.id,
-        required: field.key === 'SUMMARY',
-        hidden: false,
-        orderIndex: fields.length + index,
-      })),
-    ];
-
-    // Update scheme fields in transaction
-    const scheme = await prisma.$transaction(async (tx: any) => {
-      // Delete old field assignments
-      await tx.fieldSchemeField.deleteMany({
-        where: { fieldSchemeId: id },
-      });
-
-      // Create new assignments
-      await tx.fieldSchemeField.createMany({
-        data: fieldsToSave.map((f: any) => ({
-          fieldSchemeId: id,
-          fieldId: f.fieldId,
-          required: f.required || false,
-          hidden: f.hidden || false,
-          orderIndex: f.orderIndex || 0,
-        })),
-      });
-
-      // Return updated scheme
-      return tx.fieldScheme.findUnique({
-        where: { id },
-        include: {
-          fields: {
-            include: {
-              field: true,
-            },
-            orderBy: { orderIndex: 'asc' },
-          },
-        },
-      });
+    const scheme = await saveFieldSchemeConfiguration({
+      id,
+      fields,
+      expectedUpdatedAt,
+      actor: actorFromReq(req),
     });
 
     res.json(scheme);
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to update scheme fields:', error);
     res.status(500).json({ error: 'Failed to update scheme fields' });
   }
@@ -173,6 +175,13 @@ router.put('/:id/fields', authenticateToken, requireSystemAdmin, async (req, res
 router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+
+    await assertCanMutateManual({
+      kind: 'FIELD_SCHEME',
+      id,
+      actor: actorFromReq(req),
+      operation: 'DELETE',
+    });
 
     const scheme = await prisma.fieldScheme.findUnique({
       where: { id },
@@ -199,6 +208,7 @@ router.delete('/:id', authenticateToken, requireSystemAdmin, async (req, res) =>
 
     res.status(204).send();
   } catch (error) {
+    if (sendConfigError(res, error)) return;
     console.error('Failed to delete field scheme:', error);
     res.status(500).json({ error: 'Failed to delete field scheme' });
   }

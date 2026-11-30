@@ -69,6 +69,10 @@ export async function listCustomParentCandidates(
 export function allowedParentTypesForChild(childType: string): WorkspaceType[] | null {
   switch (childType) {
     case 'DEVELOPMENT':
+    case 'OPS':
+    case 'BIZ_DEV':
+    case 'MARKETING':
+      // NG-775 — parent optional at create; when set, PORTFOLIO only (like DEVELOPMENT)
       return ['PORTFOLIO'];
     case 'PROGRAM':
       return ['PORTFOLIO'];

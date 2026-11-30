@@ -127,6 +127,45 @@ export async function seedScreenSchemes() {
         { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Software Generic Screen" },
         { activityTypeKey: "AGENT_TASK", screenName: "DEFAULT: Software Generic Screen" }
       ]
+    },
+    // NG-775
+    {
+      name: "DEFAULT: Ops Screen Scheme",
+      description: "Screen scheme for operations workspaces",
+      fieldScheme: "DEFAULT: Ops Field Scheme",
+      typeScheme: "DEFAULT: Ops Type Scheme",
+      mappings: [
+        { activityTypeKey: "REQUEST", screenName: "DEFAULT: Ops General Screen" },
+        { activityTypeKey: "TASK", screenName: "DEFAULT: Ops General Screen" },
+        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Ops General Screen" },
+        { activityTypeKey: "INCIDENT", screenName: "DEFAULT: Ops Incident Screen" },
+        { activityTypeKey: "PROBLEM", screenName: "DEFAULT: Ops Incident Screen" }
+      ]
+    },
+    {
+      name: "DEFAULT: BizDev Screen Scheme",
+      description: "Screen scheme for business development workspaces",
+      fieldScheme: "DEFAULT: BizDev Field Scheme",
+      typeScheme: "DEFAULT: BizDev Type Scheme",
+      mappings: [
+        { activityTypeKey: "PARTNER", screenName: "DEFAULT: BizDev Partner Screen" },
+        { activityTypeKey: "OPPORTUNITY", screenName: "DEFAULT: BizDev Opportunity Screen" },
+        { activityTypeKey: "TASK", screenName: "DEFAULT: BizDev General Screen" },
+        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: BizDev General Screen" }
+      ]
+    },
+    {
+      name: "DEFAULT: Marketing Screen Scheme",
+      description: "Screen scheme for marketing & community workspaces",
+      fieldScheme: "DEFAULT: Marketing Field Scheme",
+      typeScheme: "DEFAULT: Marketing Type Scheme",
+      mappings: [
+        { activityTypeKey: "CAMPAIGN", screenName: "DEFAULT: Marketing Campaign Screen" },
+        { activityTypeKey: "CONTENT", screenName: "DEFAULT: Marketing Campaign Screen" },
+        { activityTypeKey: "EVENT", screenName: "DEFAULT: Marketing Event Screen" },
+        { activityTypeKey: "TASK", screenName: "DEFAULT: Marketing General Screen" },
+        { activityTypeKey: "SUB_TASK", screenName: "DEFAULT: Marketing General Screen" }
+      ]
     }
   ];
 
@@ -166,6 +205,7 @@ async function processScreenScheme(schemeDef: ScreenSchemeDefinition) {
       description: schemeDef.description,
       activityTypeSchemeId: activityTypeScheme.id,
       fieldSchemeId: fieldScheme.id,
+      isDefault: true,
     },
     update: {}, // Don't update if already exists
   });

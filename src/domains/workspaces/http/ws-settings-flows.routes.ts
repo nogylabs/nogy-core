@@ -35,13 +35,21 @@ router.get('/activity-flow-schemas', authenticateToken, async (req, res) => {
             },
           },
         },
+        _count: {
+          select: { workspaces: true },
+        },
       },
       orderBy: {
         updatedAt: 'desc',
       },
     });
 
-    res.json(schemas);
+    res.json(
+      schemas.map((s) => ({
+        ...s,
+        usageCount: s._count?.workspaces || 0,
+      }))
+    );
   } catch (error) {
     console.error('Failed to fetch flow schemas:', error);
     res.status(500).json({ error: 'Failed to fetch flow schemas' });

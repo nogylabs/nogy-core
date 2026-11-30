@@ -32,7 +32,12 @@ router.get('/field-schemes', authenticateToken, async (req, res) => {
       orderBy: { updatedAt: 'desc' },
     });
 
-    res.json(schemes);
+    res.json(
+      schemes.map((s) => ({
+        ...s,
+        usageCount: s._count?.screenSchemes || 0,
+      }))
+    );
   } catch (error) {
     console.error('Failed to fetch field schemes:', error);
     res.status(500).json({ error: 'Failed to fetch field schemes' });

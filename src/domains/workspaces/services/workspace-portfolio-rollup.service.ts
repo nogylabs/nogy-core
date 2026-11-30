@@ -1,4 +1,4 @@
-import type { WorkspaceType } from '@prisma/client';
+import type { ActivityStatusCategory, WorkspaceType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import {
@@ -6,6 +6,7 @@ import {
   resolvePortfolioBridgeLevels,
   type PortfolioBridgeLevels,
 } from '../../activities/services/cross-workspace-parent.validation.js';
+import { buildActivitySearchWhere } from '../../search/shared/build-where.js';
 
 export type { PortfolioBridgeLevels };
 import {
@@ -13,6 +14,16 @@ import {
   listPortfolioRollupChildWorkspaceIds,
 } from './workspace-membership-sync.service.js';
 import type { FlatRow } from './workspace-plan.service.js';
+
+/** NG-779-P7 / NGB-117 — list filters for portfolio rollup (parity with non-rollup workspace list). */
+export type PortfolioRollupListFilters = {
+  q?: string;
+  assigneeIds?: string[];
+  reporterIds?: string[];
+  typeKeys?: string[];
+  statusKeys?: string[];
+  statusCategories?: ActivityStatusCategory[];
+};
 
 export type RollupActivitySource = {
   workspaceId: string;
@@ -156,4 +167,56 @@ export function isPortfolioWorkspaceType(type: WorkspaceType): boolean {
 /** Roots for federated list: parent null or parent outside visible set. */
 export function filterRollupRootRows<T extends { parentId: string | null }>(rows: T[]): T[] {
   return rows.filter((r) => r.parentId == null);
+}
+
+/**
+ * NG-779-P7 / NGB-117: apply the same activity list filters used by non-portfolio
+ * workspace lists. Parents that drop out of the filtered set are nulled so matching
+ * children surface as synthetic roots (same federated-parent rule as load).
+ */
+export async function applyListFiltersToRollupFlatRows(
+  flatRows: FlatRow[],
+  filters: PortfolioRollupListFilters,
+): Promise<FlatRow[]> {
+  if (flatRows.length === 0) return flatRows;
+
+  const q = (filters.q || '').trim();
+  const assigneeIds = filters.assigneeIds || [];
+  const reporterIds = filters.reporterIds || [];
+  const typeKeys = filters.typeKeys || [];
+  const statusKeys = filters.statusKeys || [];
+  const statusCategories = filters.statusCategories || [];
+  const hasFilters =
+    assigneeIds.length > 0 ||
+    reporterIds.length > 0 ||
+    typeKeys.length > 0 ||
+    statusKeys.length > 0 ||
+    statusCategories.length > 0 ||
+    q.length > 0;
+  if (!hasFilters) return flatRows;
+
+  const workspaceIds = [
+    ...new Set(flatRows.map((r) => r.workspaceId).filter((id): id is string => Boolean(id))),
+  ];
+  if (workspaceIds.length === 0) return flatRows;
+  const where = buildActivitySearchWhere({
+    effectiveWorkspaceIds: workspaceIds,
+    q,
+    assigneeIds,
+    reporterIds,
+    typeKeys,
+    statusKeys,
+    statusCategories,
+  });
+  const matched = await prisma.activity.findMany({
+    where,
+    select: { id: true },
+  });
+  const matchedIds = new Set(matched.map((m) => m.id));
+  return flatRows
+    .filter((r) => matchedIds.has(r.id))
+    .map((r) => ({
+      ...r,
+      parentId: r.parentId && matchedIds.has(r.parentId) ? r.parentId : null,
+    }));
 }

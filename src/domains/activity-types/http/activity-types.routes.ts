@@ -4,8 +4,8 @@ import { authenticateToken, requireAdminOrSystemAdmin } from '../../../platform/
 
 const router = Router();
 
-// Get all activity types (Admin or System Admin only)
-router.get('/', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
+// Get all activity types (any authenticated user — needed for workspace type-scheme editors)
+router.get('/', authenticateToken, async (req, res) => {
   try {
     const types = await prisma.activityType.findMany({
       orderBy: { name: 'asc' },

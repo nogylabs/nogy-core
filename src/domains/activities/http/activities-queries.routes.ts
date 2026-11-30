@@ -3,7 +3,7 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { SprintServiceError } from '../../boards/shared/sprints.service.js';
 import { authenticateToken, requireActivityPermission } from '../../../platform/auth/auth-middleware.js';
 import { isAdmin, isSystemAdmin } from '../../../domains/access-control/policies/index.js';
-import { assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
+import { assertCan, assertWorkspaceReadable, can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getActivityHistory, getActivityStatusHistory } from '../services/activity-history.service.js';
 import { enrichActivityGraphUsers } from '../../identity/user-avatar-enrichment.service.js';
@@ -291,6 +291,64 @@ router.get('/:id/type-change-preview', authenticateToken, requireActivityPermiss
   }
 });
 
+// GET /api/activities/:id/link-child-candidates — same-WS eligible + Portfolio leaf bridge (NG-779-P7.1)
+// IMPORTANT: This route MUST be defined before /:identifier route
+router.get(
+  '/:id/link-child-candidates',
+  authenticateToken,
+  requireActivityPermission('VIEW_ACTIVITIES'),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const top = typeof req.query.top === 'string' ? Number(req.query.top) : 5;
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const actorId = (req as any).user.userId as string;
+      const globalRole = (req as any).user.globalRole as string | undefined;
+
+      const {
+        listLinkChildCandidates,
+        resolveLinkChildParent,
+      } = await import('../services/link-subworkspace-children.service.js');
+      const { CrossWorkspaceParentError } = await import(
+        '../services/cross-workspace-parent.validation.js'
+      );
+
+      let parentWorkspaceId: string;
+      try {
+        ({ workspaceId: parentWorkspaceId } = await resolveLinkChildParent(id));
+      } catch (err: unknown) {
+        if (err instanceof CrossWorkspaceParentError || (err as any)?.name === 'CrossWorkspaceParentError') {
+          const e = err as { statusCode?: number; message: string };
+          return res.status(e.statusCode ?? 400).json({ error: e.message });
+        }
+        throw err;
+      }
+
+      try {
+        await assertCan(actorId, globalRole, parentWorkspaceId, 'EDIT_ACTIVITIES', {
+          directResource: true,
+        });
+      } catch (e) {
+        if (e instanceof WorkspaceAuthzError) {
+          return res.status(e.statusCode).json({ error: e.message });
+        }
+        throw e;
+      }
+
+      const items = await listLinkChildCandidates({ parentActivityId: id, top, q });
+      return res.json({
+        items: items.map((r) => ({
+          ...r,
+          updatedAt: r.updatedAt.toISOString(),
+        })),
+      });
+    } catch (error) {
+      console.error('Get link-child candidates error:', error);
+      return res.status(500).json({ error: 'Failed to fetch link-child candidates' });
+    }
+  }
+);
+
 // GET /api/activities/:id/parent-candidates - get allowed parent candidates (one level above) within workspace
 // IMPORTANT: This route MUST be defined before /:identifier route
 router.get('/:id/parent-candidates', authenticateToken, requireActivityPermission('VIEW_ACTIVITIES'), async (req, res) => {
@@ -477,6 +535,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         workspace: {
           select: {
             id: true,
+            type: true,
             activityFlowSchemaId: true,
             screenSchemeId: true,
             activityTypeSchemeId: true,
@@ -592,6 +651,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
           workspace: {
             select: {
               id: true,
+              type: true,
               activityFlowSchemaId: true,
               screenSchemeId: true,
               activityTypeSchemeId: true,
@@ -968,16 +1028,35 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       };
     });
 
+    let capabilities: {
+      canAddChild: boolean;
+      canLinkChild: boolean;
+      linkChildHasCandidates: boolean;
+    } = { canAddChild: false, canLinkChild: false, linkChildHasCandidates: false };
+    try {
+      const { resolveActivityChildCapabilities } = await import(
+        '../services/activity-child-capabilities.service.js'
+      );
+      capabilities = await resolveActivityChildCapabilities(activity.id);
+    } catch (capErr) {
+      console.warn('activity child capabilities failed', capErr);
+    }
+
     const result = {
       id: activity.id,
       key: activity.key,
       workspaceId: activity.workspace.id,
+      workspace: {
+        id: activity.workspace.id,
+        type: (activity.workspace as { type?: string }).type ?? null,
+      },
       summary: activity.summary,
       description: activity.description,
       parentId: (activity as any).parentId || null,
       parentChain,
       children: childrenPayload,
       activityTypeLevel,
+      capabilities,
       activityType: activity.activityType,
       currentStatus: activity.currentStatus,
       flow,

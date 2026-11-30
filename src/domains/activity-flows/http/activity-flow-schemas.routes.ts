@@ -1,8 +1,39 @@
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  assertCanMutateManual,
+  assertCanReadConfig,
+} from '../../workspaces/services/workspace-config-edit-authz.service.js';
+import { ProtectedConfigurationError } from '../../workspaces/services/workspace-config-edit.errors.js';
+import {
+  applyFlowStatusRemaps,
+  previewFlowSchemaImpact,
+  type FlowStatusRemapInput,
+} from '../services/flow-schema-impact.service.js';
 
 const router = Router();
+
+function resolveWorkspaceId(req: any): string | undefined {
+  const fromBody = req.body?.workspaceId;
+  const fromQuery = req.query?.workspaceId;
+  if (typeof fromBody === 'string' && fromBody) return fromBody;
+  if (typeof fromQuery === 'string' && fromQuery) return fromQuery;
+  return undefined;
+}
+
+function sendConfigAuthzError(res: any, err: unknown): boolean {
+  if (err instanceof WorkspaceAuthzError) {
+    res.status(err.statusCode).json({ error: err.message });
+    return true;
+  }
+  if (err instanceof ProtectedConfigurationError) {
+    res.status(err.statusCode).json({ error: err.code, message: err.message });
+    return true;
+  }
+  return false;
+}
 
 // GET /api/workspace-settings/activity-flow-schemas/:id/usage - usage in workspaces
 router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res) => {
@@ -24,6 +55,39 @@ router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res)
   } catch (error) {
     console.error('Get flow schema usage error:', error);
     res.status(500).json({ error: 'Failed to load usage' });
+  }
+});
+
+// POST /api/workspace-settings/activity-flow-schemas/:id/impact-preview
+router.post('/:id/impact-preview', authenticateToken, async (req: any, res) => {
+  try {
+    const { id } = req.params;
+    const { assignments } = req.body as {
+      assignments?: Array<{ activityTypeId: string; flowId: string }>;
+    };
+
+    if (!assignments || !Array.isArray(assignments)) {
+      return res.status(400).json({ error: 'assignments array is required' });
+    }
+
+    await assertCanReadConfig({
+      kind: 'ACTIVITY_FLOW_SCHEMA',
+      id,
+      workspaceId: resolveWorkspaceId(req),
+      actor: { userId: req.user.userId, globalRole: req.user.globalRole },
+    });
+
+    const existing = await prisma.activityFlowSchema.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) {
+      return res.status(404).json({ error: 'Flow schema not found' });
+    }
+
+    const preview = await previewFlowSchemaImpact(id, assignments);
+    res.json(preview);
+  } catch (error) {
+    if (sendConfigAuthzError(res, error)) return;
+    console.error('Flow schema impact preview error:', error);
+    res.status(500).json({ error: 'Failed to preview impact' });
   }
 });
 
@@ -72,9 +136,16 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/activity-flow-schemas/:id - Get single flow schema with full details
-router.get('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.get('/:id', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
+
+    await assertCanReadConfig({
+      kind: 'ACTIVITY_FLOW_SCHEMA',
+      id,
+      workspaceId: resolveWorkspaceId(req),
+      actor: { userId: req.user.userId, globalRole: req.user.globalRole },
+    });
 
     const schema = await prisma.activityFlowSchema.findUnique({
       where: { id },
@@ -121,6 +192,7 @@ router.get('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 
     res.json(schema);
   } catch (error) {
+    if (sendConfigAuthzError(res, error)) return;
     console.error('Failed to fetch flow schema:', error);
     res.status(500).json({ error: 'Failed to fetch flow schema' });
   }
@@ -129,7 +201,7 @@ router.get('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
 // POST /api/activity-flow-schemas - Create new flow schema
 router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
-    const { name, activityTypeSchemeId, assignments } = req.body;
+    const { name, description, activityTypeSchemeId, assignments } = req.body;
 
     if (!name || !activityTypeSchemeId || !assignments || !Array.isArray(assignments)) {
       return res.status(400).json({ error: 'Invalid request body' });
@@ -146,6 +218,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
     const schema = await prisma.activityFlowSchema.create({
       data: {
         name,
+        description: description ?? null,
         activityTypeSchemeId,
         assignments: {
           create: assignments.map((a: any) => ({
@@ -182,10 +255,24 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
 });
 
 // PATCH /api/activity-flow-schemas/:id - Update flow schema
-router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => {
+router.patch('/:id', authenticateToken, async (req: any, res) => {
   try {
     const { id } = req.params;
-    const { name, activityTypeSchemeId, assignments } = req.body;
+    const { name, description, activityTypeSchemeId, assignments, statusRemaps } = req.body as {
+      name?: string;
+      description?: string | null;
+      activityTypeSchemeId?: string;
+      assignments?: Array<{ activityTypeId: string; flowId: string }>;
+      statusRemaps?: FlowStatusRemapInput[];
+    };
+
+    await assertCanMutateManual({
+      kind: 'ACTIVITY_FLOW_SCHEMA',
+      id,
+      workspaceId: resolveWorkspaceId(req),
+      actor: { userId: req.user.userId, globalRole: req.user.globalRole },
+      operation: 'UPDATE',
+    });
 
     // Check if schema exists
     const existing = await prisma.activityFlowSchema.findUnique({
@@ -196,48 +283,76 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
       return res.status(404).json({ error: 'Flow schema not found' });
     }
 
-    // Update schema and assignments in a transaction
-    const schema = await prisma.$transaction(async (tx: any) => {
-      // Delete old assignments
-      await tx.activityFlowAssignment.deleteMany({
-        where: { flowSchemaId: id },
-      });
+    if (assignments && Array.isArray(assignments)) {
+      const preview = await previewFlowSchemaImpact(id, assignments);
+      if (preview.requiresRemap) {
+        const remaps = statusRemaps || [];
+        const covered = new Set(remaps.map((r) => `${r.activityTypeId}:${r.fromStatusId}`));
+        const missing = preview.orphans.filter(
+          (o) => !covered.has(`${o.activityTypeId}:${o.currentStatusId}`)
+        );
+        if (missing.length > 0) {
+          return res.status(400).json({
+            error: 'Status remaps required for orphaned activity statuses',
+            orphans: missing,
+          });
+        }
+      }
+    }
 
-      // Update schema with new assignments
-      return tx.activityFlowSchema.update({
-        where: { id },
-        data: {
-          name: name || existing.name,
-          activityTypeSchemeId: activityTypeSchemeId || existing.activityTypeSchemeId,
-          assignments: {
-            create: assignments?.map((a: any) => ({
-              activityTypeId: a.activityTypeId,
-              flowId: a.flowId,
-            })) || [],
-          },
-        },
-        include: {
-          activityTypeScheme: {
-            select: {
-              id: true,
-              name: true,
+    // Update schema and assignments in a transaction
+    const schema = await prisma.$transaction(
+      async (tx: any) => {
+        if (statusRemaps?.length) {
+          await applyFlowStatusRemaps(tx, id, statusRemaps, req.user?.userId || null);
+        }
+
+        // Delete old assignments
+        await tx.activityFlowAssignment.deleteMany({
+          where: { flowSchemaId: id },
+        });
+
+        // Update schema with new assignments
+        return tx.activityFlowSchema.update({
+          where: { id },
+          data: {
+            name: name || existing.name,
+            description: description !== undefined ? description : existing.description,
+            activityTypeSchemeId: activityTypeSchemeId || existing.activityTypeSchemeId,
+            assignments: {
+              create: assignments?.map((a: any) => ({
+                activityTypeId: a.activityTypeId,
+                flowId: a.flowId,
+              })) || [],
             },
           },
-          assignments: {
-            include: {
-              activityType: true,
-              flow: true,
+          include: {
+            activityTypeScheme: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+            assignments: {
+              include: {
+                activityType: true,
+                flow: true,
+              },
             },
           },
-        },
-      });
-    });
+        });
+      },
+      { timeout: 120_000, maxWait: 15_000 }
+    );
 
     res.json(schema);
   } catch (error: any) {
+    if (sendConfigAuthzError(res, error)) return;
     console.error('Failed to update flow schema:', error);
     if (error.code === 'P2002') {
       res.status(400).json({ error: 'Flow schema with this name already exists' });
+    } else if (error.message?.includes('statusRemap')) {
+      res.status(400).json({ error: error.message });
     } else {
       res.status(500).json({ error: 'Failed to update flow schema' });
     }

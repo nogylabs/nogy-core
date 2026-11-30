@@ -569,6 +569,107 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
   }
 });
 
+// POST /api/activities/:id/link-children — same-WS eligible + Portfolio leaf bridge (NG-779-P7.1, best-effort)
+router.post(
+  '/:id/link-children',
+  authenticateToken,
+  requireActivityPermission('EDIT_ACTIVITIES'),
+  async (req, res) => {
+    try {
+      const { id: parentId } = req.params;
+      const actorId = (req as any).user.userId as string;
+      const globalRole = (req as any).user.globalRole as string | undefined;
+      const body = (req.body || {}) as { activityIds?: unknown };
+      const activityIds = Array.isArray(body.activityIds)
+        ? [...new Set(body.activityIds.filter((x): x is string => typeof x === 'string' && x.length > 0))]
+        : [];
+
+      if (!activityIds.length) {
+        return res.status(400).json({ error: 'activityIds must be a non-empty array' });
+      }
+      if (activityIds.length > 50) {
+        return res.status(400).json({ error: 'activityIds exceeds maximum of 50' });
+      }
+
+      const {
+        resolveLinkChildParent,
+        linkOneChildToParent,
+      } = await import('../services/link-subworkspace-children.service.js');
+      const { CrossWorkspaceParentError } = await import(
+        '../services/cross-workspace-parent.validation.js'
+      );
+
+      let parentWorkspaceId: string;
+      try {
+        ({ workspaceId: parentWorkspaceId } = await resolveLinkChildParent(parentId));
+      } catch (err: unknown) {
+        if (err instanceof CrossWorkspaceParentError || (err as any)?.name === 'CrossWorkspaceParentError') {
+          const e = err as { statusCode?: number; message: string };
+          return res.status(e.statusCode ?? 400).json({ error: e.message });
+        }
+        throw err;
+      }
+
+      try {
+        await assertCan(actorId, globalRole, parentWorkspaceId, 'EDIT_ACTIVITIES', {
+          directResource: true,
+        });
+      } catch (e) {
+        if (e instanceof WorkspaceAuthzError) {
+          return res.status(e.statusCode).json({ error: e.message });
+        }
+        throw e;
+      }
+
+      const linked: Array<{
+        id: string;
+        key: string;
+        summary: string;
+        workspaceId: string;
+        activityType?: unknown;
+        currentStatus?: unknown;
+        assignee?: unknown;
+        priorityOption?: unknown;
+      }> = [];
+      const failed: Array<{ id: string; error: string }> = [];
+
+      for (const childId of activityIds) {
+        try {
+          await assertActivityPermission(
+            { userId: actorId, globalRole },
+            childId,
+            'EDIT_ACTIVITIES',
+          );
+          const row = await linkOneChildToParent({
+            parentActivityId: parentId,
+            childActivityId: childId,
+            actorId,
+          });
+          linked.push(row);
+        } catch (err: unknown) {
+          if (err instanceof WorkspaceAuthzError) {
+            failed.push({ id: childId, error: err.message });
+            continue;
+          }
+          if (err instanceof CrossWorkspaceParentError || (err as any)?.name === 'CrossWorkspaceParentError') {
+            failed.push({ id: childId, error: (err as Error).message });
+            continue;
+          }
+          failed.push({
+            id: childId,
+            error: err instanceof Error ? err.message : 'Failed to link activity',
+          });
+        }
+      }
+
+      return res.json({ linked, failed });
+    } catch (error) {
+      console.error('Link children error:', error);
+      return res.status(500).json({ error: 'Failed to link children' });
+    }
+  }
+);
+
 // PATCH /api/activities/:id/parent - Set/clear parent relationship with scheme-level validation
 router.patch('/:id/parent', authenticateToken, requireActivityPermission('EDIT_ACTIVITIES'), async (req, res) => {
   try {

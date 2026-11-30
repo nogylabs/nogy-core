@@ -36,6 +36,33 @@ export const createActivityEvent = async (
   });
 };
 
+/** Bulk insert history rows (scheme remaps / large batches). */
+export const createActivityEventsMany = async (
+  db: PrismaLike,
+  inputs: CreateActivityEventInput[]
+) => {
+  if (!inputs.length) return { count: 0 };
+  const CHUNK = 500;
+  let count = 0;
+  for (let i = 0; i < inputs.length; i += CHUNK) {
+    const slice = inputs.slice(i, i + CHUNK);
+    const result = await db.activityEvent.createMany({
+      data: slice.map((input) => ({
+        activityId: input.activityId,
+        entityType: 'activity',
+        type: input.type,
+        actorId: input.actorId || null,
+        fieldKey: input.fieldKey || null,
+        fromValue: toJsonInput(input.fromValue),
+        toValue: toJsonInput(input.toValue),
+        meta: toJsonInput(input.meta),
+      })),
+    });
+    count += result.count;
+  }
+  return { count };
+};
+
 export const isDoneStatus = (status?: { category?: string | null } | null) => {
   return status?.category === 'DONE';
 };

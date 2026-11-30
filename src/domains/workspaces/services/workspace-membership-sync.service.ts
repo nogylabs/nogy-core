@@ -2,7 +2,14 @@ import type { Prisma, WorkspaceRole, WorkspaceType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 
 /** NG-762 — portfolio Activities/Plan/child-workspaces federation (not membership sync). */
-export const PORTFOLIO_ROLLUP_CHILD_TYPES: WorkspaceType[] = ['DEVELOPMENT', 'CUSTOM'];
+/** NG-775 — Ops/BizDev/Marketing roll up under Portfolio like DEVELOPMENT. */
+export const PORTFOLIO_ROLLUP_CHILD_TYPES: WorkspaceType[] = [
+  'DEVELOPMENT',
+  'CUSTOM',
+  'OPS',
+  'BIZ_DEV',
+  'MARKETING',
+];
 
 export async function listPortfolioRollupChildWorkspaceIds(portfolioId: string): Promise<string[]> {
   const rows = await prisma.workspace.findMany({
