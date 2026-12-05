@@ -9,7 +9,9 @@ COPY package*.json ./
 COPY vendor/email-branding ./vendor/email-branding
 RUN npm ci
 COPY . ./
-RUN npm run build
+# Same pattern as nogira-worker: generate the client before tsc (schema is present after COPY).
+# Runtime migrate/generate for QA/dev DB still happens in the entrypoint; this is compile-only.
+RUN npx prisma generate && npm run build
 
 FROM node:22-alpine AS production
 WORKDIR /app
