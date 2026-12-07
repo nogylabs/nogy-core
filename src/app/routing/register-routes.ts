@@ -18,6 +18,8 @@ import screensRouter from '../../domains/activity-screens/http/screens.routes.js
 import screenSchemesRouter from '../../domains/activity-screens/http/screen-schemes.routes.js';
 import accessRequestsRouter from '../../domains/identity/http/access-requests.routes.js';
 import activityCommentsRouter from '../../domains/activities/http/activity-comments.routes.js';
+import mentionsRouter from '../../domains/mentions/http/mentions.routes.js';
+import publicProfileRouter from '../../domains/identity/http/public-profile.routes.js';
 import activityAttachmentsRouter from '../../domains/activities/http/activity-attachments.routes.js';
 import homeRouter from '../../domains/home/http/home.routes.js';
 import myWorkRouter from '../../domains/activities/http/my-work.routes.js';
@@ -62,6 +64,8 @@ export function registerApiRoutes(app: Express): void {
     app.use('/api/mcp', mcpRouter);
   }
   app.use('/api', activityCommentsRouter);
+  app.use('/api', mentionsRouter);
+  app.use('/api', publicProfileRouter);
   app.use('/api', activityAttachmentsRouter);
   app.use('/api/activities', activitiesRouter);
   app.use('/api/forms', formsPublicRouter);

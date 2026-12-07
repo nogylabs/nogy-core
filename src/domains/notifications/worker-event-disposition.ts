@@ -10,6 +10,8 @@ export function workerHandlesDomainEventType(type: string): boolean {
     type === 'NOTIFICATION_PIPELINE_TEST' ||
     type === 'BOARD_SHARED_WITH_USER' ||
     type === 'FORM_SUBMISSION_CONFIRMATION' ||
+    type === 'TAG_ACTIVITY_REFERENCE' ||
+    type === 'USER_MENTIONED' ||
     type.startsWith('WORKSPACE_') ||
     type.startsWith('ACTIVITY_') ||
     SPRINT_NOTIFICATION_TYPES.has(type)

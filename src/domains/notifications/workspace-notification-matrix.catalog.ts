@@ -87,6 +87,13 @@ export const WORKSPACE_NOTIFICATION_MATRIX_CATALOG: WorkspaceNotificationMatrixC
     defaultRecipients: { reporter: true, assignee: true, members: false, managers: false },
   },
   {
+    eventType: 'USER_MENTIONED',
+    label: 'You were mentioned',
+    category: 'activities',
+    recipientKeys: ['mentioned_user'],
+    defaultRecipients: { mentioned_user: true },
+  },
+  {
     eventType: 'ACTIVITY_STATUS_CHANGE',
     label: 'Activity status changed',
     category: 'activities',

@@ -1,5 +1,8 @@
+import type { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import type { ActivityCommentPage, ListActivityCommentsInput } from './activity-comment.types.js';
+
+type DbClient = Prisma.TransactionClient | typeof prisma;
 
 const EDIT_GRACE_WINDOW_MS = 1000;
 
@@ -78,12 +81,14 @@ export const createActivityComment = async ({
   activityId,
   authorId,
   body,
+  db = prisma,
 }: {
   activityId: string;
   authorId: string;
   body: string;
+  db?: DbClient;
 }) => {
-  const created = await prisma.activityComment.create({
+  const created = await db.activityComment.create({
     data: {
       activityId,
       authorId,
@@ -106,11 +111,13 @@ export const createActivityComment = async ({
 export const updateActivityCommentBody = async ({
   id,
   body,
+  db = prisma,
 }: {
   id: string;
   body: string;
+  db?: DbClient;
 }) => {
-  const updated = await prisma.activityComment.update({
+  const updated = await db.activityComment.update({
     where: { id },
     data: { body },
     include: {

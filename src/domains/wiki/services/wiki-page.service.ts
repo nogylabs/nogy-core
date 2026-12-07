@@ -28,6 +28,10 @@ import {
   softDeleteWikiPreviewBlobsForFileIds,
 } from './wiki-attachment.service.js';
 import { createWikiPageEvent, getWikiPageTitlePath } from './wiki-page-history.service.js';
+import {
+  commitMentionSideEffects,
+  MentionValidationError,
+} from '../../mentions/services/mention-commit.service.js';
 
 const WIKI_ATTACHMENT_ID_IN_MARKDOWN =
   /\/api\/wiki\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//gi;
@@ -457,6 +461,15 @@ export async function updateWikiPage(params: {
           },
         });
       }
+      // NG-788-P1 — committed wiki markdown only (never draft autosave)
+      await commitMentionSideEffects(tx, {
+        sourceKind: 'WIKI_PAGE',
+        sourceId: existing.id,
+        workspaceId: existing.wikiSpace.workspaceId,
+        previousMarkdown: existing.contentMarkdown,
+        nextMarkdown: data.contentMarkdown,
+        actorUserId: params.userId,
+      });
     }
     if (parentChanged) {
       await createWikiPageEvent(tx, {

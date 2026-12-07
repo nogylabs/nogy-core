@@ -11,6 +11,7 @@ import {
 } from './wiki-page.service.js';
 import { assertValidLeaseFence, hashWikiContent } from './wiki-edit-lease.service.js';
 import { createWikiPageEvent } from './wiki-page-history.service.js';
+import { commitMentionSideEffects } from '../../mentions/services/mention-commit.service.js';
 
 export type WikiDraftDto = {
   pageId: string;
@@ -296,6 +297,17 @@ export async function publishSharedDraft(params: {
       meta: { source: 'publish', versionNumber: nextVersion },
     });
 
+    const workspaceId = await getWorkspaceIdForPage(params.pageId);
+    if (!workspaceId) throw new WikiValidationError('Page workspace not found', 404);
+    await commitMentionSideEffects(tx, {
+      sourceKind: 'WIKI_PAGE',
+      sourceId: params.pageId,
+      workspaceId,
+      previousMarkdown: page.contentMarkdown,
+      nextMarkdown: body,
+      actorUserId: params.userId,
+    });
+
     return { versionNumber: nextVersion, contentMarkdown: body };
   });
 }
@@ -337,6 +349,17 @@ export async function publishDirectContent(params: {
         updatedByUserId: params.userId,
         searchExcerptPlain: buildWikiExcerpt(body),
       },
+    });
+
+    const workspaceId = await getWorkspaceIdForPage(params.pageId);
+    if (!workspaceId) throw new WikiValidationError('Page workspace not found', 404);
+    await commitMentionSideEffects(tx, {
+      sourceKind: 'WIKI_PAGE',
+      sourceId: params.pageId,
+      workspaceId,
+      previousMarkdown: page.contentMarkdown,
+      nextMarkdown: body,
+      actorUserId: params.userId,
     });
 
     // Do not overwrite ACTIVE shared draft body (Q774.10)

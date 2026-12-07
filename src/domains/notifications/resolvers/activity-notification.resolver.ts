@@ -312,6 +312,16 @@ export async function resolveActivityNotificationEvent(ev: DomainEvent): Promise
       return { payloads: [], emptyReason: NO_RECIPIENTS };
   }
 
+  // Q788.4 — prefer USER_MENTIONED over ACTIVITY_COMMENTED for the same recipients.
+  if (ev.type === 'ACTIVITY_COMMENTED') {
+    const raw = p.suppressRecipientUserIds;
+    if (Array.isArray(raw)) {
+      for (const id of raw) {
+        if (typeof id === 'string' && id) recipientIds.delete(id);
+      }
+    }
+  }
+
   const beforeActorStrip = recipientIds.size;
   const actorId = ev.actorUserId ?? undefined;
   if (actorId && STRIP_ACTOR_FROM_FINAL.has(ev.type)) {

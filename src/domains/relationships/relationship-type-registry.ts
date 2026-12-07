@@ -10,6 +10,8 @@ const ALLOWED: AllowedTuple[] = [
   { sourceType: 'ACTIVITY', targetType: 'ACTIVITY', relationshipType: 'BLOCKS' },
   { sourceType: 'ACTIVITY', targetType: 'ACTIVITY', relationshipType: 'RELATES_TO' },
   { sourceType: 'ACTIVITY', targetType: 'ACTIVITY', relationshipType: 'DUPLICATES' },
+  // NG-788-P4 / Q788.1 — directional activity tagging references
+  { sourceType: 'ACTIVITY', targetType: 'ACTIVITY', relationshipType: 'REFERENCE' },
   { sourceType: 'ACTIVITY', targetType: 'WIKI_PAGE', relationshipType: 'SPECIFICATION' },
   { sourceType: 'ACTIVITY', targetType: 'WIKI_PAGE', relationshipType: 'DESIGN' },
   { sourceType: 'ACTIVITY', targetType: 'WIKI_PAGE', relationshipType: 'REFERENCE' },
@@ -70,7 +72,7 @@ export function isPlanningBlockEdge(relationshipType: RelationshipType, sourceTy
 export function relationshipTypesForTarget(targetType: RelationshipEndpointType): RelationshipType[] {
   switch (targetType) {
     case 'ACTIVITY':
-      return ['BLOCKS', 'RELATES_TO', 'DUPLICATES'];
+      return ['BLOCKS', 'RELATES_TO', 'DUPLICATES', 'REFERENCE'];
     case 'WIKI_PAGE':
       return ['SPECIFICATION', 'DESIGN', 'REFERENCE'];
     case 'WHITEBOARD':

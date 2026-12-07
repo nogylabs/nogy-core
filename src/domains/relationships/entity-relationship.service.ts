@@ -239,8 +239,12 @@ export async function listForActivitySource(args: {
         dto.knowledge.designs.push(item);
         break;
       case 'REFERENCE':
-        if (row.targetType === 'WIKI_PAGE') dto.knowledge.references.push(item);
-        else if (row.targetType === 'WHITEBOARD') dto.whiteboards.referencedOn.push(item);
+        // NG-788-P4 — ACTIVITY→ACTIVITY REFERENCE joins Knowledge references (same as wiki)
+        if (row.targetType === 'WIKI_PAGE' || row.targetType === 'ACTIVITY') {
+          dto.knowledge.references.push(item);
+        } else if (row.targetType === 'WHITEBOARD') {
+          dto.whiteboards.referencedOn.push(item);
+        }
         break;
     }
   }
