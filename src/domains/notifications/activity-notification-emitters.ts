@@ -93,6 +93,8 @@ export async function emitActivityCommented(
   input: ActivitySnapshot & {
     actorUserId: string;
     commentPreview: string;
+    /** Q788.4 — suppress ACTIVITY_COMMENTED for users already receiving USER_MENTIONED. */
+    suppressRecipientUserIds?: string[];
   },
 ) {
   await emitPlatformActivityCommented(tx, {
@@ -114,6 +116,7 @@ export async function emitActivityCommented(
       reporterId: input.reporterId,
       assigneeId: input.assigneeId,
       commentPreview: input.commentPreview,
+      suppressRecipientUserIds: input.suppressRecipientUserIds ?? [],
     },
   });
 }

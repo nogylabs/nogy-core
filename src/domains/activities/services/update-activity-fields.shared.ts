@@ -9,6 +9,10 @@ import {
 } from '../../priorities/priority-scheme.service.js';
 import { createActivityEvent } from './activity-events.service.js';
 import { emitActivityAssigned } from '../../notifications/activity-notification-emitters.js';
+import {
+  commitMentionSideEffects,
+  MentionValidationError,
+} from '../../mentions/services/mention-commit.service.js';
 import { applyActivityTypeChange } from './activity-type-change.service.js';
 import {
   getAllowlistedActivityFieldChanges,
@@ -213,9 +217,23 @@ export async function updateActivityFieldsShared(params: {
   }
   if (tags !== undefined) platformChangedFields.push('tags');
 
+  try {
   await prisma.$transaction(async (tx) => {
     if (Object.keys(updateData).length > 0) {
       await tx.activity.update({ where: { id }, data: updateData });
+    }
+
+    if (description !== undefined && (description || null) !== (activity.description || null)) {
+      await commitMentionSideEffects(tx, {
+        sourceKind: 'ACTIVITY',
+        sourceId: id,
+        workspaceId: activity.workspaceId,
+        parentActivityId: id,
+        previousMarkdown: activity.description,
+        nextMarkdown: description,
+        actorUserId: actorId,
+        actorGlobalRole,
+      });
     }
 
     if (shouldTrackAssignee) {
@@ -348,6 +366,12 @@ export async function updateActivityFieldsShared(params: {
       await touchActivityRecency(tx, id, recency);
     }
   });
+  } catch (error) {
+    if (error instanceof MentionValidationError) {
+      return { ok: false, status: error.status as 422, code: 'VALIDATION_ERROR', message: error.message };
+    }
+    throw error;
+  }
 
   const updatedActivity = await prisma.activity.findUnique({
     where: { id },

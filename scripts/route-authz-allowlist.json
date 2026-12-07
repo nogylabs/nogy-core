@@ -23,6 +23,7 @@
     "GET challenge/http/challenges-participant.routes.ts /:id/results": "challenge participant: scoped to the caller participant / join token in service",
     "POST challenge/http/challenges-participant.routes.ts /:id/cta": "challenge participant: scoped to the caller participant / join token in service",
     "GET filters/http/saved-filters.routes.ts /": "owner/share checks inside handler helpers",
+    "GET identity/http/public-profile.routes.ts /users/:userId/public-profile": "NG-788: any authenticated user; ACTIVE-only allowlist id/fullName/avatarUrl; non-ACTIVE → 404",
     "GET identity/http/auth-session.routes.ts /me": "per-user: acts only on the caller (req.user)",
     "PATCH identity/http/auth-session.routes.ts /me": "per-user: acts only on the caller (req.user)",
     "GET identity/http/auth-session.routes.ts /me/workspaces": "per-user: acts only on the caller (req.user)",

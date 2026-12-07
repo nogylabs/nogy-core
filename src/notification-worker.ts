@@ -12,11 +12,14 @@ import {
 } from './domains/notifications/collaboration-notification-email.js';
 import { resolveWorkspaceNotificationEvent } from './domains/notifications/resolvers/workspace-notification.resolver.js';
 import { resolveActivityNotificationEvent } from './domains/notifications/resolvers/activity-notification.resolver.js';
+import { resolveUserMentionedNotificationEvent } from './domains/notifications/resolvers/user-mentioned-notification.resolver.js';
 import { resolveSprintNotificationEvent } from './domains/notifications/sprint-notification.resolver.js';
 import {
   unhandledEventDispatchError,
   workerHandlesDomainEventType,
 } from './domains/notifications/worker-event-disposition.js';
+import { applyTagActivityReference } from './domains/relationships/tag-activity-reference.service.js';
+import type { MentionSourceKind } from './domains/notifications/mention-notification-emitters.js';
 import { isInstanceInitialized } from './platform/setup/setup-status-lite.js';
 
 /** Default 60s — email pipeline; override via NOTIFICATION_WORKER_POLL_MS (NG-507). */
@@ -106,6 +109,10 @@ async function resolveCollaborationEmailPayloads(ev: DomainEvent): Promise<{
     const payloads = await resolveWorkspaceNotificationEvent(ev);
     return { payloads, emptyReason: payloads.length === 0 ? 'No recipients configured' : null };
   }
+  if (ev.type === 'USER_MENTIONED') {
+    const resolved = await resolveUserMentionedNotificationEvent(ev);
+    return { payloads: resolved.payloads, emptyReason: resolved.emptyReason };
+  }
   if (ev.type.startsWith('ACTIVITY_')) {
     const resolved = await resolveActivityNotificationEvent(ev);
     return { payloads: resolved.payloads, emptyReason: resolved.emptyReason };
@@ -161,6 +168,64 @@ async function materializePendingDomainEvents(): Promise<number> {
           dispatchedAt: new Date(),
         },
       });
+      continue;
+    }
+
+    // NG-788-P4 — durable TAG_ACTIVITY_REFERENCE intents (idempotent create-if-absent)
+    if (ev.type === 'TAG_ACTIVITY_REFERENCE') {
+      try {
+        const payload = (ev.payload ?? {}) as {
+          sourceKind?: MentionSourceKind;
+          sourceId?: string;
+          parentActivityId?: string | null;
+          targetActivityId?: string;
+          actorUserId?: string;
+        };
+        if (!payload.sourceKind || !payload.sourceId || !payload.targetActivityId || !payload.actorUserId) {
+          await prisma.domainEvent.update({
+            where: { id: ev.id },
+            data: {
+              dispatchStatus: 'FAILED',
+              dispatchError: 'TAG_ACTIVITY_REFERENCE payload incomplete',
+              dispatchedAt: new Date(),
+            },
+          });
+          continue;
+        }
+        const result = await applyTagActivityReference({
+          sourceKind: payload.sourceKind,
+          sourceId: payload.sourceId,
+          parentActivityId: payload.parentActivityId,
+          targetActivityId: payload.targetActivityId,
+          actorUserId: payload.actorUserId,
+        });
+        const terminal =
+          result.status === 'permission_denied' ||
+          result.status === 'invalid' ||
+          result.status === 'not_found' ||
+          result.status === 'skipped_self' ||
+          result.status === 'skipped_other_edge' ||
+          result.status === 'already_exists' ||
+          result.status === 'created';
+        await prisma.domainEvent.update({
+          where: { id: ev.id },
+          data: {
+            dispatchStatus: terminal ? 'DISPATCHED' : 'FAILED',
+            dispatchError: terminal ? `tag_ref:${result.status}` : 'tag_ref:unexpected',
+            dispatchedAt: new Date(),
+          },
+        });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        await prisma.domainEvent.update({
+          where: { id: ev.id },
+          data: {
+            dispatchStatus: 'FAILED',
+            dispatchError: message.slice(0, 2000),
+            dispatchedAt: new Date(),
+          },
+        });
+      }
       continue;
     }
 
@@ -240,7 +305,12 @@ async function materializePendingDomainEvents(): Promise<number> {
         html: composed.html,
         text: composed.text,
       };
-    } else if (ev.type.startsWith('WORKSPACE_') || ev.type.startsWith('ACTIVITY_') || ev.type.startsWith('SPRINT_')) {
+    } else if (
+      ev.type.startsWith('WORKSPACE_') ||
+      ev.type.startsWith('ACTIVITY_') ||
+      ev.type.startsWith('SPRINT_') ||
+      ev.type === 'USER_MENTIONED'
+    ) {
       try {
         const { payloads, emptyReason } = await resolveCollaborationEmailPayloads(ev);
         await prisma.$transaction(async (tx) => {

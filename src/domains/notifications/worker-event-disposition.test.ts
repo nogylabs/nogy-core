@@ -26,6 +26,8 @@ describe('workerHandlesDomainEventType', () => {
       'WORKSPACE_USER_ADDED',
       'BOARD_SHARED_WITH_USER',
       'NOTIFICATION_PIPELINE_TEST',
+      'TAG_ACTIVITY_REFERENCE',
+      'USER_MENTIONED',
       'SPRINT_STARTED',
       'SPRINT_COMPLETED',
       'SPRINT_ACTIVITY_ADDED_TO_SPRINT',
