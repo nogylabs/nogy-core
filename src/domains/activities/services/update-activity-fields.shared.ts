@@ -270,6 +270,9 @@ export async function updateActivityFieldsShared(params: {
     }
 
     if (fieldUpdates && typeof fieldUpdates === 'object') {
+      /** NG-790 — VERSION writes that should cascade parent PRODUCT ids. */
+      let versionIdsWritten: string[] | null = null;
+
       for (const [fieldId, value] of Object.entries(fieldUpdates)) {
         const field = await tx.fieldDefinition.findUnique({
           where: { id: fieldId },
@@ -299,6 +302,20 @@ export async function updateActivityFieldsShared(params: {
               : Array.isArray(value)
                 ? JSON.stringify(value)
                 : null;
+
+        if (field?.key === 'VERSION' || field?.key === 'FIX_VERSION') {
+          if (Array.isArray(value)) versionIdsWritten = value.map(String);
+          else if (typeof value === 'string') {
+            try {
+              const parsed = JSON.parse(value);
+              versionIdsWritten = Array.isArray(parsed) ? parsed.map(String) : [];
+            } catch {
+              versionIdsWritten = [];
+            }
+          } else {
+            versionIdsWritten = [];
+          }
+        }
 
         if (fieldValue) {
           await tx.activityFieldValue.update({
@@ -333,6 +350,53 @@ export async function updateActivityFieldsShared(params: {
             toValue: value,
             meta: { fieldName: field?.name || fieldId },
           });
+        }
+      }
+
+      // NG-790 — when VERSION is set, merge parent productEntityId(s) into PRODUCT AFV.
+      if (versionIdsWritten && versionIdsWritten.length) {
+        const versions = await tx.productVersion.findMany({
+          where: { id: { in: versionIdsWritten } },
+          select: { productEntityId: true },
+        });
+        const productIds = [...new Set(versions.map((v) => v.productEntityId).filter(Boolean))];
+        if (productIds.length) {
+          const productField = await tx.fieldDefinition.findUnique({
+            where: { key: 'PRODUCT' },
+            select: { id: true },
+          });
+          if (productField) {
+            const existing = await tx.activityFieldValue.findFirst({
+              where: { activityId: id, fieldId: productField.id },
+              select: { id: true, stringValue: true },
+            });
+            let merged = productIds.slice();
+            if (existing?.stringValue) {
+              try {
+                const prev = JSON.parse(existing.stringValue);
+                if (Array.isArray(prev)) {
+                  merged = [...new Set([...prev.map(String), ...productIds])];
+                }
+              } catch {
+                /* keep productIds */
+              }
+            }
+            const nextValue = JSON.stringify(merged);
+            if (existing) {
+              await tx.activityFieldValue.update({
+                where: { id: existing.id },
+                data: { stringValue: nextValue },
+              });
+            } else {
+              await tx.activityFieldValue.create({
+                data: {
+                  activityId: id,
+                  fieldId: productField.id,
+                  stringValue: nextValue,
+                },
+              });
+            }
+          }
         }
       }
     }
