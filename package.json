@@ -15,7 +15,6 @@
     "install-bootstrap-token": "node dist/install-bootstrap-token.js"
   },
   "dependencies": {
-    "@nogira/email-branding": "file:./vendor/email-branding",
     "@prisma/client": "^5.22.0",
     "argon2": "^0.41.1",
     "bcrypt": "^6.0.0",

@@ -6,7 +6,6 @@ WORKDIR /app
 RUN apk add --no-cache openssl
 
 COPY package*.json ./
-COPY vendor/email-branding ./vendor/email-branding
 RUN npm ci
 COPY . ./
 # Same pattern as nogira-worker: generate the client before tsc (schema is present after COPY).
@@ -36,7 +35,6 @@ RUN apk add --no-cache \
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 COPY package*.json ./
-COPY vendor/email-branding ./vendor/email-branding
 COPY prisma ./prisma
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist

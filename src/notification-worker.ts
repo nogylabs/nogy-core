@@ -248,8 +248,8 @@ async function materializePendingDomainEvents(): Promise<number> {
       emailPayload = {
         to: toEmail,
         subject: `${(await loadCollaborationEmailBranding()).productName} notification pipeline test`,
-        html: '<p>This is a synthetic NG-096 pipeline test email.</p>',
-        text: 'This is a synthetic NG-096 pipeline test email.',
+        html: '<p>This is a synthetic pipeline test email.</p>',
+        text: 'This is a synthetic pipeline test email.',
       };
     } else if (ev.type === 'BOARD_SHARED_WITH_USER') {
       const payload = ev.payload as EmailDeliveryPayload;
