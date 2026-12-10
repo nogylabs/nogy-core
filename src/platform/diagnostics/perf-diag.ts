@@ -1,23 +1,23 @@
 /**
  * NG-734-P10 — reversible local diagnostics.
- * Enable with NOGIRA_PERF_DIAG=1 (QA compose override). No-op otherwise.
+ * Enable with NOGY_PERF_DIAG=1 (QA compose override). No-op otherwise.
  */
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { freemem, totalmem } from 'node:os';
+import { envNogy } from '../env/nogy-env.js';
 
 let started = false;
 
 export function startPerfDiagIfEnabled(): void {
-  const on =
-    process.env.NOGIRA_PERF_DIAG === '1' ||
-    process.env.NOGIRA_PERF_DIAG === 'true';
+  const flag = envNogy(process.env, 'PERF_DIAG');
+  const on = flag === '1' || flag === 'true';
   if (!on || started) return;
   started = true;
 
   const histogram = monitorEventLoopDelay({ resolution: 20 });
   histogram.enable();
 
-  const intervalMs = Number(process.env.NOGIRA_PERF_DIAG_INTERVAL_MS || 5000);
+  const intervalMs = Number(envNogy(process.env, 'PERF_DIAG_INTERVAL_MS') || 5000);
   console.log(
     `[perf-diag] enabled — event-loop delay + memory sample every ${intervalMs}ms`,
   );

@@ -31,7 +31,7 @@ services:
       - nogira-postgres
 
   nogira-core:
-    image: ${NOGIRA_CORE_IMAGE:-nogira/nogira-core:latest}
+    image: ${NOGY_CORE_IMAGE:-nogira/nogira-core:latest}
     container_name: nogira-core
     ports:
       - "${CORE_EXTERNAL_PORT:-4003}:${CORE_PORT:-4000}"

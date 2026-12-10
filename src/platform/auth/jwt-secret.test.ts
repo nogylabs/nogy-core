@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
-// application-config reads NOGIRA_CONFIG_DIR at import time, so set it before loading the module.
+// application-config reads NOGY_CONFIG_DIR at import time, so set it before loading the module.
 const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ng-jwt-secret-'));
-process.env.NOGIRA_CONFIG_DIR = configDir;
+process.env.NOGY_CONFIG_DIR = configDir;
 
 const mod = await import('./jwt-secret.js');
 const { isWeakJwtSecret, initJwtSecret, signSessionToken, verifySessionToken, WeakJwtSecretError, __resetJwtSecretForTests } = mod;

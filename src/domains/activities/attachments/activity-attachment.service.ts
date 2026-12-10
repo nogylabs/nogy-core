@@ -9,9 +9,10 @@ import { isAdminOrSystemAdmin } from '../../access-control/policies/index.js';
 import { can } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import type { ActivityAttachmentListItem } from './activity-attachment.types.js';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 export function getMaxUploadBytes(): number {
-  const raw = process.env.NOGIRA_UPLOAD_MAX_BYTES;
+  const raw = envNogy(process.env, 'UPLOAD_MAX_BYTES');
   const parsed = raw ? Number(raw) : 15 * 1024 * 1024;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15 * 1024 * 1024;
 }

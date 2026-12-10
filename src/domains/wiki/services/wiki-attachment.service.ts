@@ -21,6 +21,7 @@ import {
   isRasterImageMime,
 } from './wiki-image-optimize.service.js';
 import { getWorkspaceIdForPage } from './wiki-page.service.js';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 const ALLOWED_MIME = new Set([
   'image/jpeg',
@@ -33,7 +34,7 @@ const ALLOWED_MIME = new Set([
 ]);
 
 export function getWikiMaxUploadBytes(): number {
-  const raw = process.env.NOGIRA_UPLOAD_MAX_BYTES;
+  const raw = envNogy(process.env, 'UPLOAD_MAX_BYTES');
   const parsed = raw ? Number(raw) : 15 * 1024 * 1024;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15 * 1024 * 1024;
 }

@@ -13,6 +13,7 @@ import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.s
 import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-env-to-instance.js';
 import { ensureInstallBootstrapToken } from '../../platform/setup/install-bootstrap-token-store.js';
 import { initJwtSecret, WeakJwtSecretError } from '../../platform/auth/jwt-secret.js';
+import { envNogy } from '../../platform/env/nogy-env.js';
 
 dotenv.config();
 
@@ -33,9 +34,9 @@ function expressJsonBodyLimitBytes(): number {
 function readEnvAdmin():
   | { email: string; password: string; fullName: string }
   | null {
-  const fullName = process.env.NOGIRA_SETUP_ADMIN_FULL_NAME?.trim() || 'System Administrator';
-  const email = process.env.NOGIRA_SETUP_ADMIN_EMAIL?.trim();
-  const password = process.env.NOGIRA_SETUP_ADMIN_PASSWORD;
+  const fullName = envNogy(process.env, 'SETUP_ADMIN_FULL_NAME')?.trim() || 'System Administrator';
+  const email = envNogy(process.env, 'SETUP_ADMIN_EMAIL')?.trim();
+  const password = envNogy(process.env, 'SETUP_ADMIN_PASSWORD');
   if (email && password) {
     return { email, password, fullName };
   }
@@ -124,7 +125,7 @@ export async function startServer(): Promise<void> {
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`✅ NoGira core listening on ${port}`);
-    // NG-734-P10: optional local diagnostics (NOGIRA_PERF_DIAG=1)
+    // NG-734-P10: optional local diagnostics (NOGY_PERF_DIAG=1)
     void import('../../platform/diagnostics/perf-diag.js').then((m) => {
       m.startPerfDiagIfEnabled();
     });

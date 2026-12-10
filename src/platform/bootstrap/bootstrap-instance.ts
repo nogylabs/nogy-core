@@ -20,5 +20,5 @@ export async function bootstrapInstance() {
     return;
   }
 
-  console.log('⚠️  Instance not initialized — use setup wizard or NOGIRA_SETUP_ADMIN_* env vars');
+  console.log('⚠️  Instance not initialized — use setup wizard or NOGY_SETUP_ADMIN_* env vars');
 }
