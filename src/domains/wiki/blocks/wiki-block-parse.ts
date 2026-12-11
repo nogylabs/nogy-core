@@ -50,7 +50,7 @@ function getHtmlAttr(raw: string, attr: string): string | undefined {
 }
 
 function getImageAlign(raw: string): 'left' | 'center' | 'right' | undefined {
-  const match = /nogira-img-align-(left|center|right)/i.exec(raw);
+  const match = /(?:nogy|nogira)-img-align-(left|center|right)/i.exec(raw);
   return match?.[1] as 'left' | 'center' | 'right' | undefined;
 }
 

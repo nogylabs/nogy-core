@@ -5,7 +5,9 @@ export const BACKLOG_DEFAULT_LIMIT = 50;
 export const SPRINT_COLUMN_DEFAULT_LIMIT = 100;
 
 /** Aligns with `nogy-ui` `UNASSIGNED_FILTER_ID`. */
-export const UNASSIGNED_ASSIGNEE_FILTER_ID = '__nogira_unassigned__';
+export const UNASSIGNED_ASSIGNEE_FILTER_ID = '__nogy_unassigned__';
+/** Legacy UI id — accept for one release (NGDEV-682-B4). */
+export const LEGACY_UNASSIGNED_ASSIGNEE_FILTER_ID = '__nogira_unassigned__';
 
 export type SprintListPageQuery = {
   limit: number;
@@ -63,7 +65,9 @@ export function parseAssigneeFilterIds(assigneeIds: string[]): {
   userIds: string[];
   includeUnassigned: boolean;
 } {
-  const userIds = assigneeIds.filter((id) => id !== UNASSIGNED_ASSIGNEE_FILTER_ID);
-  const includeUnassigned = assigneeIds.includes(UNASSIGNED_ASSIGNEE_FILTER_ID);
+  const isUnassigned = (id: string) =>
+    id === UNASSIGNED_ASSIGNEE_FILTER_ID || id === LEGACY_UNASSIGNED_ASSIGNEE_FILTER_ID;
+  const userIds = assigneeIds.filter((id) => !isUnassigned(id));
+  const includeUnassigned = assigneeIds.some(isUnassigned);
   return { userIds, includeUnassigned };
 }
