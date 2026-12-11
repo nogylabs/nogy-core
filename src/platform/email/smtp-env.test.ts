@@ -8,13 +8,13 @@ const username = 'mailer@test.local';
 const password = 'test-password';
 
 describe('smtpConfigFromEnv', () => {
-  it('builds a secure transport when the Docker SMTP block is complete', () => {
+  it('builds a secure transport when the Docker SMTP block is complete (NOGY_*)', () => {
     const config = smtpConfigFromEnv({
-      NOGIRA_SMTP_ENABLED: 'true',
-      NOGIRA_SMTP_HOST: host,
-      NOGIRA_SMTP_PORT: port,
-      NOGIRA_SMTP_USERNAME: username,
-      NOGIRA_SMTP_PASSWORD: password,
+      NOGY_SMTP_ENABLED: 'true',
+      NOGY_SMTP_HOST: host,
+      NOGY_SMTP_PORT: port,
+      NOGY_SMTP_USERNAME: username,
+      NOGY_SMTP_PASSWORD: password,
     });
     assert.equal(config?.host, host);
     assert.equal(config?.port, Number(port));
@@ -24,11 +24,23 @@ describe('smtpConfigFromEnv', () => {
     assert.equal(config?.password, password);
   });
 
-  it('accepts the shared SMTP_PASS name when NOGIRA_SMTP_PASSWORD is absent', () => {
+  it('falls back to legacy NOGIRA_* when NOGY_* is unset', () => {
     const config = smtpConfigFromEnv({
+      NOGIRA_SMTP_ENABLED: 'true',
       NOGIRA_SMTP_HOST: host,
       NOGIRA_SMTP_PORT: port,
-      NOGIRA_SMTP_USER: username,
+      NOGIRA_SMTP_USERNAME: username,
+      NOGIRA_SMTP_PASSWORD: password,
+    });
+    assert.equal(config?.host, host);
+    assert.equal(config?.password, password);
+  });
+
+  it('accepts the shared SMTP_PASS name when NOGY_SMTP_PASSWORD is absent', () => {
+    const config = smtpConfigFromEnv({
+      NOGY_SMTP_HOST: host,
+      NOGY_SMTP_PORT: port,
+      NOGY_SMTP_USER: username,
       SMTP_PASS: password,
     });
     assert.equal(config?.password, password);
@@ -38,19 +50,19 @@ describe('smtpConfigFromEnv', () => {
   it('returns null when disabled or incomplete', () => {
     assert.equal(
       smtpConfigFromEnv({
-        NOGIRA_SMTP_ENABLED: 'false',
-        NOGIRA_SMTP_HOST: host,
-        NOGIRA_SMTP_PORT: port,
-        NOGIRA_SMTP_USERNAME: username,
-        NOGIRA_SMTP_PASSWORD: password,
+        NOGY_SMTP_ENABLED: 'false',
+        NOGY_SMTP_HOST: host,
+        NOGY_SMTP_PORT: port,
+        NOGY_SMTP_USERNAME: username,
+        NOGY_SMTP_PASSWORD: password,
       }),
       null,
     );
     assert.equal(
       smtpConfigFromEnv({
-        NOGIRA_SMTP_HOST: host,
-        NOGIRA_SMTP_PORT: port,
-        NOGIRA_SMTP_USERNAME: username,
+        NOGY_SMTP_HOST: host,
+        NOGY_SMTP_PORT: port,
+        NOGY_SMTP_USERNAME: username,
       }),
       null,
     );

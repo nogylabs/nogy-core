@@ -26,5 +26,3 @@ vite.config.ts.timestamp-*
 *.tsbuildinfo
 # Mac/Linux
 Thumbs.db
-
-vendor/email-branding

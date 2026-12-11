@@ -45,6 +45,7 @@ import {
 } from './mcp-relation-types.js';
 import { toCommentCompactSummary } from '../../../platform/mcp/serializers/comment-compact.serializer.js';
 import { mcpErr, mcpOk } from './mcp-response.js';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 const router = Router();
 
@@ -53,10 +54,10 @@ function actor(req: any) {
 }
 
 // NG-724-P14 — single write gate for all MCP mutations (activity + wiki + links + comments).
-// Activity-specific gating (NOGIRA_MCP_ACTIVITY_WRITE_ENABLED) removed; authorization is
-// NOGIRA_MCP_WRITE_ENABLED + PAT + workspace RBAC.
+// Activity-specific gating (NOGY_MCP_ACTIVITY_WRITE_ENABLED) removed; authorization is
+// NOGY_MCP_WRITE_ENABLED + PAT + workspace RBAC.
 function requireWriteEnabled(): { ok: true } | { ok: false; status: number; message: string } {
-  if (process.env.NOGIRA_MCP_WRITE_ENABLED === 'true') return { ok: true };
+  if (envNogy(process.env, 'MCP_WRITE_ENABLED') === 'true') return { ok: true };
   return { ok: false, status: 403, message: 'MCP write disabled' };
 }
 

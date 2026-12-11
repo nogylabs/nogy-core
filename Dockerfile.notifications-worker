@@ -1,5 +1,5 @@
 # Notification worker image (NG-507) — no HTTP API, no migrate entrypoint.
-# Build context must include dist/ (run npm run build before docker build; see handbook cicd-pipeline-local.sh).
+# Build context must include dist/ (run npm run build before docker build).
 FROM node:22-alpine AS production
 WORKDIR /app
 

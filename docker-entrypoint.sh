@@ -1,7 +1,8 @@
 #!/bin/sh
 set -e
 
-CONFIG_ENV="${NOGIRA_CONFIG_DIR:-/data/config}/runtime.env"
+CONFIG_DIR="${NOGY_CONFIG_DIR:-${NOGIRA_CONFIG_DIR:-/data/config}}"
+CONFIG_ENV="${CONFIG_DIR}/runtime.env"
 if [ -z "${DATABASE_URL}" ] && [ -f "$CONFIG_ENV" ]; then
   echo "[entrypoint] Loading DATABASE_URL from ${CONFIG_ENV}"
   set -a
@@ -28,12 +29,13 @@ if [ -n "${DATABASE_URL}" ]; then
   done
 fi
 
-if [ -n "${NOGIRA_WORKER_DB_PASSWORD}" ]; then
+WORKER_DB_PASSWORD="${NOGY_WORKER_DB_PASSWORD:-${NOGIRA_WORKER_DB_PASSWORD:-}}"
+if [ -n "${WORKER_DB_PASSWORD}" ]; then
   echo "[entrypoint] Setting nogira_worker login"
   node --input-type=module <<'EOF'
 import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
-const password = process.env.NOGIRA_WORKER_DB_PASSWORD ?? '';
+const password = process.env.NOGY_WORKER_DB_PASSWORD ?? process.env.NOGIRA_WORKER_DB_PASSWORD ?? '';
 if (!/^[A-Za-z0-9]+$/.test(password)) {
   console.error('[entrypoint] nogira_worker password must be alphanumeric');
   process.exit(1);

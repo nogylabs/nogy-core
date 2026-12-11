@@ -67,7 +67,7 @@ export const activityCreateInclude = {
 
 /**
  * NG-734-P9 create path: allocate counter + insert Activity (+ fields/events/outbox)
- * in the same interactive transaction. Optional spans when NOGIRA_CREATE_TX_SPANS=1.
+ * in the same interactive transaction. Optional spans when NOGY_CREATE_TX_SPANS=1.
  */
 export async function createActivityRecord(tx: Prisma.TransactionClient, input: CreateActivityRecordInput) {
   const callbackStart = nowMs();

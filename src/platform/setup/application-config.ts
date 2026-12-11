@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { envNogy } from '../env/nogy-env.js';
 
-const CONFIG_DIR = process.env.NOGIRA_CONFIG_DIR || '/data/config';
+const CONFIG_DIR = envNogy(process.env, 'CONFIG_DIR') || '/data/config';
 const RUNTIME_ENV_FILE = path.join(CONFIG_DIR, 'runtime.env');
 const APPLICATION_JSON_FILE = path.join(CONFIG_DIR, 'application.json');
 

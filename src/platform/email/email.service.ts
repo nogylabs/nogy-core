@@ -54,7 +54,7 @@ export type EffectiveSmtp = SmtpEnvConfig & { source: 'instance' | 'env' };
 
 /**
  * Parksphere order: a complete enabled InstanceSettings row wins.
- * Otherwise a complete NOGIRA_SMTP_* / SMTP_PASS Docker block is used.
+ * Otherwise a complete NOGY_SMTP_* / SMTP_PASS Docker block is used.
  */
 export async function resolveEffectiveSmtp(): Promise<EffectiveSmtp | null> {
   const settings = await prisma.instanceSettings.findUnique({

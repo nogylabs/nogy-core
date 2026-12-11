@@ -9,11 +9,12 @@ import {
 import { getStorageAdapter } from '../../../platform/storage/storage.service.js';
 import { assertWhiteboardEdit, assertWhiteboardView, type WhiteboardActor } from '../whiteboard-authz.js';
 import { WhiteboardNotFoundError } from './whiteboard.service.js';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 const IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 export function getWhiteboardMaxUploadBytes(): number {
-  const raw = process.env.NOGIRA_UPLOAD_MAX_BYTES;
+  const raw = envNogy(process.env, 'UPLOAD_MAX_BYTES');
   const parsed = raw ? Number(raw) : 15 * 1024 * 1024;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15 * 1024 * 1024;
 }

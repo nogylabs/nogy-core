@@ -1,3 +1,5 @@
+import { envNogy, envNogyOrEmpty } from '../env/nogy-env.js';
+
 export interface SmtpEnvConfig {
   host: string;
   port: number;
@@ -16,19 +18,19 @@ function flagOff(value: string | undefined): boolean {
 
 /** Complete Docker/env SMTP block. Incomplete or explicitly disabled returns null. Password is never logged by callers. */
 export function smtpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SmtpEnvConfig | null {
-  if (flagOff(env.NOGIRA_SMTP_ENABLED)) return null;
+  if (flagOff(envNogy(env, 'SMTP_ENABLED'))) return null;
 
-  const host = (env.NOGIRA_SMTP_HOST ?? '').trim();
-  const port = Number((env.NOGIRA_SMTP_PORT ?? '').trim());
-  const username = (env.NOGIRA_SMTP_USERNAME ?? env.NOGIRA_SMTP_USER ?? '').trim();
-  const password = env.NOGIRA_SMTP_PASSWORD ?? env.SMTP_PASS ?? '';
+  const host = envNogyOrEmpty(env, 'SMTP_HOST').trim();
+  const port = Number(envNogyOrEmpty(env, 'SMTP_PORT').trim());
+  const username = (envNogy(env, 'SMTP_USERNAME') ?? envNogy(env, 'SMTP_USER') ?? '').trim();
+  const password = envNogy(env, 'SMTP_PASSWORD') ?? env.SMTP_PASS ?? '';
   if (!host || !Number.isInteger(port) || port <= 0 || !username || !password) return null;
 
-  const secureFlag = (env.NOGIRA_SMTP_SECURE ?? '').trim().toLowerCase();
+  const secureFlag = envNogyOrEmpty(env, 'SMTP_SECURE').trim().toLowerCase();
   const secure = secureFlag === 'true' || secureFlag === '1' || port === 465;
-  const fromEmail = (env.NOGIRA_SMTP_FROM_EMAIL ?? '').trim() || username;
-  const fromName = (env.NOGIRA_SMTP_FROM_NAME ?? '').trim() || null;
-  const replyToEmail = (env.NOGIRA_SMTP_REPLY_TO ?? '').trim() || fromEmail;
+  const fromEmail = envNogyOrEmpty(env, 'SMTP_FROM_EMAIL').trim() || username;
+  const fromName = envNogyOrEmpty(env, 'SMTP_FROM_NAME').trim() || null;
+  const replyToEmail = envNogyOrEmpty(env, 'SMTP_REPLY_TO').trim() || fromEmail;
 
   return {
     host,

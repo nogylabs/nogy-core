@@ -1,11 +1,12 @@
 /**
  * NG-734-P11 — reversible create-TX span aggregation.
- * Enable with NOGIRA_CREATE_TX_SPANS=1.
+ * Enable with NOGY_CREATE_TX_SPANS=1.
  *
  * Honesty: these are app-level proxies. Callback end ≠ confirmed COMMIT.
  * Do not treat post_allocate_to_callback_end as exact PG row-lock hold.
  */
 import { performance } from 'node:perf_hooks';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 export type CreateTxSpanName =
   | 'tx_callback_start_to_counter_start'
@@ -24,19 +25,18 @@ let sampleCount = 0;
 
 export function isCreateTxSpansEnabled(): boolean {
   if (enabledCache == null) {
-    enabledCache =
-      process.env.NOGIRA_CREATE_TX_SPANS === '1' ||
-      process.env.NOGIRA_CREATE_TX_SPANS === 'true';
+    const flag = envNogy(process.env, 'CREATE_TX_SPANS');
+    enabledCache = flag === '1' || flag === 'true';
   }
   return enabledCache;
 }
 
 /**
  * NG-734 restore: lean TX OFF by default (P9 in-TX include).
- * Set NOGIRA_CREATE_LEAN_TX=1 only for isolated experiments — do not use on shared/hosted.
+ * Set NOGY_CREATE_LEAN_TX=1 only for isolated experiments — do not use on shared/hosted.
  */
 export function isCreateLeanTxEnabled(): boolean {
-  const v = process.env.NOGIRA_CREATE_LEAN_TX;
+  const v = envNogy(process.env, 'CREATE_LEAN_TX');
   if (v === '1' || v === 'true') return true;
   return false;
 }
@@ -101,7 +101,7 @@ export function resetCreateTxSpans(): void {
 
 function ensureFlushTimer(): void {
   if (flushTimer || !isCreateTxSpansEnabled()) return;
-  const intervalMs = Number(process.env.NOGIRA_CREATE_TX_SPANS_FLUSH_MS || 30000);
+  const intervalMs = Number(envNogy(process.env, 'CREATE_TX_SPANS_FLUSH_MS') || 30000);
   flushTimer = setInterval(() => flushCreateTxSpanSummary('interval'), intervalMs);
   flushTimer.unref();
 }

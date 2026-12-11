@@ -1,4 +1,5 @@
 import puppeteer, { type Browser } from 'puppeteer-core';
+import { envNogy } from '../../../platform/env/nogy-env.js';
 
 const CHROMIUM_CANDIDATES = [
   process.env.PUPPETEER_EXECUTABLE_PATH,
@@ -48,7 +49,7 @@ export class PdfGeneratorService {
         if (url.startsWith('data:') || url === 'about:blank') {
           void request.continue();
         } else {
-          if (process.env.NOGIRA_PDF_DEBUG === '1') console.log(`[pdf] blocked request: ${url}`);
+          if (envNogy(process.env, 'PDF_DEBUG') === '1') console.log(`[pdf] blocked request: ${url}`);
           void request.abort('blockedbyclient');
         }
       });
