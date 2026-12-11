@@ -43,7 +43,7 @@ export const CHALLENGE_STEP_COPY: Record<
     ],
   },
   EXPLORE_WORKSPACE: {
-    title: 'Explore NoGira',
+    title: 'Explore NoGy',
     description: 'Visit workspace surfaces and try first-touch actions for bonus points.',
     caption: 'Explore Activities, Plan, Wiki, and Insights',
     tips: [

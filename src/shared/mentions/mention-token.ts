@@ -1,18 +1,33 @@
 /**
- * NG-788-P1 — Canonical tagging tokens for user mentions and activity references.
+ * Canonical tagging tokens for user mentions and activity references.
  * Side effects require occurrenceId. Legacy multi-field activity tokens are parseable
  * for identity only and must not trigger notification/relationship intents.
+ *
+ * Emitters write `nogy-mention`. Parsers dual-read `nogira-mention` for one release
+ * (legacy prefix — remove next release).
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Canonical form: {{nogira-mention:user|activity:<targetId>:<occurrenceId>}} */
-export const CANONICAL_MENTION_TOKEN_RE =
-  /\{\{nogira-mention:(user|activity):([0-9a-fA-F-]{36}):([0-9a-fA-F-]{36})\}\}/g;
+/** Canonical emit prefix. */
+export const MENTION_TOKEN_PREFIX = 'nogy-mention';
+/** Legacy read prefix — remove next release. */
+export const LEGACY_MENTION_TOKEN_PREFIX = 'nogira-mention';
+
+/** Non-capturing: keeps kind/target/occurrence capture indices stable. */
+const PREFIX_GROUP = '(?:nogy|nogira)-mention';
+
+/** Canonical form: {{nogy-mention|nogira-mention:user|activity:<targetId>:<occurrenceId>}} */
+export const CANONICAL_MENTION_TOKEN_RE = new RegExp(
+  `\\{\\{${PREFIX_GROUP}:(user|activity):([0-9a-fA-F-]{36}):([0-9a-fA-F-]{36})\\}\\}`,
+  'g',
+);
 
 /** Legacy wiki/activity token without occurrenceId (render-only). */
-export const LEGACY_ACTIVITY_MENTION_TOKEN_RE =
-  /\{\{nogira-mention:activity:([^:{}]+):([^:{}]+):([^:{}]+):([^:{}]+)(?::([^:]*):([^:]*):([^:]*):([^:]*):([^:]*))?\}\}/g;
+export const LEGACY_ACTIVITY_MENTION_TOKEN_RE = new RegExp(
+  `\\{\\{${PREFIX_GROUP}:activity:([^:{}]+):([^:{}]+):([^:{}]+):([^:{}]+)(?::([^:]*):([^:]*):([^:]*):([^:]*):([^:]*))?\\}\\}`,
+  'g',
+);
 
 export type MentionKind = 'user' | 'activity';
 
@@ -33,14 +48,14 @@ export function buildUserMentionToken(userId: string, occurrenceId: string): str
   if (!isUuid(userId) || !isUuid(occurrenceId)) {
     throw new Error('user mention token requires UUID userId and occurrenceId');
   }
-  return `{{nogira-mention:user:${userId}:${occurrenceId}}}`;
+  return `{{${MENTION_TOKEN_PREFIX}:user:${userId}:${occurrenceId}}}`;
 }
 
 export function buildActivityMentionToken(activityId: string, occurrenceId: string): string {
   if (!isUuid(activityId) || !isUuid(occurrenceId)) {
     throw new Error('activity mention token requires UUID activityId and occurrenceId');
   }
-  return `{{nogira-mention:activity:${activityId}:${occurrenceId}}}`;
+  return `{{${MENTION_TOKEN_PREFIX}:activity:${activityId}:${occurrenceId}}}`;
 }
 
 export function parseCanonicalMentionTokens(markdown: string | null | undefined): CanonicalMentionToken[] {
@@ -78,7 +93,10 @@ export function parseLegacyActivityMentionIds(markdown: string | null | undefine
     const activityId = match[1];
     if (!isUuid(activityId) || seen.has(activityId)) continue;
     // Skip if this span is already a canonical two-UUID token (regex may overlap loosely).
-    if (isUuid(match[2] ?? '') && match[0].match(/^\{\{nogira-mention:activity:[0-9a-fA-F-]{36}:[0-9a-fA-F-]{36}\}$/)) {
+    if (
+      isUuid(match[2] ?? '') &&
+      match[0].match(new RegExp(`^\\{\\{${PREFIX_GROUP}:activity:[0-9a-fA-F-]{36}:[0-9a-fA-F-]{36}\\}\\}$`))
+    ) {
       continue;
     }
     seen.add(activityId);

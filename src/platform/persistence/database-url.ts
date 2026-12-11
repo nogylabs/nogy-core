@@ -1,4 +1,4 @@
-/** NG-508 — Prisma pool query params (parity with Ansible nogira_database_url_args_*). */
+/** NG-508 — Prisma pool query params (parity with Ansible nogy_database_url_args_*). */
 
 export type PrismaPoolUrlArgs = {
   connection_limit: number;

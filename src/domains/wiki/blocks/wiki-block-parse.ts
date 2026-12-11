@@ -1,5 +1,5 @@
 /**
- * NG-722-P14 — server-side wiki block parser (parity with nogira-ui wiki-block-parse).
+ * NG-722-P14 — server-side wiki block parser (parity with nogy-ui wiki-block-parse).
  * Macro blocks are typed here; PDF export renders them as static fallbacks.
  */
 import type { MacroBlock, WikiBlock, WikiMacroToken } from './wiki-block-types.js';
@@ -50,7 +50,7 @@ function getHtmlAttr(raw: string, attr: string): string | undefined {
 }
 
 function getImageAlign(raw: string): 'left' | 'center' | 'right' | undefined {
-  const match = /nogira-img-align-(left|center|right)/i.exec(raw);
+  const match = /(?:nogy|nogira)-img-align-(left|center|right)/i.exec(raw);
   return match?.[1] as 'left' | 'center' | 'right' | undefined;
 }
 

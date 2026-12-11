@@ -87,7 +87,7 @@ model User {
   timeEntriesAsActor       TimeEntry[]              @relation("TimeEntryActor")
 }
 
-/// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGira Prisma convention
+/// NG-703 — opaque PAT platform (MCP, CLI, CI); table "PersonalAccessToken" per NoGy Prisma convention
 model PersonalAccessToken {
   id          String    @id @default(uuid())
   userId      String
@@ -221,7 +221,7 @@ model InstanceSettings {
   fromEmail                                   String?
   fromName                                    String?
   /// NG-728: product name in the shell and in email. SMTP fromName stays the mailbox display name.
-  applicationName                             String    @default("NoGira")
+  applicationName                             String    @default("NoGy")
   replyToEmail                                String?
   smtpUpdatedAt                               DateTime?
   smtpUpdatedByUserId                         String?

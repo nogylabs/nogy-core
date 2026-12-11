@@ -5,7 +5,7 @@
  * Usage:
  *   npm run install-bootstrap-token
  *   node dist/install-bootstrap-token.js
- *   docker exec nogira-core node dist/install-bootstrap-token.js
+ *   docker exec nogy-core node dist/install-bootstrap-token.js
  *
  * Does not create an admin user — use emergency-admin for post-init recovery.
  */
@@ -13,7 +13,7 @@
 import { mintInstallBootstrapToken } from './platform/setup/install-bootstrap-token-store.js';
 
 async function main() {
-  console.log('🔑 NoGira installation bootstrap token');
+  console.log('🔑 NoGy installation bootstrap token');
   console.log('======================================\n');
   try {
     await mintInstallBootstrapToken({ force: true });

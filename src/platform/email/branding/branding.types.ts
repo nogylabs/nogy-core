@@ -14,7 +14,7 @@ export type InstanceSettingsBrandingSource = {
 };
 
 export type EmailCidAttachment = {
-  cid: 'nogira-logo';
+  cid: 'nogy-logo';
   filename: string;
   content: Buffer;
   contentType: string;
@@ -27,7 +27,7 @@ export type EmailBranding = {
   supportEmail?: string;
   baseUrl: string;
   footerAuxText?: string;
-  /** Empty when logoHtml is text fallback; length 1 when logoHtml uses cid:nogira-logo. */
+  /** Empty when logoHtml is text fallback; length 1 when logoHtml uses cid:nogy-logo. */
   attachments: EmailCidAttachment[];
   /** Primary button (CTA) — Settings Primary button. */
   primary: string;

@@ -26,13 +26,13 @@ describe('sanitizeWikiExportHtml (NGDEV-470)', () => {
       '<figure class="wiki-pdf-image-align-center"><img src="data:image/png;base64,AAAA" alt="a" width="200" /></figure>' +
       '<span class="wiki-mention" data-activity-id="x">NGDEV-1</span>' +
       '<div class="wiki-pdf-macro-card"><table><tr><th>A</th></tr><tr><td>1</td></tr></table></div>' +
-      '<a href="https://nogira.io">site</a><pre><code class="language-ts">x</code></pre>';
+      '<a href="https://example.com">site</a><pre><code class="language-ts">x</code></pre>';
     const out = sanitizeWikiExportHtml(html);
     assert.ok(out.includes('src="data:image/png;base64,AAAA"'), out);
     assert.ok(out.includes('class="wiki-pdf-image-align-center"'), out);
     assert.ok(out.includes('data-activity-id="x"'), out);
     assert.ok(out.includes('<table>') && out.includes('<td>1</td>'), out);
-    assert.ok(out.includes('href="https://nogira.io"'), out);
+    assert.ok(out.includes('href="https://example.com"'), out);
     assert.ok(out.includes('class="language-ts"'), out);
   });
 });

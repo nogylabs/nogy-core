@@ -28,7 +28,7 @@ export function buildWikiImageFigureMarkup(
   align: WikiImageFigureAlign = 'center'
 ): string {
   const src = wikiAttachmentPreviewSrc(attachmentId);
-  const alignClass = `nogira-img-align-${align}`;
+  const alignClass = `nogy-img-align-${align}`;
   const safeAlt = escapeAttr(alt.trim() || 'image');
   const lines = [
     `<figure class="${alignClass}">`,

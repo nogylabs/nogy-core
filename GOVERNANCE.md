@@ -1,8 +1,8 @@
 # Project Governance
 
-All NoGira repositories are owned and managed by **NoGira Ltd**.
+All Nogy repositories are owned and managed by **NogyLabs Ltd**.
 
-- **Maintainers:** appointed employees or contractors of NoGira Ltd.
+- **Maintainers:** appointed employees or contractors of NogyLabs Ltd.
 - **Branch Policy:**  
   - `main` – stable releases  
   - `develop` – integration  

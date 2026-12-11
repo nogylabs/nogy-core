@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const HEADER = 'x-nogira-setup-session';
+/** Canonical install-wizard session header (rebrand). */
+const HEADER = 'x-nogy-setup-session';
+/** Legacy header — still accepted for one-release dual-read. */
+const LEGACY_HEADERS = ['x-nogira-setup-session', 'X-Nogira-Setup-Session'] as const;
 
 type SetupSession = {
   id: string;
@@ -33,7 +36,10 @@ export function isValidSetupSession(sessionId: string | undefined | null): boole
 export function readSetupSessionFromRequest(req: {
   header(name: string): string | undefined;
 }): string | null {
-  const raw = req.header(SETUP_SESSION_HEADER) || req.header('X-Nogira-Setup-Session');
+  const raw =
+    req.header(SETUP_SESSION_HEADER) ||
+    req.header('X-Nogy-Setup-Session') ||
+    LEGACY_HEADERS.map((h) => req.header(h)).find((v) => Boolean(v?.trim()));
   return raw?.trim() || null;
 }
 

@@ -7,7 +7,7 @@ function reservedLine(escape: boolean): string {
   const year = new Date().getFullYear();
   const label = appVersionLabel();
   const version = label ? ` ${escape ? escapeHtml(label) : label}` : '';
-  return `© ${year} NoGira${version}. All rights reserved.`;
+  return `© ${year} NoGy${version}. All rights reserved.`;
 }
 
 export function emailFooterPartial(branding: EmailBranding): string {

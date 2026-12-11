@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  MENTION_TOKEN_PREFIX,
   buildActivityMentionToken,
   buildUserMentionToken,
   parseCanonicalMentionTokens,
@@ -15,6 +16,11 @@ const O2 = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const A1 = '33333333-3333-3333-3333-333333333333';
 
 describe('mention-token', () => {
+  it('builders emit nogy-mention prefix', () => {
+    assert.match(buildUserMentionToken(U1, O1), new RegExp(`^\\{\\{${MENTION_TOKEN_PREFIX}:`));
+    assert.match(buildActivityMentionToken(A1, O2), new RegExp(`^\\{\\{${MENTION_TOKEN_PREFIX}:`));
+  });
+
   it('builds and parses user/activity canonical tokens', () => {
     const md = `${buildUserMentionToken(U1, O1)} hi ${buildActivityMentionToken(A1, O2)}`;
     const tokens = parseCanonicalMentionTokens(md);
@@ -27,6 +33,20 @@ describe('mention-token', () => {
     assert.equal(tokens[1].targetId, A1);
   });
 
+  it('still parses canonical nogira-mention (dual-read)', () => {
+    const md = `{{nogira-mention:user:${U1}:${O1}}}`;
+    const tokens = parseCanonicalMentionTokens(md);
+    assert.equal(tokens.length, 1);
+    assert.equal(tokens[0].targetId, U1);
+    assert.equal(tokens[0].sideEffectEligible, true);
+  });
+
+  it('dedupes mixed old/new prefix with same occurrenceId', () => {
+    const md = `{{nogira-mention:user:${U1}:${O1}}} {{nogy-mention:user:${U1}:${O1}}}`;
+    const tokens = parseCanonicalMentionTokens(md);
+    assert.equal(tokens.length, 1);
+  });
+
   it('ignores raw @name and #KEY text', () => {
     assert.equal(parseCanonicalMentionTokens('@alice #NG-1 hello').length, 0);
   });
@@ -34,6 +54,13 @@ describe('mention-token', () => {
   it('does not treat legacy activity tokens as side-effect eligible via canonical parse', () => {
     const legacy =
       '{{nogira-mention:activity:33333333-3333-3333-3333-333333333333:ONB-1:Title:44444444-4444-4444-4444-444444444444}}';
+    assert.equal(parseCanonicalMentionTokens(legacy).length, 0);
+    assert.deepEqual(parseLegacyActivityMentionIds(legacy), [A1]);
+  });
+
+  it('parses legacy multi-field under nogy-mention prefix', () => {
+    const legacy =
+      '{{nogy-mention:activity:33333333-3333-3333-3333-333333333333:ONB-1:Title:44444444-4444-4444-4444-444444444444}}';
     assert.equal(parseCanonicalMentionTokens(legacy).length, 0);
     assert.deepEqual(parseLegacyActivityMentionIds(legacy), [A1]);
   });

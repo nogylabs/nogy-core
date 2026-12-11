@@ -124,7 +124,7 @@ export async function startServer(): Promise<void> {
   attachWhiteboardWebSocket(httpServer);
 
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`✅ NoGira core listening on ${port}`);
+    console.log(`✅ NoGy core listening on ${port}`);
     // NG-734-P10: optional local diagnostics (NOGY_PERF_DIAG=1)
     void import('../../platform/diagnostics/perf-diag.js').then((m) => {
       m.startPerfDiagIfEnabled();

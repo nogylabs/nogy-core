@@ -9,7 +9,7 @@ export type {
   InstanceSettingsBrandingSource,
 } from './branding.types.js';
 
-export const LOGO_CID = 'nogira-logo' as const;
+export const LOGO_CID = 'nogy-logo' as const;
 
 /** Align with UI shell defaults (loginTokens / shellVars). */
 const DEFAULT_PRIMARY = '#111827';
@@ -23,7 +23,7 @@ const HEX6 = /^#[0-9A-Fa-f]{6}$/;
 
 export function emailProductName(name: string | null | undefined): string {
   const trimmed = name?.trim();
-  return trimmed || 'NoGira';
+  return trimmed || 'NoGy';
 }
 
 function escapeHtml(value: string): string {
@@ -122,7 +122,7 @@ export function buildEmailBranding(
   }
 
   const ext = mime.includes('png') ? 'png' : 'jpg';
-  const filename = row?.logoData && row.applicationName ? `logo.${ext}` : `nogira-logo.${ext}`;
+  const filename = row?.logoData && row.applicationName ? `logo.${ext}` : `nogy-logo.${ext}`;
 
   return {
     ...base,

@@ -27,6 +27,7 @@ const KNOWN_WEAK_SECRETS = new Set([
   'jwt-secret',
   'jwtsecret',
   'nogira',
+  'nogy',
   'password',
 ]);
 

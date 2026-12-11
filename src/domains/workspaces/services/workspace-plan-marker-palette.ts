@@ -1,6 +1,6 @@
 /**
  * Kanban "Column color" hex allowlist — plan milestone/release line colors MUST use this set only (NG-071).
- * Keep in sync with `nogira-ui/src/shared/lib/kanbanColumnColors.ts`.
+ * Keep in sync with `nogy-ui/src/shared/lib/kanbanColumnColors.ts`.
  */
 export const PLAN_MARKER_LINE_COLOR_HEX = [
   '#64748b',
