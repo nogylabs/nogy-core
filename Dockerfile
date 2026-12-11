@@ -1,4 +1,4 @@
-# Backend Dockerfile for NoGira Core
+# Backend Dockerfile for NoGy Core
 FROM node:22-alpine AS build
 WORKDIR /app
 
@@ -8,7 +8,7 @@ RUN apk add --no-cache openssl
 COPY package*.json ./
 RUN npm ci
 COPY . ./
-# Same pattern as nogira-worker: generate the client before tsc (schema is present after COPY).
+# Same pattern as nogy-worker: generate the client before tsc (schema is present after COPY).
 # Runtime migrate/generate for QA/dev DB still happens in the entrypoint; this is compile-only.
 RUN npx prisma generate && npm run build
 

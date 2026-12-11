@@ -4,7 +4,7 @@ export const SPRINT_LIST_MAX_LIMIT = 100;
 export const BACKLOG_DEFAULT_LIMIT = 50;
 export const SPRINT_COLUMN_DEFAULT_LIMIT = 100;
 
-/** Aligns with `nogira-ui` `UNASSIGNED_FILTER_ID`. */
+/** Aligns with `nogy-ui` `UNASSIGNED_FILTER_ID`. */
 export const UNASSIGNED_ASSIGNEE_FILTER_ID = '__nogira_unassigned__';
 
 export type SprintListPageQuery = {

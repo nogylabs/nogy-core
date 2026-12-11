@@ -52,7 +52,7 @@ function databaseUnavailablePayload(message: string): SetupStatusPayload {
     databaseConfigured: Boolean(getEffectiveDatabaseUrl()),
     bootstrapPhase: null,
     message: initialized
-      ? 'The application cannot reach PostgreSQL. NoGira Core is running, but the database is unavailable.'
+      ? 'The application cannot reach PostgreSQL. NoGy Core is running, but the database is unavailable.'
       : message,
     loginEnabled: false,
     instanceInitialized: initialized,

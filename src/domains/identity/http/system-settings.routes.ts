@@ -176,7 +176,7 @@ router.get('/logo/public', async (req, res) => {
       },
     });
 
-    const applicationName = settings?.applicationName?.trim() || 'NoGira';
+    const applicationName = settings?.applicationName?.trim() || 'NoGy';
     if (!settings || !settings.logoData) {
       return res.json({ success: true, logo: null, applicationName });
     }

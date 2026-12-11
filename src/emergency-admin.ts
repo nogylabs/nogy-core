@@ -5,14 +5,14 @@
  * Usage:
  *   npm run emergency-admin
  *   node dist/emergency-admin.js
- *   docker exec nogira-core node dist/emergency-admin.js
+ *   docker exec nogy-core node dist/emergency-admin.js
  * 
  * This script creates a new SYSTEM_ADMIN user when you've lost access.
  * Industry standard approach used by Docker, Kubernetes, and most self-hosted tools.
  *
  * For first-install token regeneration (before setup completes), use instead:
  *   npm run install-bootstrap-token
- *   docker exec nogira-core node dist/install-bootstrap-token.js
+ *   docker exec nogy-core node dist/install-bootstrap-token.js
  */
 
 import bcrypt from 'bcrypt';
@@ -27,11 +27,11 @@ function generateRandom(length: number, charset: string): string {
   return result;
 }
 
-// Generate random email: 8 chars (lowercase alphanumeric) + @nogira.local
+// Generate random email: 8 chars (lowercase alphanumeric) + @nogy.local
 function generateAdminEmail(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   const randomPart = generateRandom(8, chars);
-  return `${randomPart}@nogira.local`;
+  return `${randomPart}@nogy.local`;
 }
 
 // Generate random password: 12 chars (alphanumeric + special chars)

@@ -50,7 +50,7 @@ async function hashToken(token: string): Promise<string> {
 function logTokenBlock(token: string, expiresAt: Date): void {
   console.log('');
   console.log('========================================');
-  console.log('   NOGIRA INSTALLATION TOKEN');
+  console.log('   NOGY INSTALLATION TOKEN');
   console.log('========================================');
   console.log(`Token:     ${token}`);
   console.log(`Expires:   ${expiresAt.toISOString()} (24h)`);

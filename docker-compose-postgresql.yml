@@ -1,38 +1,38 @@
 version: '3.8'
 
 services:
-  nogira-postgres:
+  nogy-postgres:
     image: postgres:15-alpine
-    container_name: nogira-postgres
+    container_name: nogy-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-u_nogira}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nogira_pass}
-      POSTGRES_DB: ${POSTGRES_DB:-db_nogira}
+      POSTGRES_USER: ${POSTGRES_USER:-u_nogy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nogy_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-db_nogy}
     ports:
       - "${POSTGRES_EXTERNAL_PORT:-5432}:5432"
     volumes:
-      - nogira-postgres-data:/var/lib/postgresql/data
+      - nogy-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-u_nogira} -d ${POSTGRES_DB:-db_nogira}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-u_nogy} -d ${POSTGRES_DB:-db_nogy}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  nogira-pgadmin:
+  nogy-pgadmin:
     image: dpage/pgadmin4:latest
-    container_name: nogira-pgadmin
+    container_name: nogy-pgadmin
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@nogira.io}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@nogy.local}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
       PGADMIN_LISTEN_PORT: 80
     ports:
       - "${PGADMIN_EXTERNAL_PORT:-5050}:80"
     depends_on:
-      - nogira-postgres
+      - nogy-postgres
 
-  nogira-core:
-    image: ${NOGY_CORE_IMAGE:-nogira/nogira-core:latest}
-    container_name: nogira-core
+  nogy-core:
+    image: ${NOGY_CORE_IMAGE:-nogylabs/nogy-core:latest}
+    container_name: nogy-core
     ports:
       - "${CORE_EXTERNAL_PORT:-4003}:${CORE_PORT:-4000}"
     environment:
@@ -41,10 +41,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3003}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3003}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogira:nogira_pass@nogira-postgres:5432/db_nogira}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogy:nogy_pass@nogy-postgres:5432/db_nogy}
     depends_on:
-      nogira-postgres:
+      nogy-postgres:
         condition: service_healthy
 
 volumes:
-  nogira-postgres-data:
+  nogy-postgres-data:

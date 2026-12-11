@@ -9,5 +9,5 @@ export function onboardingParentPlanningWindow(now = new Date()): { startDate: D
 
 export function formatOnboardingParentSummary(user: { fullName: string | null; email: string | null }): string {
   const who = user.fullName?.trim() || user.email;
-  return `Welcome ${who} to NoGira!`;
+  return `Welcome ${who} to NoGy!`;
 }

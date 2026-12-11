@@ -1,6 +1,6 @@
 /**
  * NG-512 — canonical markdown normalization before persist.
- * Client should mirror this logic on save (see nogira-ui normalize-wiki-markdown.ts).
+ * Client should mirror this logic on save (see nogy-ui normalize-wiki-markdown.ts).
  */
 export function normalizeWikiMarkdown(input: string): string {
   const unified = input.replace(/\r\n/g, '\n').replace(/\r/g, '\n');

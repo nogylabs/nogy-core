@@ -1,4 +1,4 @@
-### NoGira Core (Backend)
+### NoGy Core (Backend)
 
 Backend API built with Express + TypeScript.
 
@@ -57,7 +57,7 @@ Health check once the API is up: `GET /api/health`.
 
 #### Notification worker (`dist/notification-worker.js`)
 
-Long-running process for domain-event materialization and `EMAIL_DELIVERY` jobs. Built as a **separate Docker image** (`Dockerfile.notifications-worker`) — no HTTP API, no migrate entrypoint; health is `pgrep` on the worker process. Prefer the standalone `nogira-worker` image for new deployments.
+Long-running process for domain-event materialization and `EMAIL_DELIVERY` jobs. Built as a **separate Docker image** (`Dockerfile.notifications-worker`) — no HTTP API, no migrate entrypoint; health is `pgrep` on the worker process. Prefer the standalone `nogy-worker` image for new deployments.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -71,5 +71,5 @@ Ticks are non-overlapping: a slow tick does not start a second concurrent run.
 #### Quick Start (Docker image)
 
 ```bash
-docker build -t nogira-core:local .
+docker build -t nogy-core:local .
 ```

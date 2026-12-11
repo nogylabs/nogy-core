@@ -1,9 +1,9 @@
 version: '3.8'
 
 services:
-  nogira-core:
-    image: ${NOGY_CORE_IMAGE:-nogira/nogira-core:latest}
-    container_name: nogira-core
+  nogy-core:
+    image: ${NOGY_CORE_IMAGE:-nogylabs/nogy-core:latest}
+    container_name: nogy-core
     ports:
       - "${CORE_EXTERNAL_PORT:-4003}:${CORE_PORT:-4000}"
     environment:
@@ -12,5 +12,5 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3003}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3003}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogira:nogira_pass@localhost:5432/db_nogira}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://u_nogy:nogy_pass@localhost:5432/db_nogy}
     restart: unless-stopped

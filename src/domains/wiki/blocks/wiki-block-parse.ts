@@ -1,5 +1,5 @@
 /**
- * NG-722-P14 — server-side wiki block parser (parity with nogira-ui wiki-block-parse).
+ * NG-722-P14 — server-side wiki block parser (parity with nogy-ui wiki-block-parse).
  * Macro blocks are typed here; PDF export renders them as static fallbacks.
  */
 import type { MacroBlock, WikiBlock, WikiMacroToken } from './wiki-block-types.js';

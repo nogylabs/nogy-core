@@ -4,7 +4,7 @@
  * 
  * Usage:
  *   EMERGENCY_ADMIN_EMAIL=admin@example.com EMERGENCY_ADMIN_PASSWORD=SecurePass123! npm start
- *   docker run -e EMERGENCY_ADMIN_EMAIL=admin@example.com -e EMERGENCY_ADMIN_PASSWORD=SecurePass123! nogira-core
+ *   docker run -e EMERGENCY_ADMIN_EMAIL=admin@example.com -e EMERGENCY_ADMIN_PASSWORD=SecurePass123! nogy-core
  * 
  * This approach uses environment variables to create admin users on startup.
  * Industry standard used by Grafana, Prometheus, and many monitoring tools.
