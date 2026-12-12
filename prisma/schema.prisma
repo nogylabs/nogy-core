@@ -73,9 +73,10 @@ model User {
   eventChallengesCreated      EventChallenge[]            @relation("EventChallengeCreatedBy")
   eventChallengeParticipants  EventChallengeParticipant[]
   entityRelationshipsCreated  EntityRelationship[]        @relation("EntityRelationshipCreatedBy")
-  activityFormsDefaultCreator ActivityForm[]              @relation("ActivityFormDefaultCreator")
-  activityFormsCreated        ActivityForm[]              @relation("ActivityFormCreatedBy")
-  activityFormsUpdated        ActivityForm[]              @relation("ActivityFormUpdatedBy")
+  activityFormsDefaultCreator  ActivityForm[]              @relation("ActivityFormDefaultCreator")
+  activityFormsDefaultAssignee ActivityForm[]              @relation("ActivityFormDefaultAssignee")
+  activityFormsCreated         ActivityForm[]              @relation("ActivityFormCreatedBy")
+  activityFormsUpdated         ActivityForm[]              @relation("ActivityFormUpdatedBy")
   /// NG-759-P15 / NGF-045 — hybrid catalogue ownership + editor grants
   catalogueEntitiesOwned   CatalogueEntity[]  @relation("CatalogueEntityOwner")
   catalogueEntitiesCreated CatalogueEntity[]  @relation("CatalogueEntityCreatedBy")
@@ -920,6 +921,7 @@ model ActivityForm {
   status                   ActivityFormStatus                 @default(DRAFT)
   configVersion            Int                                @default(1)
   defaultCreatorUserId     String?
+  defaultAssigneeUserId    String?
   allowRepeatSubmissions   Boolean                            @default(true)
   allowRegistration        Boolean                            @default(false)
   /// NG-754 — when true on a Public form, show optional unchecked third-party sharing consent.
@@ -927,6 +929,7 @@ model ActivityForm {
   thirdPartySharingParties String?                            @db.Text
   thirdPartySharingPurpose String?                            @db.Text
   successMessage           String?
+  errorMessage             String?                            @db.Text
   unavailableMessage       String?                            @db.Text
   confirmationBody         String?                            @db.Text
   disabledReason           String?
@@ -938,6 +941,7 @@ model ActivityForm {
   workspace                Workspace                          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   activityType             ActivityType                       @relation(fields: [activityTypeId], references: [id])
   defaultCreator           User?                              @relation("ActivityFormDefaultCreator", fields: [defaultCreatorUserId], references: [id], onDelete: SetNull)
+  defaultAssignee          User?                              @relation("ActivityFormDefaultAssignee", fields: [defaultAssigneeUserId], references: [id], onDelete: SetNull)
   createdBy                User?                              @relation("ActivityFormCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedBy                User?                              @relation("ActivityFormUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
   fields                   ActivityFormField[]
@@ -949,6 +953,7 @@ model ActivityForm {
   @@index([status])
   @@index([activityTypeId])
   @@index([defaultCreatorUserId])
+  @@index([defaultAssigneeUserId])
 }
 
 model ActivityFormField {

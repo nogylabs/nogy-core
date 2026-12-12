@@ -14,6 +14,7 @@ type PublishForm = {
   workspaceId: string;
   activityTypeId: string;
   defaultCreatorUserId: string | null;
+  defaultAssigneeUserId?: string | null;
   thirdPartySharingEnabled?: boolean;
   thirdPartySharingParties?: string | null;
   thirdPartySharingPurpose?: string | null;
