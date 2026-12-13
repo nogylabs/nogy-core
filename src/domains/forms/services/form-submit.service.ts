@@ -10,10 +10,15 @@ import { isDoneStatus } from '../../activities/services/activity-events.service.
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';
 import { can } from '../../../platform/authz/workspace-authz.service.js';
 import type { GlobalRole } from '@prisma/client';
-import { assertFormDependencies, FormDependencyError } from './form-dependency.service.js';
+import {
+  assertFormDependenciesForSubmit,
+  FormDependencyError,
+  isEligibleForPermission,
+} from './form-dependency.service.js';
 import { findValidPreview } from './form-preview.service.js';
 import { isPubliclySubmittable } from './form-publish.service.js';
 import { disablePublishedForm } from './form-dependency-disable.service.js';
+import { DEFAULT_CONFIRMATION_BODY } from './form-message-defaults.js';
 
 export class FormSubmitError extends Error {
   status: number;
@@ -50,6 +55,9 @@ const formInclude = {
   },
   workspace: { select: { id: true, slug: true } },
 };
+
+const NO_REPORTER_INTERNAL =
+  "You can't submit this form because you don't have permission to create activities in this workspace, and the form has no default reporter. Ask the form owner to set a default reporter.";
 
 function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
@@ -124,20 +132,51 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         if (guard) return;
       }
 
-      await assertFormDependencies(tx, form);
+      await assertFormDependenciesForSubmit(tx, form);
 
-      let creatorId = form.defaultCreatorUserId!;
-      let reporterId = form.defaultCreatorUserId!;
-      if (input.submitter) {
-        const allowed = await can(
-          input.submitter.userId,
-          input.submitter.globalRole as GlobalRole,
+      let creatorId: string;
+      let reporterId: string;
+
+      if (form.access === 'PUBLIC') {
+        creatorId = form.defaultCreatorUserId!;
+        reporterId = form.defaultCreatorUserId!;
+      } else {
+        let resolved: string | null = null;
+        if (input.submitter) {
+          const submitterCanCreate = await can(
+            input.submitter.userId,
+            input.submitter.globalRole as GlobalRole,
+            form.workspaceId,
+            'CREATE_ACTIVITIES',
+          );
+          if (submitterCanCreate) resolved = input.submitter.userId;
+        }
+        if (!resolved && form.defaultCreatorUserId) {
+          const defaultOk = await isEligibleForPermission(
+            tx,
+            form.workspaceId,
+            form.defaultCreatorUserId,
+            'CREATE_ACTIVITIES',
+          );
+          if (defaultOk) resolved = form.defaultCreatorUserId;
+        }
+        if (!resolved) throw new FormSubmitError(403, NO_REPORTER_INTERNAL);
+        creatorId = resolved;
+        reporterId = resolved;
+      }
+
+      let assigneeId: string | null = null;
+      if (form.defaultAssigneeUserId) {
+        const assigneeOk = await isEligibleForPermission(
+          tx,
           form.workspaceId,
-          'EDIT_ACTIVITIES',
+          form.defaultAssigneeUserId,
+          'ASSIGNABLE_USER',
         );
-        if (allowed) {
-          creatorId = input.submitter.userId;
-          reporterId = input.submitter.userId;
+        if (assigneeOk) {
+          assigneeId = form.defaultAssigneeUserId;
+        } else {
+          console.warn(`form ${form.code}: default assignee no longer assignable; created unassigned`);
         }
       }
 
@@ -226,7 +265,7 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
         description,
         creatorId,
         reporterId,
-        assigneeId: null,
+        assigneeId,
         parentId: null,
         rank,
         startDate: null,
@@ -254,7 +293,7 @@ export async function submitForm(input: SubmitInput): Promise<{ submitted: true 
 
       const base = process.env.FRONTEND_URL || 'http://localhost:3003';
       const fullLink = `${base}/workspaces/${form.workspaceId}/activities/${activity.key}`;
-      const body = (form.confirmationBody || 'We received your request {{activityKey}}.')
+      const body = (form.confirmationBody || DEFAULT_CONFIRMATION_BODY)
         .split('{{displayName}}').join(summary)
         .split('{{activityKey}}').join(activity.key);
       await emitPendingDomainEvent(tx, {

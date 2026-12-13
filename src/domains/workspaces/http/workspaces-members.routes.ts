@@ -237,7 +237,10 @@ router.get('/:id/members', async (req: any, res) => {
   }
 });
 
-async function loadAssignableRoleFlags(workspaceId: string): Promise<Map<WorkspaceRole, boolean>> {
+async function loadAssignableRoleFlags(
+  workspaceId: string,
+  code: 'ASSIGNABLE_USER' | 'CREATE_ACTIVITIES' = 'ASSIGNABLE_USER',
+): Promise<Map<WorkspaceRole, boolean>> {
   const defaults: Record<WorkspaceRole, boolean> = {
     GUEST: false,
     MEMBER: true,
@@ -245,7 +248,7 @@ async function loadAssignableRoleFlags(workspaceId: string): Promise<Map<Workspa
   };
 
   const perm = await prisma.permission.findUnique({
-    where: { code: 'ASSIGNABLE_USER' },
+    where: { code },
     select: { id: true },
   });
   if (!perm) {
@@ -275,6 +278,16 @@ router.get('/:id/members/assignable', async (req: any, res) => {
     const workspaceId = req.params.id;
     const userId = req.user.userId as string;
     const globalRole = req.user.globalRole as string | undefined;
+    const permissionRaw = typeof req.query.permission === 'string' ? req.query.permission.trim() : '';
+    const permissionCode =
+      permissionRaw === '' || permissionRaw === 'ASSIGNABLE_USER'
+        ? 'ASSIGNABLE_USER'
+        : permissionRaw === 'CREATE_ACTIVITIES'
+          ? 'CREATE_ACTIVITIES'
+          : null;
+    if (!permissionCode) {
+      return res.status(400).json({ success: false, message: 'Unsupported permission' });
+    }
 
     await assertWorkspaceReadable(userId, globalRole, workspaceId);
 
@@ -299,7 +312,7 @@ router.get('/:id/members/assignable', async (req: any, res) => {
       return res.status(404).json({ success: false, message: 'Workspace not found' });
     }
 
-    const roleFlags = await loadAssignableRoleFlags(workspaceId);
+    const roleFlags = await loadAssignableRoleFlags(workspaceId, permissionCode);
     const users: Array<{
       id: string;
       email: string;

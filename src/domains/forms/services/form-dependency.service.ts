@@ -1,5 +1,7 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type GlobalRole } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { can } from '../../../platform/authz/workspace-authz.service.js';
+import type { PermissionKey } from '../../../platform/authz/workspace-authz.types.js';
 
 const ALLOWED_TYPES = new Set([
   'TEXT',
@@ -34,7 +36,9 @@ export async function screenFieldIds(workspaceId: string, activityTypeId: string
 type FormForCheck = {
   workspaceId: string;
   activityTypeId: string;
+  access?: 'INTERNAL' | 'PUBLIC';
   defaultCreatorUserId: string | null;
+  defaultAssigneeUserId?: string | null;
   fields: Array<{
     fieldId: string;
     required: boolean;
@@ -43,7 +47,49 @@ type FormForCheck = {
   }>;
 };
 
-export async function assertFormDependencies(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
+async function assertEligibleUser(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  userId: string,
+  permission: PermissionKey,
+  message: string,
+): Promise<void> {
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { lifecycleStatus: true, isAccountEnabled: true, globalRole: true },
+  });
+  const membership = await tx.workspaceMembership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: { id: true },
+  });
+  const workspace = await tx.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { ownerUserId: true },
+  });
+  const isMember = Boolean(membership) || workspace?.ownerUserId === userId;
+  if (!user || user.lifecycleStatus !== 'ACTIVE' || !user.isAccountEnabled || !isMember) {
+    throw new FormDependencyError(message);
+  }
+  const allowed = await can(userId, user.globalRole as GlobalRole, workspaceId, permission);
+  if (!allowed) throw new FormDependencyError(message);
+}
+
+/** Soft eligibility for submit-time assignee (does not throw). */
+export async function isEligibleForPermission(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  userId: string,
+  permission: PermissionKey,
+): Promise<boolean> {
+  try {
+    await assertEligibleUser(tx, workspaceId, userId, permission, 'ineligible');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function assertFieldDependencies(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
   const onScreen = await screenFieldIds(form.workspaceId, form.activityTypeId);
   for (const row of form.fields) {
     if (row.field.key === 'SUMMARY') continue;
@@ -58,24 +104,61 @@ export async function assertFormDependencies(tx: Prisma.TransactionClient, form:
       throw new FormDependencyError(`Required select ${row.field.key} has no options`);
     }
   }
+}
 
-  if (!form.defaultCreatorUserId) {
-    throw new FormDependencyError('Default creator is missing');
+async function assertReporterForPublish(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
+  const access = form.access ?? 'INTERNAL';
+  if (access === 'PUBLIC' && !form.defaultCreatorUserId) {
+    throw new FormDependencyError('Default reporter is required for a public form');
   }
-  const creator = await tx.user.findUnique({
-    where: { id: form.defaultCreatorUserId },
-    select: { lifecycleStatus: true, isAccountEnabled: true },
-  });
-  const membership = await tx.workspaceMembership.findUnique({
-    where: { workspaceId_userId: { workspaceId: form.workspaceId, userId: form.defaultCreatorUserId } },
-    select: { id: true },
-  });
-  const workspace = await tx.workspace.findUnique({
-    where: { id: form.workspaceId },
-    select: { ownerUserId: true },
-  });
-  const isMember = Boolean(membership) || workspace?.ownerUserId === form.defaultCreatorUserId;
-  if (!creator || creator.lifecycleStatus !== 'ACTIVE' || !creator.isAccountEnabled || !isMember) {
-    throw new FormDependencyError('Default creator is not an active workspace member');
+  if (!form.defaultCreatorUserId) return;
+  await assertEligibleUser(
+    tx,
+    form.workspaceId,
+    form.defaultCreatorUserId,
+    'CREATE_ACTIVITIES',
+    'Default reporter is not an active workspace member who can create activities',
+  );
+}
+
+async function assertAssigneeForPublish(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
+  if (!form.defaultAssigneeUserId) return;
+  await assertEligibleUser(
+    tx,
+    form.workspaceId,
+    form.defaultAssigneeUserId,
+    'ASSIGNABLE_USER',
+    "Default assignee can't be assigned activities in this workspace",
+  );
+}
+
+/** Full publish-time checks (reporter + assignee). */
+export async function assertFormDependencies(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
+  await assertFieldDependencies(tx, form);
+  await assertReporterForPublish(tx, form);
+  await assertAssigneeForPublish(tx, form);
+}
+
+/**
+ * Submit-time checks: fields + public reporter eligibility.
+ * Skips assignee and internal-reporter-required so stale values never disable the form.
+ */
+export async function assertFormDependenciesForSubmit(tx: Prisma.TransactionClient, form: FormForCheck): Promise<void> {
+  await assertFieldDependencies(tx, form);
+  const access = form.access ?? 'INTERNAL';
+  if (access === 'PUBLIC') {
+    if (!form.defaultCreatorUserId) {
+      throw new FormDependencyError('Default reporter is required for a public form');
+    }
+    await assertEligibleUser(
+      tx,
+      form.workspaceId,
+      form.defaultCreatorUserId,
+      'CREATE_ACTIVITIES',
+      'Default reporter is not an active workspace member who can create activities',
+    );
+  } else if (form.defaultCreatorUserId) {
+    // Optional internal reporter: only validate if set (stale → FormDependencyError disables form on public path only).
+    // For internal, stale reporter is handled in submit resolution; skip hard fail here.
   }
 }

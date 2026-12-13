@@ -7,6 +7,7 @@ import { findValidPreview } from '../services/form-preview.service.js';
 import { isPubliclySubmittable } from '../services/form-publish.service.js';
 import { recordFormAttempt, FormRateLimitError } from '../services/form-rate-limit.service.js';
 import { formLogoIds, readFormLogo } from '../services/form-logo.service.js';
+import { DEFAULT_UNAVAILABLE } from '../services/form-message-defaults.js';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/:code', optionalAuth, async (req: any, res) => {
     return res.status(form.status === 'DISABLED' || form.status === 'DRAFT' ? 200 : 404).json({
       code: form.code,
       unavailable: true,
-      message: form.unavailableMessage || 'This form is unavailable',
+      message: form.unavailableMessage || DEFAULT_UNAVAILABLE,
     });
   }
   if (form.access === 'INTERNAL' && !req.user) {
@@ -68,6 +69,7 @@ router.get('/:code', optionalAuth, async (req: any, res) => {
           }
         : null,
     successMessage: form.successMessage,
+    errorMessage: form.errorMessage,
     viewerEmail: req.user?.email ?? null,
     fields: form.fields.map((row) => ({
       fieldId: row.fieldId,
