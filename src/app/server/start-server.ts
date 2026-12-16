@@ -11,7 +11,7 @@ import { createAdminFromEnv } from '../../admin-recovery.js';
 import { getWikiMaxUploadBytes } from '../../domains/wiki/services/wiki-attachment.service.js';
 import { pdfGeneratorService } from '../../domains/wiki/services/pdf-generator.service.js';
 import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-env-to-instance.js';
-import { ensureInstallBootstrapToken } from '../../platform/setup/install-bootstrap-token-store.js';
+import { ensureInstallBootstrapToken, hostedSetup } from '../../platform/setup/install-bootstrap-token-store.js';
 import { initJwtSecret, WeakJwtSecretError } from '../../platform/auth/jwt-secret.js';
 import { envNogy } from '../../platform/env/nogy-env.js';
 
@@ -73,13 +73,13 @@ async function runStartupInitialization(): Promise<void> {
     );
     markInstanceInitializedOnDisk();
     await bootstrapWarmInstance();
-    await createAdminFromEnv();
+    if (!hostedSetup()) await createAdminFromEnv();
     await applySmtpEnvToInstanceIfEmpty();
     console.log('[setup] Instance initialized — warm bootstrap complete');
     return;
   }
 
-  const envAdmin = readEnvAdmin();
+  const envAdmin = hostedSetup() ? null : readEnvAdmin();
   if (envAdmin) {
     console.log('[setup] Running automated setup from environment variables...');
     await bootstrapColdInstance(envAdmin);

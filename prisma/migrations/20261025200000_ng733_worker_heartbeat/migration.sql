@@ -1,5 +1,7 @@
 -- NG-733-P4: persistent worker heartbeats. Nullable of secrets and job bodies.
-CREATE TABLE "WorkerHeartbeat" (
+-- No GRANT to nogira_worker — workers use the application tenant role (NGB-122).
+
+CREATE TABLE IF NOT EXISTS "WorkerHeartbeat" (
     "instanceId" TEXT NOT NULL,
     "modes" TEXT NOT NULL,
     "version" TEXT NOT NULL DEFAULT '',
@@ -10,6 +12,4 @@ CREATE TABLE "WorkerHeartbeat" (
     CONSTRAINT "WorkerHeartbeat_pkey" PRIMARY KEY ("instanceId")
 );
 
-CREATE INDEX "WorkerHeartbeat_lastHeartbeatAt_idx" ON "WorkerHeartbeat"("lastHeartbeatAt");
-
-GRANT SELECT, INSERT, UPDATE ON TABLE "WorkerHeartbeat" TO nogira_worker;
+CREATE INDEX IF NOT EXISTS "WorkerHeartbeat_lastHeartbeatAt_idx" ON "WorkerHeartbeat"("lastHeartbeatAt");

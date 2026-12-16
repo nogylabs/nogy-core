@@ -274,6 +274,7 @@ export async function bootstrapColdInstance(
 export function startBootstrapColdInstanceAsync(
   admin: SetupAdminInput,
   client: PrismaClient = prisma,
+  onDone?: () => void,
 ): { started: boolean; alreadyRunning: boolean } {
   if (bootstrapRunning || bootstrapPromise) {
     return { started: false, alreadyRunning: true };
@@ -284,6 +285,7 @@ export function startBootstrapColdInstanceAsync(
     })
     .finally(() => {
       bootstrapPromise = null;
+      onDone?.();
     });
   return { started: true, alreadyRunning: false };
 }
