@@ -17,7 +17,7 @@ import {
 } from '../../../platform/setup/setup-status.service.js';
 import { getSetupStatusLite } from '../../../platform/setup/setup-status-lite.js';
 import { SETUP_BOOTSTRAP_PHASE_LABELS } from '../../../platform/setup/setup-lifecycle.js';
-import { verifyInstallBootstrapToken } from '../../../platform/setup/install-bootstrap-token-store.js';
+import { hostedSetup, lockSetup, redeemSetupCode } from '../../../platform/setup/install-bootstrap-token-store.js';
 import {
   createSetupSession,
   isValidSetupSession,
@@ -105,7 +105,8 @@ router.post('/authorize', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Instance is already initialized' });
     }
 
-    const ok = await verifyInstallBootstrapToken(token);
+    if (hostedSetup() && status.state !== 'ADMIN_REQUIRED') return res.sendStatus(409);
+    const ok = await redeemSetupCode(token);
     if (!ok) {
       return res.status(401).json({
         success: false,
@@ -113,7 +114,7 @@ router.post('/authorize', async (req, res) => {
       });
     }
 
-    const session = createSetupSession();
+    const session = createSetupSession(ok);
     return res.json({
       success: true,
       sessionId: session.sessionId,
@@ -126,6 +127,11 @@ router.post('/authorize', async (req, res) => {
       message: e instanceof Error ? e.message : 'Authorization failed',
     });
   }
+});
+
+router.use(['/database', '/test-database'], (_req, res, next) => {
+  if (hostedSetup()) { res.sendStatus(403); return; }
+  next();
 });
 
 router.post('/test-database', async (req, res) => {
@@ -252,7 +258,12 @@ router.post('/bootstrap', async (req, res) => {
 
 router.post('/admin', async (req, res) => {
   if (!requireSetupSession(req, res)) return;
+  let release: (() => void) | undefined;
+  if (hostedSetup()) {
+    try { release = lockSetup(); } catch { return res.sendStatus(409); }
+  }
   try {
+    if (!requireSetupSession(req, res)) return;
     const { email, password, fullName } = req.body as {
       email?: string;
       password?: string;
@@ -305,11 +316,13 @@ router.post('/admin', async (req, res) => {
     }
     await runPrismaMigrateDeployWithRetry(databaseUrl);
 
+    if (!requireSetupSession(req, res)) return;
     const { started, alreadyRunning } = startBootstrapColdInstanceAsync({
       email: emailNormalized,
       password,
       fullName: fullName.trim(),
-    });
+    }, undefined, release);
+    if (started) release = undefined;
 
     // Let the background task set BOOTSTRAPPING before first poll
     await new Promise((r) => setTimeout(r, 50));
@@ -327,7 +340,7 @@ router.post('/admin', async (req, res) => {
       success: false,
       message: e instanceof Error ? e.message : 'Failed to create administrator',
     });
-  }
+  } finally { release?.(); }
 });
 
 export default router;

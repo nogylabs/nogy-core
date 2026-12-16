@@ -8,6 +8,8 @@ const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const FILE_NAME = 'install-bootstrap.json';
 
 export type InstallBootstrapFile = {
+  generation?: string;
+  consumed?: boolean;
   tokenHash: string;
   expiresAt: string;
   createdAt: string;
@@ -36,7 +38,41 @@ function readFile(): InstallBootstrapFile | null {
 }
 
 function writeFile(data: InstallBootstrapFile): void {
-  fs.writeFileSync(tokenFilePath(), JSON.stringify(data, null, 2), { mode: 0o600 });
+  const tmp = tokenFilePath() + '.' + randomBytes(12).toString('hex');
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+  fs.renameSync(tmp, tokenFilePath());
+}
+
+export function hostedSetup() {
+  return Boolean(process.env.NOGY_TENANT) ||
+    !['', 'false', '0'].includes((process.env.NOGY_HOSTED ?? '').trim().toLowerCase()) ||
+    process.env.NOGY_INSTALL_TOKEN_LOG?.trim().toLowerCase() === 'never';
+}
+
+// Shared by the operator process and the single Core replica on the same volume.
+// A crash leaves a visible interlock. Never steal it while bootstrap might be active.
+export function lockSetup(): () => void {
+  const dir = path.join(ensureConfigDir(), '.setup-lock');
+  fs.mkdirSync(dir, { mode: 0o700 });
+  return () => fs.rmdirSync(dir);
+}
+
+export function setupGeneration(): string | undefined {
+  const row = readFile();
+  if (fs.existsSync(path.join(ensureConfigDir(), 'instance-initialized.json'))) return;
+  if (row?.consumed && !isInstallBootstrapTokenExpired(row)) return row.generation;
+}
+
+export async function redeemSetupCode(token: string): Promise<string | null> {
+  if (!hostedSetup()) return (await verifyInstallBootstrapToken(token)) ? 'compose' : null;
+  let unlock;
+  try { unlock = lockSetup(); } catch { return null; }
+  try {
+    const row = readFile();
+    if (!row?.generation || row.consumed || !(await verifyInstallBootstrapToken(token))) return null;
+    writeFile({ ...row, consumed: true, tokenHash: '' });
+    return row.generation;
+  } finally { unlock(); }
 }
 
 function mintPlaintext(): string {
@@ -63,7 +99,7 @@ function logTokenBlock(token: string, expiresAt: Date): void {
 }
 
 export function isInstallBootstrapTokenExpired(file: InstallBootstrapFile, now = new Date()): boolean {
-  return new Date(file.expiresAt).getTime() <= now.getTime();
+  return !(new Date(file.expiresAt).getTime() > now.getTime());
 }
 
 /** Mint a new token, persist hash, print plaintext once. */
@@ -80,11 +116,12 @@ export async function mintInstallBootstrapToken(options?: { force?: boolean }): 
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + TOKEN_TTL_MS);
   writeFile({
+    generation: randomBytes(24).toString('hex'),
     tokenHash: await hashToken(token),
     expiresAt: expiresAt.toISOString(),
     createdAt: createdAt.toISOString(),
   });
-  logTokenBlock(token, expiresAt);
+  if (!hostedSetup()) logTokenBlock(token, expiresAt);
   return { token, expiresAt };
 }
 
@@ -93,6 +130,7 @@ export async function mintInstallBootstrapToken(options?: { force?: boolean }): 
  * Does not remint on restart when unexpired; does not re-print plaintext.
  */
 export async function ensureInstallBootstrapToken(): Promise<void> {
+  if (hostedSetup()) return;
   const existing = readFile();
   if (existing && !isInstallBootstrapTokenExpired(existing)) {
     console.log(
@@ -107,7 +145,7 @@ export async function ensureInstallBootstrapToken(): Promise<void> {
 
 export async function verifyInstallBootstrapToken(token: string): Promise<boolean> {
   const existing = readFile();
-  if (!existing) return false;
+  if (!existing || existing.consumed) return false;
   if (isInstallBootstrapTokenExpired(existing)) return false;
   try {
     return await argon2.verify(existing.tokenHash, token.trim());
