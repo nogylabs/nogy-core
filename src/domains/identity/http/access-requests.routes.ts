@@ -1,3 +1,4 @@
+import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { findUserByEmail } from '../user-email-lookup.js';
@@ -251,7 +252,7 @@ router.patch('/admin/:id', authenticateToken, requireSystemAdmin, async (req, re
         });
 
         // Send activation email if SMTP is enabled
-        if (instanceSettings?.smtpEnabled) {
+        if (smtpDeliveryEnabled(instanceSettings?.smtpEnabled)) {
           const { sendActivationEmail } = await import('../../../platform/email/email.service.js');
           await sendActivationEmail(request.email, token, tokenTTLHours);
         }

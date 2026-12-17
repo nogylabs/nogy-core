@@ -1,9 +1,15 @@
+import { isManagedSmtp } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { disableSelfRegistration } from '../registration-smtp-guard.js';
 
 const router = Router();
+
+router.use((_req, res, next) => {
+  if (isManagedSmtp()) return res.status(403).json({ success: false, message: 'Email delivery is managed by your host.' });
+  next();
+});
 
 /** PATCH /api/system/settings/smtp/enabled — flip `smtpEnabled` without wiping host/credentials (NG-097). */
 router.patch('/enabled', authenticateToken, requireSystemAdmin, async (req, res) => {

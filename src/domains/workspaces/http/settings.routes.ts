@@ -1,8 +1,14 @@
+import { isManagedSmtp, managedSmtp } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 
 const router = Router();
+
+router.use('/smtp', (_req, res, next) => {
+  if (isManagedSmtp()) return res.status(403).json({ success: false, message: 'Email delivery is managed by your host.' });
+  next();
+});
 
 // Get instance settings (System Admin only)
 router.get('/', authenticateToken, requireSystemAdmin, async (req, res) => {
@@ -32,6 +38,12 @@ router.get('/', authenticateToken, requireSystemAdmin, async (req, res) => {
       },
     });
     
+    if (isManagedSmtp()) {
+      const managed = managedSmtp();
+      return res.json({ ...settings, smtpManaged: true, smtpEnabled: Boolean(managed),
+        smtpHost: null, smtpPort: null, smtpUsername: null, smtpSecure: null,
+        fromEmail: managed?.fromEmail ?? null, fromName: managed?.fromName ?? null, replyToEmail: null });
+    }
     res.json(settings || {});
   } catch (error) {
     console.error('Get settings error:', error);

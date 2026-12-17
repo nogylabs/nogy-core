@@ -1,3 +1,4 @@
+import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -404,7 +405,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
       });
 
       // Send activation email if sendEmail is requested AND SMTP is enabled
-      if (sendEmail && settings?.smtpEnabled) {
+      if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
         console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
         console.log(`[EMAIL] Sending activation email to ${email}...`);
         
@@ -415,7 +416,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
         } else {
           console.warn(`[EMAIL] Failed to send activation email to ${email} - token is still valid for ${tokenTTLHours}h`);
         }
-      } else if (sendEmail && !settings?.smtpEnabled) {
+      } else if (sendEmail && !smtpDeliveryEnabled(settings?.smtpEnabled)) {
         console.warn(`[EMAIL] Email invitation requested but SMTP is not enabled for ${email}`);
         const frontendUrl = process.env.FRONTEND_URL;
         if (frontendUrl) {
@@ -437,7 +438,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
 
     // Determine response message based on whether email was sent
     let responseMessage = 'User created successfully';
-    if (sendEmail && settings?.smtpEnabled) {
+    if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
       responseMessage = emailSent 
         ? 'User created successfully. Activation email sent.'
         : 'User created successfully, but activation email failed to send. Token is still valid.';
@@ -606,14 +607,14 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
         select: { passwordTokenTTLHours: true, smtpEnabled: true },
       });
 
-      if (!settings?.smtpEnabled) {
+      if (!smtpDeliveryEnabled(settings?.smtpEnabled)) {
         return res.status(400).json({
           success: false,
           message: 'SMTP is not configured. Use "Set password now" instead.',
         });
       }
 
-      const tokenTTLHours = settings.passwordTokenTTLHours || 48;
+      const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
       const resetToken =
         Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
       const expiresAt = new Date();

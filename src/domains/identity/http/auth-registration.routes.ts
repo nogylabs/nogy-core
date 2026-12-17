@@ -1,3 +1,4 @@
+import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { signSessionToken } from '../../../platform/auth/jwt-secret.js';
@@ -137,7 +138,7 @@ router.post('/register', async (req, res) => {
 
     // Send activation email if SMTP is enabled
     let emailSent = false;
-    if (emailSettings?.smtpEnabled) {
+    if (smtpDeliveryEnabled(emailSettings?.smtpEnabled)) {
       const { sendActivationEmail } = await import('../../../platform/email/email.service.js');
       emailSent = await sendActivationEmail(email, activationToken, tokenTTLHours);
       if (emailSent) {
@@ -278,8 +279,8 @@ router.post('/activate', async (req, res) => {
         select: { smtpEnabled: true, notificationPolicy: true },
       });
       if (
-        postActivateSettings?.smtpEnabled &&
-        isSystemNotificationEmailEnabled(postActivateSettings.notificationPolicy, 'USER_ACTIVATED')
+        smtpDeliveryEnabled(postActivateSettings?.smtpEnabled) &&
+        isSystemNotificationEmailEnabled(postActivateSettings?.notificationPolicy, 'USER_ACTIVATED')
       ) {
         if (user.email) {
           await sendUserActivatedEmail(user.email, user.fullName || user.email);
@@ -377,7 +378,7 @@ router.post('/forgot-password', async (req, res) => {
       },
     });
 
-    if (!instanceSettings?.smtpEnabled) {
+    if (!smtpDeliveryEnabled(instanceSettings?.smtpEnabled)) {
       console.log(`[AUTH] Password reset requested but SMTP not enabled for: ${normalizedEmail}`);
       return res.status(503).json({
         success: false,
@@ -385,7 +386,7 @@ router.post('/forgot-password', async (req, res) => {
       });
     }
 
-    const tokenTTLHours = instanceSettings.passwordTokenTTLHours || 48;
+    const tokenTTLHours = instanceSettings?.passwordTokenTTLHours || 48;
     const resetToken = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
