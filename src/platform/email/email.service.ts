@@ -13,7 +13,7 @@ import { composePasswordResetEmail } from './templates/password-reset.js';
 import { composeSmtpTestEmail } from './templates/smtp-test.js';
 import type { EmailTemplateResult } from './templates/email-template.types.js';
 import { composeUserActivatedEmail } from './templates/user-activated.js';
-import { smtpConfigFromEnv, type SmtpEnvConfig } from './smtp-env.js';
+import { isManagedSmtp, managedSmtp, transportSecurity, smtpConfigFromEnv, type SmtpEnvConfig } from './smtp-env.js';
 
 export type { EmailTemplateResult } from './templates/email-template.types.js';
 
@@ -53,10 +53,14 @@ const INSTANCE_SMTP_SELECT = {
 export type EffectiveSmtp = SmtpEnvConfig & { source: 'instance' | 'env' };
 
 /**
- * Parksphere order: a complete enabled InstanceSettings row wins.
+ * A hosted managed sender is authoritative. For other installations an enabled complete row wins.
  * Otherwise a complete NOGY_SMTP_* / SMTP_PASS Docker block is used.
  */
 export async function resolveEffectiveSmtp(): Promise<EffectiveSmtp | null> {
+  if (isManagedSmtp()) {
+    const config = managedSmtp();
+    return config ? { ...config, source: 'env' } : null;
+  }
   const settings = await prisma.instanceSettings.findUnique({
     where: { id: 'INSTANCE' },
     select: INSTANCE_SMTP_SELECT,
@@ -102,6 +106,7 @@ function createTransport(smtp: EffectiveSmtp) {
     host: smtp.host,
     port: smtp.port,
     secure: smtp.secure,
+    ...transportSecurity(),
     auth: {
       user: smtp.username,
       pass: smtp.password,

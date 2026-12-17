@@ -1,3 +1,4 @@
+import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -122,7 +123,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
       });
 
       // Send activation email if sendEmail is requested AND SMTP is enabled
-      if (sendEmail && settings?.smtpEnabled) {
+      if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
         console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
         console.log(`[EMAIL] Sending activation email to ${email}...`);
         
@@ -133,7 +134,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         } else {
           console.warn(`[EMAIL] Failed to send activation email to ${email} - token is still valid for ${tokenTTLHours}h`);
         }
-      } else if (sendEmail && !settings?.smtpEnabled) {
+      } else if (sendEmail && !smtpDeliveryEnabled(settings?.smtpEnabled)) {
         console.warn(`[EMAIL] Email invitation requested but SMTP is not enabled for ${email}`);
         const frontendUrl = process.env.FRONTEND_URL;
         if (frontendUrl) {
@@ -155,7 +156,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
 
     // Determine response message based on whether email was sent
     let responseMessage = 'User created successfully';
-    if (sendEmail && settings?.smtpEnabled) {
+    if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
       responseMessage = emailSent 
         ? 'User created successfully. Activation email sent.'
         : 'User created successfully, but activation email failed to send. Token is still valid.';

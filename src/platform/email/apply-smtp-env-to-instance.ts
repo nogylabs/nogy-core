@@ -1,5 +1,5 @@
 import prisma from '../persistence/prisma.js';
-import { instanceSmtpCredentialsEmpty, smtpConfigFromEnv } from './smtp-env.js';
+import { isManagedSmtp, instanceSmtpCredentialsEmpty, smtpConfigFromEnv } from './smtp-env.js';
 
 export type SmtpEnvApplyResult = 'applied' | 'skipped-saved' | 'skipped-env' | 'skipped-no-row';
 
@@ -8,6 +8,7 @@ export type SmtpEnvApplyResult = 'applied' | 'skipped-saved' | 'skipped-env' | '
  * when stored host, username, and password are all blank, and turn delivery on.
  */
 export async function applySmtpEnvToInstanceIfEmpty(): Promise<SmtpEnvApplyResult> {
+  if (isManagedSmtp()) return 'skipped-env';
   const row = await prisma.instanceSettings.findUnique({
     where: { id: 'INSTANCE' },
     select: {
