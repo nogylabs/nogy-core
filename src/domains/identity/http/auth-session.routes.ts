@@ -100,6 +100,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
+    if(userWithDirs.globalRole==='CUSTOMER')return res.status(403).json({success:false,message:'Use your customer portal link to sign in.'});
     const authGate = assertUserMayAuthenticate(userWithDirs.lifecycleStatus);
     if (!authGate.ok) {
       return res.status(401).json({ success: false, message: authGate.message });

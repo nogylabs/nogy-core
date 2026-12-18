@@ -20,7 +20,7 @@ describe('canAdminManageUser (NGDEV-469 / NGDEV-461-P8)', () => {
     assert.equal(canAdminManageUser({ actorRole: 'ADMIN', targetRole: 'ADMIN', isSelf: true, change: { profile: true } }).ok, true);
   });
   it('ADMIN fully manages other USER and ADMIN accounts', () => {
-    for (const targetRole of ['USER', 'ADMIN']) {
+    for (const targetRole of ['USER', 'ADMIN', 'CUSTOMER']) {
       for (const change of [{ password: true }, { email: true }, { globalRole: true }, { lifecycle: true }, { anonymize: true }, { profile: true }]) {
         assert.equal(canAdminManageUser({ actorRole: 'ADMIN', targetRole, isSelf: false, change }).ok, true, `${targetRole} ${JSON.stringify(change)}`);
       }
@@ -33,8 +33,8 @@ describe('canAdminManageUser (NGDEV-469 / NGDEV-461-P8)', () => {
 
 describe('adminCreatableRoles', () => {
   it('ADMIN never gets SYSTEM_ADMIN', () => {
-    assert.deepEqual(adminCreatableRoles('SYSTEM_ADMIN'), ['USER', 'ADMIN', 'SYSTEM_ADMIN']);
-    assert.deepEqual(adminCreatableRoles('ADMIN'), ['USER', 'ADMIN']);
+    assert.deepEqual(adminCreatableRoles('SYSTEM_ADMIN'), ['USER', 'ADMIN', 'SYSTEM_ADMIN', 'CUSTOMER']);
+    assert.deepEqual(adminCreatableRoles('ADMIN'), ['USER', 'ADMIN', 'CUSTOMER']);
     assert.deepEqual(adminCreatableRoles('USER'), []);
   });
 });
@@ -45,7 +45,7 @@ describe('adminUserAllowedActions (NGDEV-461-P7/P8)', () => {
     assert.equal(a.edit, true);
     assert.equal(a.setPassword, true);
     assert.equal(a.changeOrigin, true);
-    assert.deepEqual(a.assignableRoles, ['USER', 'ADMIN', 'SYSTEM_ADMIN']);
+    assert.deepEqual(a.assignableRoles, ['USER', 'ADMIN', 'SYSTEM_ADMIN', 'CUSTOMER']);
     assert.equal(a.archive, true);
     assert.equal(a.anonymize, true);
   });
@@ -87,14 +87,14 @@ describe('adminUserAllowedActions (NGDEV-461-P7/P8)', () => {
   });
 
   it('ADMIN → USER / ADMIN: full management, no origin change', () => {
-    for (const targetRole of ['USER', 'ADMIN']) {
+    for (const targetRole of ['USER', 'ADMIN', 'CUSTOMER']) {
       const a = adminUserAllowedActions({ actorRole: 'ADMIN', targetRole, isSelf: false, targetLifecycle: 'ACTIVE' });
       assert.equal(a.editFullName, true);
       assert.equal(a.editEmail, true);
       assert.equal(a.setPassword, true);
       assert.equal(a.sendPasswordReset, true);
       assert.equal(a.changeOrigin, false);
-      assert.deepEqual(a.assignableRoles, ['USER', 'ADMIN']);
+      assert.deepEqual(a.assignableRoles, ['USER', 'ADMIN', 'CUSTOMER']);
       assert.equal(a.archive, true);
       assert.equal(a.anonymize, true);
       assert.equal(a.lockedReason, null);

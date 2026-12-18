@@ -82,7 +82,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         timezone: defaultTimezone,
         password: hashedPassword,
         emailVerified: password ? true : false,
-        globalRole: (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : 'USER') as any,
+        globalRole: (globalRole === 'CUSTOMER' ? 'CUSTOMER' : globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : 'USER') as any,
         origin: 'ADMIN_CREATED',
         lifecycleStatus: 'ACTIVE',
       },
@@ -190,7 +190,7 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
     const updateData: any = {};
     
     if (email) updateData.email = email;
-    if (globalRole) updateData.globalRole = (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : 'USER') as any;
+    if (globalRole) updateData.globalRole = (globalRole === 'CUSTOMER' ? 'CUSTOMER' : globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : 'USER') as any;
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
 
     const user = await prisma.user.update({

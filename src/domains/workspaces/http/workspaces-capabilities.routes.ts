@@ -8,6 +8,7 @@ import {
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getArchiveCounts } from '../services/archive-list.service.js';
+import { canManagePortalsFromFacts } from '../../portals/core/portal-capabilities.js';
 
 const router = Router();
 
@@ -30,16 +31,22 @@ router.get('/:id/capabilities', async (req: any, res) => {
 
     const gate = await prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { lifecycleStatus: true },
+      select: { lifecycleStatus: true, ownerUserId: true,type:true },
     });
     const archived = gate?.lifecycleStatus === 'ARCHIVED';
     const archiveCounts = await getArchiveCounts(workspaceId);
 
     if (isSystemAdmin(globalRole) || isAdmin(globalRole)) {
       return res.json({
-        lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
+        workspaceType:gate?.type, lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
         canAccessWorkspaceSettings: true,
         canConfigureWorkspace: !archived,
+        canManagePortals: canManagePortalsFromFacts({
+          lifecycleStatus: gate?.lifecycleStatus,
+          isOwner: gate?.ownerUserId === userId,
+          isManagerWithConfigure: false,
+          isSystemOrAdmin: true,
+        }),
         canManageBoards: !archived,
         canViewWiki: true,
         canEditWiki: !archived,
@@ -145,10 +152,18 @@ router.get('/:id/capabilities', async (req: any, res) => {
         isAdmin(globalRole) ||
         isSystemAdmin(globalRole));
 
+    const canManagePortals = canManagePortalsFromFacts({
+      lifecycleStatus: gate?.lifecycleStatus,
+      isOwner: gate?.ownerUserId === userId || effective === 'WORKSPACE_OWNER',
+      isManagerWithConfigure: effective === 'WORKSPACE_MANAGER' && canConfigureWorkspace,
+      isSystemOrAdmin: false,
+    });
+
     return res.json({
-      lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
+      workspaceType:gate?.type, lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
       canAccessWorkspaceSettings,
       canConfigureWorkspace,
+      canManagePortals,
       canManageBoards,
       canViewWiki,
       canEditWiki,

@@ -25,7 +25,7 @@ export async function emitPlatformActivityCreated(
 
 export async function emitPlatformActivityCompleted(
   tx: Prisma.TransactionClient,
-  input: ActivityCtx,
+  input: Omit<ActivityCtx,'actorUserId'> & {actorUserId:string|null},
 ) {
   return publishPlatformEvent(tx, {
     eventType: PLATFORM_EVENT_TYPES.ACTIVITY_COMPLETED,

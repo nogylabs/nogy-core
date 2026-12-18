@@ -65,9 +65,9 @@ export type WorkspaceInsightsV1 = {
   excludedActivitiesCount: number;
   dataQualityWarnings: string[];
   attention: {
-    blocked: { count: number; examples: { key: string; summary: string; dwellLabel: string }[] };
-    aging: { count: number; examples: { key: string; summary: string; dwellLabel: string }[] };
-    highPriorityAtRisk: { count: number; examples: { key: string; summary: string; dwellLabel: string }[] };
+    blocked: { count: number; examples: { id: string; key: string; summary: string; dwellLabel: string }[] };
+    aging: { count: number; examples: { id: string; key: string; summary: string; dwellLabel: string }[] };
+    highPriorityAtRisk: { count: number; examples: { id: string; key: string; summary: string; dwellLabel: string }[] };
   };
   deliveryHealth: {
     windowDays: number;
@@ -76,6 +76,7 @@ export type WorkspaceInsightsV1 = {
     medianLeadTime: { value: number | null; unit: 'hours' | 'days'; label: string };
   };
   agingActivities: {
+    id: string;
     key: string;
     summary: string;
     statusName: string;
@@ -93,7 +94,7 @@ export type WorkspaceInsightsV1 = {
     medianDwellLabel: string;
     activityCount: number;
   }[];
-  highPriorityActivities: { key: string; summary: string; statusName: string; category: string; blocked: boolean }[];
+  highPriorityActivities: { id: string; key: string; summary: string; statusName: string; category: string; blocked: boolean }[];
   completionTrend: { day: string; completed: number }[];
 };
 
@@ -204,6 +205,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     return db - da;
   });
   const blockedExamples = blockedSorted.slice(0, 3).map((a) => ({
+    id: a.id,
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -217,6 +219,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     (a, b) => (dwellByActivity.get(b.id)?.dwellMs ?? 0) - (dwellByActivity.get(a.id)?.dwellMs ?? 0)
   );
   const agingExamples = agingSorted.slice(0, 3).map((a) => ({
+    id: a.id,
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -240,6 +243,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     return a.updatedAt.getTime() - b.updatedAt.getTime();
   });
   const b3Examples = b3Sorted.slice(0, 3).map((a) => ({
+    id: a.id,
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -290,6 +294,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     .sort((a, b) => (dwellByActivity.get(b.id)?.dwellMs ?? 0) - (dwellByActivity.get(a.id)?.dwellMs ?? 0))
     .slice(0, 5)
     .map((a) => ({
+      id: a.id,
       key: a.key,
       summary: a.summary,
       statusName: a.currentStatus.name,
@@ -343,6 +348,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     })
     .slice(0, 5)
     .map((a) => ({
+      id: a.id,
       key: a.key,
       summary: a.summary,
       statusName: a.currentStatus.name,

@@ -1,6 +1,7 @@
-import prisma from '../../../platform/persistence/prisma.js';
+import type { Prisma } from '@prisma/client';
 
 export async function cloneScreens(
+  prisma: Prisma.TransactionClient,
   sourceScreenSchemeName: string,
   workspaceKey: string
 ): Promise<Map<string, string>> {
@@ -86,6 +87,7 @@ export async function cloneScreens(
 }
 
 export async function cloneScreenScheme(
+  prisma: Prisma.TransactionClient,
   sourceSchemeName: string,
   workspaceKey: string,
   activityTypeSchemeId: string,
@@ -120,7 +122,7 @@ export async function cloneScreenScheme(
     const newScreenId = screenMap.get(assignment.screenId);
     if (!newScreenId) {
       console.warn(`  ⚠️  Screen ${assignment.screenId} not found in cloned screens map`);
-      continue;
+      throw new Error('Incomplete workspace template mapping');
     }
 
     await prisma.screenAssignment.create({

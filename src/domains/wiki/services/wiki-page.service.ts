@@ -6,6 +6,7 @@ import {
   WikiPagePublishedSource,
 } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
 import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
 import { allocateUniquePageSlug } from '../wiki-slug.js';
@@ -316,8 +317,11 @@ export async function createWikiPage(params: {
   const sortOrder = (maxSort._max.sortOrder ?? -1) + 1;
 
   const created = await prisma.$transaction(async (tx) => {
+    const routed = await allocateRoutedIdentity(tx.wikiPage);
     const row = await tx.wikiPage.create({
       data: {
+        id: routed.id,
+        routeCode: routed.routeCode,
         wikiSpaceId: space.id,
         parentPageId,
         title,

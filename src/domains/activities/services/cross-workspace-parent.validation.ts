@@ -51,6 +51,8 @@ export const PORTFOLIO_BRIDGE_CHILD_TYPES = [
   'DEVELOPMENT',
   'CUSTOM',
   'OPS',
+  'SERVICE_DESK',
+  'DOCUMENTATION',
   'BIZ_DEV',
   'MARKETING',
 ] as const;

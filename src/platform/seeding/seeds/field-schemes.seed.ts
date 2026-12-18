@@ -29,6 +29,12 @@ const defaultFieldSchemes: FieldSchemeDefinition[] = [
     ],
   },
   {
+    name: 'DEFAULT: Documentation Field Scheme',
+    description: 'Writing, ownership and review',
+    fields: ['SUMMARY','DESCRIPTION','REPORTER','PARENT','ASSIGNEE','PRIORITY','LABELS','DUE_DATE','START_DATE','RESOLUTION']
+      .map((fieldKey,orderIndex) => ({fieldKey,orderIndex,required:['SUMMARY','REPORTER','PRIORITY'].includes(fieldKey),hidden:false})),
+  },
+  {
     name: 'DEFAULT: Software Field Scheme',
     description: 'Complete field set for software development teams',
     fields: [

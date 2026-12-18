@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import type { WhiteboardActor } from '../whiteboard-authz.js';
 import {
   WHITEBOARD_DEFAULT_PAGE_SIZE,
@@ -159,8 +160,11 @@ export async function createWhiteboard(args: {
   const description = validateDescription(args.description);
   const documentJson = args.documentJson ?? createEmptyWhiteboardDocument();
 
+  const routed = await allocateRoutedIdentity(prisma.whiteboard);
   const row = await prisma.whiteboard.create({
     data: {
+      id: routed.id,
+      routeCode: routed.routeCode,
       workspaceId: args.workspaceId,
       title,
       description,

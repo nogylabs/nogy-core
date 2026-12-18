@@ -3,6 +3,7 @@ import { buildActivityExcerpt } from '../../search/services/search-document.serv
 import { createActivityEvent } from './activity-events.service.js';
 import { emitActivityCreated } from '../../notifications/activity-notification-emitters.js';
 import { allocateNextActivityKey } from './activity-key-allocation.service.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { nowMs, recordCreateTxSpan } from './activity-create-tx-timing.js';
 import { resolveCreateDefaults } from './time-tracking/estimate-rollup.service.js';
 
@@ -83,8 +84,11 @@ export async function createActivityRecord(tx: Prisma.TransactionClient, input: 
     activityTypeId: input.activityTypeId,
   });
 
+  const routed = await allocateRoutedIdentity(tx.activity);
   const created = await tx.activity.create({
     data: {
+      id: routed.id,
+      routeCode: routed.routeCode,
       key,
       workspaceId: input.workspaceId,
       activityTypeId: input.activityTypeId,

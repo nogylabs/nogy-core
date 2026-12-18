@@ -101,3 +101,6 @@ erDiagram
     %% FK -> ACTIVITY.id
     string activityId
   }
+
+  %% Portal domain references
+  ACTIVITY_FORM ||--o{ PORTAL_REQUEST_TYPE : form

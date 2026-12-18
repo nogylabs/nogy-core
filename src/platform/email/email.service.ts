@@ -243,13 +243,13 @@ async function deliverInstanceEmailOrThrow(
   }
 }
 
-export async function sendActivationEmail(email: string, token: string, tokenTTLHours: number): Promise<boolean> {
+export async function sendActivationEmail(email: string, token: string, tokenTTLHours: number, portalUrl?:string, returnState?:string): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
   assertAtomicBranding(branding);
   const result = composeActivationEmail(
     {
-      activationUrl: `${getFrontendBaseUrl()}/activate/${token}`,
+      activationUrl: portalUrl ? `${portalUrl}/sign-in#activate.${token}${returnState?'.'+returnState:''}` : `${getFrontendBaseUrl()}/activate/${token}`,
       expiryHours: tokenTTLHours,
     },
     branding,
@@ -272,13 +272,13 @@ export async function sendUserActivatedEmail(toEmail: string, fullName: string):
   await deliverInstanceEmailOrThrow(toEmail, result, branding.attachments);
 }
 
-export async function sendPasswordResetEmail(email: string, token: string, tokenTTLHours: number): Promise<boolean> {
+export async function sendPasswordResetEmail(email: string, token: string, tokenTTLHours: number, portalUrl?:string, returnState?:string): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
   assertAtomicBranding(branding);
   const result = composePasswordResetEmail(
     {
-      resetUrl: `${getFrontendBaseUrl()}/reset-password/${token}`,
+      resetUrl: portalUrl ? `${portalUrl}/sign-in#reset-password.${token}${returnState?'.'+returnState:''}` : `${getFrontendBaseUrl()}/reset-password/${token}`,
       expiryHours: tokenTTLHours,
     },
     branding,

@@ -1,6 +1,7 @@
 erDiagram
   %% Storage: file bytes + metadata on StoredFile; domain usage on StoredFileLink (NG-062 alignment).
-  USER ||--o{ STORED_FILE : "uploaded"
+  PORTAL_CONTACT o|..o{ STORED_FILE_LINK : "avatar"
+  USER |o--o{ STORED_FILE : "uploaded"
   STORED_FILE ||--o{ STORED_FILE_LINK : "linked as"
   ACTIVITY o|..o{ STORED_FILE_LINK : "logical owner when ownerType=ACTIVITY"
   WORKSPACE o|..o{ STORED_FILE_LINK : "logical owner when ownerType=WORKSPACE"
@@ -33,3 +34,6 @@ erDiagram
   USER {}
   ACTIVITY {}
   WORKSPACE {}
+
+  %% Portal domain references
+  STORED_FILE_LINK ||--o{ PORTAL_RELEASE_ASSET : link

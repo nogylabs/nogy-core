@@ -64,6 +64,12 @@ const defaultSchemes: TypeSchemeDefinition[] = [
     ],
   },
   {
+    name: 'DEFAULT: Documentation Type Scheme',
+    description: 'Documents with sub-tasks and agent tasks',
+    maxLevels: 2,
+    hierarchy: [['SUB_TASK', 'AGENT_TASK'], ['DOCUMENT']],
+  },
+  {
     name: 'DEFAULT: Software Type Scheme',
     description: 'Three-level hierarchy for software development',
     maxLevels: 3,

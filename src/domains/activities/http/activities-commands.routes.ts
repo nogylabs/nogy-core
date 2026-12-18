@@ -1,17 +1,17 @@
 import { Router } from 'express';
 import { ActivityEventType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { authenticateToken, requireActivityPermission } from '../../../platform/auth/auth-middleware.js';
 import { assertActivitiesPermission, assertActivityPermission, assertWorkspacePermission } from '../../../platform/authz/activity-authz.js';
 import { generateJiraRank, getHighestRank, calculateRankBetween } from '../lib/rank.js';
-import { buildCompletionEvents, createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
+import { recordStatusChange } from '../services/customer-workflow.js';
+import { createActivityEvent, isDoneStatus } from '../services/activity-events.service.js';
 import { propagateParentStoryStatusFromAgentTask } from '../core/parent-status-propagation.js';
 import {
   emitActivityAssigned,
-  emitActivityCompleted,
   emitActivityCreated,
   emitActivityDeleted,
-  emitActivityStatusChange,
 } from '../../notifications/activity-notification-emitters.js';
 import { enrichActivityShallowUsers } from '../../identity/user-avatar-enrichment.service.js';
 import {
@@ -268,8 +268,11 @@ router.post('/:id/clone', authenticateToken, requireActivityPermission('VIEW_ACT
 
         const newParentId = item.srcParentId ? idMap.get(item.srcParentId) || null : null;
 
+        const routed = await allocateRoutedIdentity(tx.activity);
         const createdRow = await tx.activity.create({
           data: {
+            id: routed.id,
+            routeCode: routed.routeCode,
             key: newKey,
             workspaceId: source.workspaceId,
             activityTypeId: item.activityTypeId,
@@ -515,8 +518,11 @@ router.post('/:id/children', authenticateToken, async (req, res) => {
         parent.workspace.slug,
         parent.workspaceId,
       );
+      const routed = await allocateRoutedIdentity(tx.activity);
       const row = await tx.activity.create({
         data: {
+          id: routed.id,
+          routeCode: routed.routeCode,
           key: activityKey,
           workspaceId: parent.workspaceId,
           activityTypeId: resolvedTypeId,
@@ -1457,10 +1463,6 @@ router.patch('/:id/move-to-status', authenticateToken, requireActivityPermission
       ? activity.completedAt || new Date()
       : null;
 
-    const { syncSessionsOnStatusChange } = await import(
-      '../services/time-tracking/work-session.service.js'
-    );
-
     const updatedActivity = await prisma.$transaction(async (tx) => {
       const updated = await tx.activity.update({
         where: { id },
@@ -1503,58 +1505,8 @@ router.patch('/:id/move-to-status', authenticateToken, requireActivityPermission
         },
       });
 
-      await syncSessionsOnStatusChange({
-        activityId: id,
-        trackingMode: (activity as any).trackingMode || 'AUTOMATIC',
-        fromCategory: activity.currentStatus?.category,
-        toCategory: targetStatus.category,
-        tx,
-      });
-
       await touchActivityRecency(tx, id, 'STATUS');
-      await createActivityEvent(tx, {
-        activityId: id,
-        type: ActivityEventType.STATUS_CHANGED,
-        actorId,
-        fieldKey: 'currentStatus',
-        fromValue: activity.currentStatus,
-        toValue: targetStatus,
-      });
-
-      if (activity.currentStatusId !== statusId) {
-        await emitActivityStatusChange(tx, {
-          activityId: id,
-          workspaceId: activity.workspaceId,
-          key: activity.key,
-          summary: activity.summary,
-          reporterId: activity.reporterId,
-          assigneeId: activity.assigneeId,
-          actorUserId: actorId,
-          fromStatusName: activity.currentStatus.name,
-          toStatusName: targetStatus.name,
-        });
-      }
-
-      const completionEventsList = buildCompletionEvents({
-        activityId: id,
-        actorId,
-        previousCompletedAt: activity.completedAt,
-        nextCompletedAt,
-      });
-      for (const completionEvent of completionEventsList) {
-        await createActivityEvent(tx, completionEvent);
-      }
-      if (completionEventsList.some((e) => e.type === ActivityEventType.COMPLETED_SET)) {
-        await emitActivityCompleted(tx, {
-          activityId: updated.id,
-          workspaceId: activity.workspaceId,
-          key: updated.key,
-          summary: updated.summary,
-          reporterId: updated.reporter.id,
-          assigneeId: updated.assignee?.id ?? null,
-          actorUserId: actorId,
-        });
-      }
+      await recordStatusChange(tx,activity,activity.currentStatus,targetStatus,nextCompletedAt,actorId);
 
       await propagateParentStoryStatusFromAgentTask(tx, {
         childActivityId: id,

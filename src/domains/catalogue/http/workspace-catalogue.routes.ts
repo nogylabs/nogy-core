@@ -1,3 +1,4 @@
+import {directorySelect} from './organisations.routes.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -18,6 +19,57 @@ import {
 } from '../services/catalogue-field-options.service.js';
 
 const router = Router();
+router.route('/:workspaceId/catalogue/organisations')
+ .all(authenticateToken,async(req:any,res,next)=>{
+   try{
+    const id=String(req.params.workspaceId);
+    await assertCan(req.user.userId,req.user.globalRole,id,'CONFIGURE_WORKSPACE',{directResource:true});
+    const w=await prisma.workspace.findFirst({where:{id,type:'SERVICE_DESK'},select:{id:true,organisationScope:true}});
+    if(!w)return res.sendStatus(404);
+    next();
+   }catch(e){if(!sendAuthz(res,e))next(e)}
+ })
+ .get(async(req,res,next)=>{
+   try{
+    const workspaceId=String(req.params.workspaceId);
+    const w=await prisma.workspace.findUniqueOrThrow({where:{id:workspaceId},select:{organisationScope:true,updatedAt:true,organisationLinks:{select:{organizationId:true}}}});
+    const orgs=await prisma.customerOrganization.findMany({where:{catalogueKey:{not:null},disabledAt:null},select:directorySelect,orderBy:{name:'asc'}});
+    const ids=w.organisationLinks.map(l=>l.organizationId);
+    const mode=w.organisationScope==='ALL'?'ALL':'SELECTED';
+    const revision=String(w.updatedAt.getTime());
+    res.setHeader('ETag', revision);
+    res.json({mode,ids,revision,orgs:orgs.map(o=>({...o,members:(mode==='ALL'?!ids.includes(o.id):ids.includes(o.id))?o.members:[]}))});
+   }catch(e){next(e)}
+ })
+ .put(async(req,res,next)=>{
+  try{
+   const {mode,ids}=req.body,workspaceId=String(req.params.workspaceId);
+   if(!['ALL','SELECTED'].includes(mode)||!Array.isArray(ids)||!ids.every(i=>typeof i==='string'))return res.sendStatus(422);
+   const ifMatch=req.get('If-Match');
+   const saved=await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${workspaceId} FOR UPDATE`;
+    const current=await tx.workspace.findUniqueOrThrow({where:{id:workspaceId},select:{updatedAt:true}});
+    const revision=String(current.updatedAt.getTime());
+    if(!ifMatch || ifMatch!==revision)return {ok:false as const, reason:'stale' as const, revision};
+    const all=await tx.customerOrganization.findMany({where:{catalogueKey:{not:null}},select:{id:true,name:true}});
+    if(ids.some(id=>!all.some(o=>o.id===id)))return {ok:false as const, reason:'invalid' as const, revision};
+    const updated=await tx.workspace.update({where:{id:workspaceId},data:{updatedAt:new Date(Math.max(Date.now(),current.updatedAt.getTime()+1)),organisationScope:mode,organisationLinks:{deleteMany:{},create:ids.map(organizationId=>({organizationId}))}},select:{updatedAt:true}});
+    const portals=await tx.workspacePortal.findMany({where:{workspaceId,type:'SERVICE_DESK',archivedAt:null},select:{id:true}});
+    for(const portal of portals){
+      const data=all.filter(o=>mode==='ALL'?!ids.includes(o.id):ids.includes(o.id)).map(o=>({organizationId:o.id,portalId:portal.id,brandName:o.name}));
+      if(data.length)await tx.organizationPortal.createMany({data,skipDuplicates:true});
+    }
+    return {ok:true as const, revision:String(updated.updatedAt.getTime())};
+   });
+   if(!saved.ok){
+     res.status(409).json({saved:false, reason:saved.reason, revision:saved.revision});
+     return;
+   }
+   res.setHeader('ETag', saved.revision);
+   res.status(200).json({saved:true, revision:saved.revision});
+  }catch(e){next(e)}
+ });
+
 
 function sendAuthz(res: any, err: unknown): boolean {
   if (err instanceof WorkspaceAuthzError) {

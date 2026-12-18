@@ -420,11 +420,11 @@ router.get('/:id/members/directory-search', async (req: any, res) => {
         q.length < 1
           ? {
               ...(excluded.length ? { id: { notIn: excluded } } : {}),
-              lifecycleStatus: 'ACTIVE',
+              lifecycleStatus: 'ACTIVE', globalRole:{not:'CUSTOMER'},
             }
           : {
               ...(excluded.length ? { id: { notIn: excluded } } : {}),
-              lifecycleStatus: 'ACTIVE',
+              lifecycleStatus: 'ACTIVE', globalRole:{not:'CUSTOMER'},
               OR: [
                 { email: { contains: q, mode: 'insensitive' } },
                 { fullName: { contains: q, mode: 'insensitive' } },
@@ -605,7 +605,7 @@ router.post('/:id/members', async (req: any, res) => {
       return res.status(403).json({ success: false, message: 'Managers may only add members or guests (not managers)' });
     }
 
-    const userExists = await prisma.user.findUnique({ where: { id: newMemberId }, select: { id: true } });
+    const userExists = await prisma.user.findUnique({ where: { id: newMemberId, globalRole:{not:'CUSTOMER'} }, select: { id: true } });
     if (!userExists) {
       return res.status(400).json({ success: false, message: 'Unknown user' });
     }
@@ -681,7 +681,7 @@ router.post('/:id/members/batch', async (req: any, res) => {
     }
 
     const existingUsers = await prisma.user.findMany({
-      where: { id: { in: ids } },
+      where: { id: { in: ids },globalRole:{not:'CUSTOMER'} },
       select: { id: true },
     });
     if (existingUsers.length !== ids.length) {

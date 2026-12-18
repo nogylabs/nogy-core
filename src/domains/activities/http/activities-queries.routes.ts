@@ -898,6 +898,15 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
 
     const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
 
+    if (screenFields.some(field => field.fieldType === 'SLA')) {
+      const review = await prisma.portalStaffReview.findUnique({where:{workspaceId},select:{agentIds:true}});
+      if (review?.agentIds.includes(actorId)) {
+        const clocks = await prisma.portalSlaCycle.findMany({where:{request:{activityId:activity.id}},include:{policy:{select:{fieldId:true}}},orderBy:{number:'asc'}});
+        for (const clock of clocks) existingFieldValues.set(clock.policy.fieldId, {
+          state:clock.breachedAt ? 'BREACHED' : clock.state,dueAt:clock.dueAt,endedAt:clock.endedAt,
+        });
+      }
+    }
     const fields = screenFields.map((field) => {
       const isPriority = field.fieldKey === 'PRIORITY' || field.fieldType === 'PRIORITY';
       let value = existingFieldValues.get(field.fieldId) || null;
@@ -1042,7 +1051,12 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       console.warn('activity child capabilities failed', capErr);
     }
 
+    const serviceRequest = await prisma.serviceRequest.findUnique({where:{activityId:activity.id},select:{publicRef:true,requestType:{select:{portalId:true}},activity:{select:{workspace:{select:{supportReview:{select:{agentIds:true}}}}}}}});
+    const serviceDesk = serviceRequest?.activity.workspace.supportReview?.agentIds.includes(actorId) ? {
+      ref:serviceRequest.publicRef,portalId:serviceRequest.requestType.portalId,
+    } : undefined;
     const result = {
+      ...(serviceDesk ? {serviceDesk} : {}),
       id: activity.id,
       key: activity.key,
       workspaceId: activity.workspace.id,

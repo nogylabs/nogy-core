@@ -240,6 +240,7 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       take: 3,
       orderBy: { updatedAt: 'desc' },
       select: {
+        id: true,
         key: true,
         summary: true,
         updatedAt: true,
@@ -305,6 +306,7 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       },
       topWorkspaces,
       recentActivities: recentActivities.map((a) => ({
+        activityId: a.id,
         activityKey: a.key,
         title: a.summary,
         workspaceId: a.workspaceId,

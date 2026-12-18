@@ -25,10 +25,11 @@ const userSelect = {
 } as const;
 
 export async function loadUserForAuth(userId: string) {
-  return prisma.user.findUnique({
+  const account = await prisma.user.findUnique({
     where: { id: userId },
     select: userSelect,
   });
+  return account?.globalRole==='CUSTOMER' ? null : account;
 }
 
 export function toReqUser(user: {

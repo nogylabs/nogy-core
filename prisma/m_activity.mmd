@@ -54,6 +54,7 @@ erDiagram
     string id
     %% unique human key e.g. NG-123
     string key
+    string routeCode
     %% FK -> WORKSPACE.id
     string workspaceId
     %% FK -> ACTIVITY_TYPE.id
@@ -204,3 +205,6 @@ erDiagram
   ENTITY_RELATIONSHIP {}
   WIKI_PAGE {}
   WHITEBOARD {}
+
+  %% Portal domain references
+  ACTIVITY ||--o{ SERVICE_REQUEST : activity

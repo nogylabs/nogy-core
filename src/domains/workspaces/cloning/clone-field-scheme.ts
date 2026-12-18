@@ -1,6 +1,7 @@
-import prisma from '../../../platform/persistence/prisma.js';
+import type { Prisma } from '@prisma/client';
 
 export async function cloneFieldScheme(
+  prisma: Prisma.TransactionClient,
   sourceSchemeName: string,
   workspaceKey: string
 ): Promise<string> {

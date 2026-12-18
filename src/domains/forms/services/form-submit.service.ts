@@ -46,6 +46,7 @@ type SubmitInput = {
 };
 
 const formInclude = {
+  activityType:{select:{key:true}},
   fields: {
     orderBy: { position: 'asc' as const },
     include: {
@@ -92,225 +93,231 @@ function asCustomField(type: string, fieldId: string, raw: unknown, allowed: Set
   throw new FormSubmitError(400, 'Unsupported field');
 }
 
-export async function submitForm(input: SubmitInput): Promise<{ submitted: true }> {
-  try {
-    await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM "ActivityForm" WHERE code = ${input.code} FOR UPDATE
-      `;
-      if (locked.length === 0) throw new FormSubmitError(404, 'Form not found');
+type PortalSubmission = { workspaceId: string; bind: (activityId: string) => Promise<void> };
+export async function submitFormTransaction(tx: Prisma.TransactionClient, input: SubmitInput, portal?: PortalSubmission) {
 
-      const form = await tx.activityForm.findUnique({ where: { code: input.code }, include: formInclude });
-      if (!form) throw new FormSubmitError(404, 'Form not found');
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "ActivityForm" WHERE code = ${input.code} FOR UPDATE
+  `;
+  if (locked.length === 0) throw new FormSubmitError(404, 'Form not found');
 
-      const preview = await findValidPreview(form.id, input.previewToken);
-      if (!isPubliclySubmittable(form.status, Boolean(preview))) {
-        throw new FormSubmitError(form.status === 'DISABLED' || form.status === 'DRAFT' ? 409 : 404, 'This form is unavailable');
-      }
-      if (form.access === 'INTERNAL' && !input.submitter) {
-        throw new FormSubmitError(401, 'Sign in to submit this form');
-      }
-      if (form.configVersion !== input.configVersion) {
-        throw new FormSubmitError(409, 'This form changed. Refresh and try again.');
-      }
-      const existing = await tx.activityFormSubmission.findUnique({
-        where: { formId_idempotencyKey: { formId: form.id, idempotencyKey: input.idempotencyKey } },
-        select: { id: true },
-      });
-      if (existing) return;
+  const form = await tx.activityForm.findUnique({ where: { code: input.code }, include: formInclude });
+  if (!form) throw new FormSubmitError(404, 'Form not found');
 
-      const email = input.submitter?.email
-        ? normalizeEmail(input.submitter.email)
-        : normalizeEmail(input.externalEmail ?? '');
-      if (!email || !email.includes('@')) throw new FormSubmitError(400, 'A valid email is required');
+  const preview = await findValidPreview(form.id, input.previewToken);
+  if (!isPubliclySubmittable(form.status, Boolean(preview))) {
+    throw new FormSubmitError(form.status === 'DISABLED' || form.status === 'DRAFT' ? 409 : 404, 'This form is unavailable');
+  }
+  if (portal && (form.access !== 'INTERNAL' || form.workspaceId !== portal.workspaceId || form.status !== 'PUBLISHED' || !['REQUEST','INCIDENT'].includes(form.activityType.key))) throw new FormSubmitError(409, 'Request form is unavailable');
+  if (form.access === 'INTERNAL' && !input.submitter && !portal) {
+    throw new FormSubmitError(401, 'Sign in to submit this form');
+  }
+  if (form.configVersion !== input.configVersion) {
+    throw new FormSubmitError(409, 'This form changed. Refresh and try again.');
+  }
+  const existing = await tx.activityFormSubmission.findUnique({
+    where: { formId_idempotencyKey: { formId: form.id, idempotencyKey: input.idempotencyKey } },
+    select: { id: true },
+  });
+  if (existing) { if (portal) throw new FormSubmitError(409, 'Submission key already used'); return; }
 
-      if (!form.allowRepeatSubmissions) {
-        const guard = await tx.activityFormSubmissionEmailGuard.findUnique({
-          where: { formId_normalizedEmail: { formId: form.id, normalizedEmail: email } },
-          select: { id: true },
-        });
-        if (guard) return;
-      }
+  const email = input.submitter?.email
+    ? normalizeEmail(input.submitter.email)
+    : normalizeEmail(input.externalEmail ?? '');
+  if (!email || !email.includes('@')) throw new FormSubmitError(400, 'A valid email is required');
 
-      await assertFormDependenciesForSubmit(tx, form);
+  if (!form.allowRepeatSubmissions) {
+    const guard = await tx.activityFormSubmissionEmailGuard.findUnique({
+      where: { formId_normalizedEmail: { formId: form.id, normalizedEmail: email } },
+      select: { id: true },
+    });
+    if (guard) { if (portal) throw new FormSubmitError(409, 'Repeat submissions are disabled'); return; }
+  }
 
-      let creatorId: string;
-      let reporterId: string;
+  await assertFormDependenciesForSubmit(tx, form);
 
-      if (form.access === 'PUBLIC') {
-        creatorId = form.defaultCreatorUserId!;
-        reporterId = form.defaultCreatorUserId!;
-      } else {
-        let resolved: string | null = null;
-        if (input.submitter) {
-          const submitterCanCreate = await can(
-            input.submitter.userId,
-            input.submitter.globalRole as GlobalRole,
-            form.workspaceId,
-            'CREATE_ACTIVITIES',
-          );
-          if (submitterCanCreate) resolved = input.submitter.userId;
-        }
-        if (!resolved && form.defaultCreatorUserId) {
-          const defaultOk = await isEligibleForPermission(
-            tx,
-            form.workspaceId,
-            form.defaultCreatorUserId,
-            'CREATE_ACTIVITIES',
-          );
-          if (defaultOk) resolved = form.defaultCreatorUserId;
-        }
-        if (!resolved) throw new FormSubmitError(403, NO_REPORTER_INTERNAL);
-        creatorId = resolved;
-        reporterId = resolved;
-      }
+  let creatorId: string;
+  let reporterId: string;
 
-      let assigneeId: string | null = null;
-      if (form.defaultAssigneeUserId) {
-        const assigneeOk = await isEligibleForPermission(
-          tx,
-          form.workspaceId,
-          form.defaultAssigneeUserId,
-          'ASSIGNABLE_USER',
-        );
-        if (assigneeOk) {
-          assigneeId = form.defaultAssigneeUserId;
-        } else {
-          console.warn(`form ${form.code}: default assignee no longer assignable; created unassigned`);
-        }
-      }
+  if (form.access === 'PUBLIC') {
+    creatorId = form.defaultCreatorUserId!;
+    reporterId = form.defaultCreatorUserId!;
+  } else {
+    let resolved: string | null = null;
+    if (input.submitter) {
+      const submitterCanCreate = await can(
+        input.submitter.userId,
+        input.submitter.globalRole as GlobalRole,
+        form.workspaceId,
+        'CREATE_ACTIVITIES',
+      );
+      if (submitterCanCreate) resolved = input.submitter.userId;
+    }
+    if (!resolved && form.defaultCreatorUserId) {
+      const defaultOk = await isEligibleForPermission(
+        tx,
+        form.workspaceId,
+        form.defaultCreatorUserId,
+        'CREATE_ACTIVITIES',
+      );
+      if (defaultOk) resolved = form.defaultCreatorUserId;
+    }
+    if (!resolved) throw new FormSubmitError(403, NO_REPORTER_INTERNAL);
+    creatorId = resolved;
+    reporterId = resolved;
+  }
 
-      const values = input.values ?? {};
-      let summary = input.summary.trim();
-      let descriptionBody = '';
-      const customFields: ActivityCustomFieldInput[] = [];
-      for (const row of form.fields) {
-        if (row.field.key === 'SUMMARY') {
-          const fromValues = values[row.fieldId];
-          if (typeof fromValues === 'string' && fromValues.trim()) summary = fromValues.trim();
-          if (!summary) throw new FormSubmitError(400, 'Summary is required');
-          continue;
-        }
-        if (row.field.key === 'DESCRIPTION') {
-          const text = typeof values[row.fieldId] === 'string' ? String(values[row.fieldId]).trim() : '';
-          if (row.required && !text) throw new FormSubmitError(400, `${row.field.name} is required`);
-          descriptionBody = text;
-          continue;
-        }
-        const raw = values[row.fieldId];
-        const missing = raw == null || raw === '' || (Array.isArray(raw) && raw.length === 0);
-        if (row.required && missing) throw new FormSubmitError(400, `${row.field.name} is required`);
-        if (missing) continue;
-        const allowed = new Set(row.options.map((option) => option.optionId));
-        customFields.push(asCustomField(row.field.type, row.fieldId, raw, allowed));
-      }
+  let assigneeId: string | null = null;
+  if (form.defaultAssigneeUserId) {
+    const assigneeOk = await isEligibleForPermission(
+      tx,
+      form.workspaceId,
+      form.defaultAssigneeUserId,
+      'ASSIGNABLE_USER',
+    );
+    if (assigneeOk) {
+      assigneeId = form.defaultAssigneeUserId;
+    } else {
+      console.warn(`form ${form.code}: default assignee no longer assignable; created unassigned`);
+    }
+  }
+
+  const values = input.values ?? {};
+  let summary = input.summary.trim();
+  let descriptionBody = '';
+  const customFields: ActivityCustomFieldInput[] = [];
+  for (const row of form.fields) {
+    if (row.field.key === 'SUMMARY') {
+      const fromValues = values[row.fieldId];
+      if (typeof fromValues === 'string' && fromValues.trim()) summary = fromValues.trim();
       if (!summary) throw new FormSubmitError(400, 'Summary is required');
+      continue;
+    }
+    if (row.field.key === 'DESCRIPTION') {
+      const text = typeof values[row.fieldId] === 'string' ? String(values[row.fieldId]).trim() : '';
+      if (row.required && !text) throw new FormSubmitError(400, `${row.field.name} is required`);
+      descriptionBody = text;
+      continue;
+    }
+    const raw = values[row.fieldId];
+    const missing = raw == null || raw === '' || (Array.isArray(raw) && raw.length === 0);
+    if (row.required && missing) throw new FormSubmitError(400, `${row.field.name} is required`);
+    if (missing) continue;
+    const allowed = new Set(row.options.map((option) => option.optionId));
+    customFields.push(asCustomField(row.field.type, row.fieldId, raw, allowed));
+  }
+  if (!summary) throw new FormSubmitError(400, 'Summary is required');
 
-      if (form.access === 'PUBLIC' && form.allowRegistration && input.registerAccount === true && !input.submitter) {
-        const existingUser = await tx.user.findFirst({ where: { email }, select: { id: true } });
-        if (!existingUser) {
-          await tx.user.create({
-            data: {
-              email,
-              emailVerified: false,
-              isAccountEnabled: false,
-              origin: 'SELF_REGISTERED',
-              globalRole: 'USER',
-            },
-          });
-        }
-      }
-
-      const descriptionLines = [
-        ...(descriptionBody ? [descriptionBody, ''] : []),
-        '---',
-        'Form submission metadata',
-        `External Email: ${email}`,
-      ];
-      const sharingAccepted = form.access === 'PUBLIC' && input.thirdPartySharingAccepted === true;
-      if (form.access === 'PUBLIC') {
-        const parties = form.thirdPartySharingParties?.trim();
-        const purpose = form.thirdPartySharingPurpose?.trim();
-        descriptionLines.push(
-          sharingAccepted
-            ? parties && purpose
-              ? `Third-party sharing consent: Accepted (${parties}; ${purpose})`
-              : 'Third-party sharing consent: Accepted'
-            : 'Third-party sharing consent: Not accepted',
-        );
-      }
-      const description = descriptionLines.join('\n');
-
-      const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
-        workspaceId: form.workspaceId,
-        activityTypeId: form.activityTypeId,
-      });
-      const todoStatus = await tx.activityStatus.findFirst({ where: { key: 'TODO' } });
-      const status = resolvedInitial ?? todoStatus;
-      if (!status) throw new FormSubmitError(500, 'Default status not found');
-
-      const ranks = await tx.activity.findMany({
-        where: { workspaceId: form.workspaceId },
-        select: { rank: true },
-        orderBy: { rank: 'desc' },
-        take: 1,
-      });
-      const rank = getHighestRank(ranks.map((row) => row.rank).filter((value): value is string => Boolean(value)));
-
-      const activity = await createActivityRecord(tx, {
-        workspaceId: form.workspaceId,
-        workspaceSlug: form.workspace.slug,
-        activityTypeId: form.activityTypeId,
-        summary,
-        description,
-        creatorId,
-        reporterId,
-        assigneeId,
-        parentId: null,
-        rank,
-        startDate: null,
-        dueDate: null,
-        completedAt: isDoneStatus(status) ? new Date() : null,
-        currentStatusId: status.id,
-        statusSnapshot: status,
-        tags: [`form${form.code}`],
-        actorUserId: creatorId,
-        customFields,
-        formCode: form.code,
-        externalEmail: email,
-        privacyAcceptedAt: null,
-        thirdPartySharingAcceptedAt: sharingAccepted ? new Date() : null,
-      });
-
-      await tx.activityFormSubmission.create({
-        data: { formId: form.id, idempotencyKey: input.idempotencyKey, activityId: activity.id },
-      });
-      if (!form.allowRepeatSubmissions) {
-        await tx.activityFormSubmissionEmailGuard.create({
-          data: { formId: form.id, normalizedEmail: email, activityId: activity.id },
-        });
-      }
-
-      const base = process.env.FRONTEND_URL || 'http://localhost:3003';
-      const fullLink = `${base}/workspaces/${form.workspaceId}/activities/${activity.key}`;
-      const body = (form.confirmationBody || DEFAULT_CONFIRMATION_BODY)
-        .split('{{displayName}}').join(summary)
-        .split('{{activityKey}}').join(activity.key);
-      await emitPendingDomainEvent(tx, {
-        type: 'FORM_SUBMISSION_CONFIRMATION',
-        integrationEventId: input.idempotencyKey,
-        workspaceId: form.workspaceId,
-        activityId: activity.id,
-        actorUserId: creatorId,
-        dedupeKey: `form-confirm:${form.id}:${input.idempotencyKey}`,
-        payload: {
-          to: email,
-          subject: form.name,
-          text: body,
-          fullLink,
+  if (form.access === 'PUBLIC' && form.allowRegistration && input.registerAccount === true && !input.submitter) {
+    const existingUser = await tx.user.findFirst({ where: { email }, select: { id: true } });
+    if (!existingUser) {
+      await tx.user.create({
+        data: {
+          email,
+          emailVerified: false,
+          isAccountEnabled: false,
+          origin: 'SELF_REGISTERED',
+          globalRole: 'USER',
         },
       });
+    }
+  }
+
+  const descriptionLines = [
+    ...(descriptionBody ? [descriptionBody, ''] : []),
+    '---',
+    'Form submission metadata',
+    `External Email: ${email}`,
+  ];
+  const sharingAccepted = form.access === 'PUBLIC' && input.thirdPartySharingAccepted === true;
+  if (form.access === 'PUBLIC') {
+    const parties = form.thirdPartySharingParties?.trim();
+    const purpose = form.thirdPartySharingPurpose?.trim();
+    descriptionLines.push(
+      sharingAccepted
+        ? parties && purpose
+          ? `Third-party sharing consent: Accepted (${parties}; ${purpose})`
+          : 'Third-party sharing consent: Accepted'
+        : 'Third-party sharing consent: Not accepted',
+    );
+  }
+  const description = descriptionLines.join('\n');
+
+  const resolvedInitial = await resolveInitialActivityStatusForWorkspaceType({
+    workspaceId: form.workspaceId,
+    activityTypeId: form.activityTypeId,
+  });
+  const todoStatus = await tx.activityStatus.findFirst({ where: { key: 'TODO' } });
+  const status = resolvedInitial ?? todoStatus;
+  if (!status) throw new FormSubmitError(500, 'Default status not found');
+
+  const ranks = await tx.activity.findMany({
+    where: { workspaceId: form.workspaceId },
+    select: { rank: true },
+    orderBy: { rank: 'desc' },
+    take: 1,
+  });
+  const rank = getHighestRank(ranks.map((row) => row.rank).filter((value): value is string => Boolean(value)));
+
+  const activity = await createActivityRecord(tx, {
+    workspaceId: form.workspaceId,
+    workspaceSlug: form.workspace.slug,
+    activityTypeId: form.activityTypeId,
+    summary,
+    description,
+    creatorId,
+    reporterId,
+    assigneeId,
+    parentId: null,
+    rank,
+    startDate: null,
+    dueDate: null,
+    completedAt: isDoneStatus(status) ? new Date() : null,
+    currentStatusId: status.id,
+    statusSnapshot: status,
+    tags: [`form${form.code}`],
+    actorUserId: creatorId,
+    customFields,
+    formCode: form.code,
+    externalEmail: email,
+    privacyAcceptedAt: null,
+    thirdPartySharingAcceptedAt: sharingAccepted ? new Date() : null,
+  });
+
+  await tx.activityFormSubmission.create({
+    data: { formId: form.id, idempotencyKey: input.idempotencyKey, activityId: activity.id },
+  });
+  if (!form.allowRepeatSubmissions) {
+    await tx.activityFormSubmissionEmailGuard.create({
+      data: { formId: form.id, normalizedEmail: email, activityId: activity.id },
     });
+  }
+
+  if (portal) { await portal.bind(activity.id); return; }
+  const base = process.env.FRONTEND_URL || 'http://localhost:3003';
+  const fullLink = `${base}/workspaces/${form.workspaceId}/activities/${activity.key}`;
+  const body = (form.confirmationBody || DEFAULT_CONFIRMATION_BODY)
+    .split('{{displayName}}').join(summary)
+    .split('{{activityKey}}').join(activity.key);
+  await emitPendingDomainEvent(tx, {
+    type: 'FORM_SUBMISSION_CONFIRMATION',
+    integrationEventId: input.idempotencyKey,
+    workspaceId: form.workspaceId,
+    activityId: activity.id,
+    actorUserId: creatorId,
+    dedupeKey: `form-confirm:${form.id}:${input.idempotencyKey}`,
+    payload: {
+      to: email,
+      subject: form.name,
+      text: body,
+      fullLink,
+    },
+  });
+}
+
+export async function submitForm(input: SubmitInput): Promise<{ submitted: true }> {
+  try {
+    await prisma.$transaction(tx => submitFormTransaction(tx, input));
   } catch (error) {
     if (error instanceof FormSubmitError || error instanceof FormDependencyError) {
       if (error instanceof FormDependencyError) {

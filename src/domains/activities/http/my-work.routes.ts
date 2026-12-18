@@ -13,6 +13,7 @@ import {
 const router = Router();
 
 const activitySelect = {
+  id: true,
   key: true,
   summary: true,
   updatedAt: true,
@@ -65,6 +66,7 @@ router.get('/activities', authenticateToken, async (req: any, res) => {
 
     res.json(
       rows.map((a) => ({
+        activityId: a.id,
         activityKey: a.key,
         title: a.summary,
         workspaceId: a.workspaceId,

@@ -42,6 +42,7 @@ erDiagram
     datetime archivedAt
   }
   WORKSPACE {
+    string organisationScope "LEGACY, ALL or SELECTED"
     string id PK
   }
   USER {
@@ -58,3 +59,15 @@ erDiagram
   CATALOGUE_ENTITY ||--o{ PRODUCT_VERSION : owns
   USER ||--o{ CATALOGUE_ENTITY : owns
   USER ||--o{ CATALOGUE_ENTITY : creates
+
+  %% Portal domain references
+  CATALOGUE_ENTITY ||--o{ PORTAL_OFFERING : entity
+  PRODUCT_VERSION |o--o{ PORTAL_OFFERING_CHOICE : version
+  CATALOGUE_ENTITY |o--o{ PORTAL_OFFERING_CHOICE : component
+
+  WORKSPACE_ORGANISATION {
+    string workspaceId FK
+    string organizationId FK
+  }
+  WORKSPACE ||--o{ WORKSPACE_ORGANISATION : scopes
+  CUSTOMER_ORGANIZATION ||--o{ WORKSPACE_ORGANISATION : selected

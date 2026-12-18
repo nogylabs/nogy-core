@@ -47,12 +47,13 @@ function toListItem(params: {
     originalFileName: string;
     mimeType: string;
     sizeBytes: number;
-    uploadedByUserId: string;
-    uploadedByUser: { id: string; fullName: string | null; email: string | null };
+    uploadedByUserId: string | null;
+    uploadedByUser: { id: string; fullName: string | null; email: string | null } | null;
   };
   linkCreatedAt: Date;
   canDelete: boolean;
 }): ActivityAttachmentListItem {
+  if (!params.file.uploadedByUser) throw new Error('Attachment has no internal uploader');
   return {
     attachmentId: params.file.id,
     fileName: params.file.originalFileName,

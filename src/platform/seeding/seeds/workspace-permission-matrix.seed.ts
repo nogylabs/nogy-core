@@ -36,8 +36,8 @@ const DEFAULT_ENABLED: Record<string, Partial<Record<WorkspaceRole, boolean>>> =
 
 const ROLES: WorkspaceRole[] = ['GUEST', 'MEMBER', 'MANAGER'];
 
-export async function ensureDefaultMatrixForWorkspace(workspaceId: string): Promise<void> {
-  const permissions = await prisma.permission.findMany({
+export async function ensureDefaultMatrixForWorkspace(workspaceId: string, db: import('@prisma/client').Prisma.TransactionClient = prisma): Promise<void> {
+  const permissions = await db.permission.findMany({
     select: { id: true, code: true },
   });
 
@@ -50,7 +50,7 @@ export async function ensureDefaultMatrixForWorkspace(workspaceId: string): Prom
     const flags = DEFAULT_ENABLED[perm.code];
     for (const role of ROLES) {
       const enabled = flags?.[role] === true;
-      await prisma.workspaceRolePermission.upsert({
+      await db.workspaceRolePermission.upsert({
         where: {
           workspaceId_role_permissionId: {
             workspaceId,

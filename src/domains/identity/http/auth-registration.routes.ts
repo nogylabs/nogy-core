@@ -1,4 +1,6 @@
 import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
+import {randomBytes} from 'node:crypto';
+import type {Request,Response} from 'express';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { signSessionToken } from '../../../platform/auth/jwt-secret.js';
@@ -10,8 +12,9 @@ import { sendUserActivatedEmail } from '../../../platform/email/email.service.js
 
 const router = Router();
 
-// Register endpoint - checks selfRegistrationEnabled setting
-router.post('/register', async (req, res) => {
+// Register endpoint - checks userSelfRegistrationEnabled setting
+router.post('/register', (req,res)=>registerAccount(req,res));
+export async function registerAccount(req:Request,res:Response, portalUrl?:string) {
   try {
     const { email, password, confirmPassword, fullName } = req.body as { 
       email?: string; 
@@ -20,7 +23,8 @@ router.post('/register', async (req, res) => {
       fullName?: string;
     };
 
-    if (!email || !password) {
+    if (req.body.role!==undefined || req.body.globalRole!==undefined || typeof email!=='string' ||
+        typeof password!=='string' || typeof fullName!=='string' || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length>254 || password.length>512) {
       return res.status(400).json({ success: false, message: 'Email and password are required' });
     }
 
@@ -60,10 +64,10 @@ router.post('/register', async (req, res) => {
     // Check if self-registration is enabled
     const settings = await prisma.instanceSettings.findUnique({
       where: { id: 'INSTANCE' },
-      select: { selfRegistrationEnabled: true, defaultTimezone: true },
+      select: { userSelfRegistrationEnabled: true, customerSelfRegistrationEnabled:true, smtpEnabled:true, defaultTimezone: true },
     });
 
-    if (!settings?.selfRegistrationEnabled) {
+    if (!smtpDeliveryEnabled(settings?.smtpEnabled) || !(portalUrl?settings?.customerSelfRegistrationEnabled:settings?.userSelfRegistrationEnabled)) {
       return res.status(403).json({
         success: false,
         message: 'Self-registration is disabled. Please request access instead.',
@@ -74,6 +78,7 @@ router.post('/register', async (req, res) => {
     const existing = await findUserByEmail(email);
 
     if (existing) {
+      if(portalUrl)return res.sendStatus(202);
       return res.status(409).json({ success: false, message: 'User with this email already exists' });
     }
 
@@ -97,7 +102,7 @@ router.post('/register', async (req, res) => {
     });
 
     const tokenTTLHours = emailSettings?.passwordTokenTTLHours || 48;
-    const activationToken = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+    const activationToken = randomBytes(32).toString('base64url');
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -110,7 +115,7 @@ router.post('/register', async (req, res) => {
           password: hashedPassword,
           emailVerified: false,
           origin: 'SELF_REGISTERED',
-          globalRole: 'USER',
+          globalRole: portalUrl ? 'CUSTOMER' : 'USER',
         },
       });
 
@@ -140,7 +145,7 @@ router.post('/register', async (req, res) => {
     let emailSent = false;
     if (smtpDeliveryEnabled(emailSettings?.smtpEnabled)) {
       const { sendActivationEmail } = await import('../../../platform/email/email.service.js');
-      emailSent = await sendActivationEmail(email, activationToken, tokenTTLHours);
+      emailSent = await sendActivationEmail(email, activationToken, tokenTTLHours,portalUrl,portalUrl&&/^[A-Za-z0-9_-]{43}$/.test(req.body.state)?req.body.state:undefined);
       if (emailSent) {
         console.log(`[AUTH] Activation email sent to ${email}`);
       } else {
@@ -157,6 +162,7 @@ router.post('/register', async (req, res) => {
     );
     await prisma.$transaction((tx) => emitPlatformUserRegistered(tx, { userId: user.id }));
 
+    if(portalUrl)return res.sendStatus(202);
     return res.json({
       success: true,
       message: 'Registration successful. Please check your email to confirm your account.',
@@ -167,6 +173,7 @@ router.post('/register', async (req, res) => {
 
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === 'P2002') {
+        if(portalUrl)return res.sendStatus(202);
         const target = error.meta?.target;
         const fields = Array.isArray(target) ? target : [];
         if (fields.includes('username') || fields.includes('directoryId')) {
@@ -190,17 +197,18 @@ router.post('/register', async (req, res) => {
       message: 'Internal server error',
     });
   }
-});
+}
 
 // Activate account with password (for admin-created accounts) or without password (for self-registered accounts)
-router.post('/activate', async (req, res) => {
+router.post('/activate', (req,res)=>activateAccount(req,res));
+export async function activateAccount(req:Request,res:Response, portalUrl?:string) {
   try {
     const { token, password } = req.body as {
       token?: string;
       password?: string;
     };
 
-    if (!token) {
+    if (typeof token!=='string'||!token) {
       return res.status(400).json({
         success: false,
         message: 'Token is required',
@@ -256,20 +264,14 @@ router.post('/activate', async (req, res) => {
       }
     }
 
-    // Update user to verify email
-    await prisma.user.update({
-      where: { id: passwordToken.userId },
-      data: updateData,
+    const saved=await prisma.$transaction(async tx=>{
+      const consumed=await tx.passwordToken.updateMany({where:{id:passwordToken.id,used:false,expiresAt:{gt:new Date()}},data:{used:true,usedAt:new Date()}});
+      if(!consumed.count)return false;
+      await tx.user.update({where:{id:passwordToken.userId},data:updateData});
+      await tx.portalSession.deleteMany({where:{grant:{contact:{linkedUserId:passwordToken.userId}}}});
+      return true;
     });
-
-    // Mark token as used
-    await prisma.passwordToken.update({
-      where: { id: passwordToken.id },
-      data: {
-        used: true,
-        usedAt: new Date(),
-      },
-    });
+    if(!saved)return res.status(400).json({message:'This link is no longer available.'});
 
     console.log(`[AUTH] Account activated for user: ${user.email}`);
 
@@ -291,6 +293,17 @@ router.post('/activate', async (req, res) => {
       console.warn('[AUTH] USER_ACTIVATED email failed (activation still succeeded):', activatedEmailErr);
     }
 
+    if(user.globalRole==='CUSTOMER'){
+      if(user.email){
+        const email=user.email.trim().toLowerCase();
+        await prisma.$transaction(async tx=>{
+          const contact=await tx.portalContact.upsert({where:{email},create:{email,linkedUserId:user.id,verifiedAt:new Date()},update:{}});
+          if(!contact.linkedUserId&&!contact.disabledAt)await tx.portalContact.updateMany({where:{id:contact.id,linkedUserId:null},data:{linkedUserId:user.id,verifiedAt:new Date()}});
+        });
+      }
+      return res.json({success:true,customer:true});
+    }
+    if(portalUrl)return res.json({success:true});
     // Generate JWT token for auto-login
     const jwtToken = signSessionToken(
       {
@@ -317,7 +330,7 @@ router.post('/activate', async (req, res) => {
     console.error('Activate account error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
-});
+}
 
 // Simple rate limiting store (in-memory, resets on server restart)
 const resetAttempts = new Map<string, number[]>();
@@ -339,7 +352,8 @@ function checkRateLimit(email: string): boolean {
 }
 
 // Forgot password endpoint - request password reset
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', (req,res)=>recoverAccount(req,res));
+export async function recoverAccount(req:Request,res:Response, portalUrl?:string) {
   try {
     const { email } = req.body as { email?: string };
 
@@ -362,6 +376,7 @@ router.post('/forgot-password', async (req, res) => {
 
     // Always return success to prevent email enumeration
     if (!user) {
+      if(portalUrl)return res.sendStatus(202);
       console.log(`[AUTH] Password reset requested for non-existent email: ${normalizedEmail}`);
       return res.json({
         success: true,
@@ -379,6 +394,7 @@ router.post('/forgot-password', async (req, res) => {
     });
 
     if (!smtpDeliveryEnabled(instanceSettings?.smtpEnabled)) {
+      if(portalUrl)return res.sendStatus(202);
       console.log(`[AUTH] Password reset requested but SMTP not enabled for: ${normalizedEmail}`);
       return res.status(503).json({
         success: false,
@@ -387,7 +403,7 @@ router.post('/forgot-password', async (req, res) => {
     }
 
     const tokenTTLHours = instanceSettings?.passwordTokenTTLHours || 48;
-    const resetToken = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+    const resetToken = randomBytes(32).toString('base64url');
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -417,8 +433,9 @@ router.post('/forgot-password', async (req, res) => {
 
     // Send password reset email
     const { sendPasswordResetEmail } = await import('../../../platform/email/email.service.js');
-    const emailSent = await sendPasswordResetEmail(normalizedEmail, resetToken, tokenTTLHours);
+    const emailSent = await sendPasswordResetEmail(normalizedEmail, resetToken, tokenTTLHours,portalUrl,portalUrl&&/^[A-Za-z0-9_-]{43}$/.test(req.body.state)?req.body.state:undefined);
 
+    if(portalUrl)return res.sendStatus(202);
     if (emailSent) {
       console.log(`[AUTH] Password reset email sent to ${normalizedEmail}`);
       return res.json({
@@ -436,10 +453,11 @@ router.post('/forgot-password', async (req, res) => {
     console.error('Forgot password error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
-});
+}
 
 // Reset password endpoint
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', (req,res)=>resetAccount(req,res));
+export async function resetAccount(req:Request,res:Response, portalUrl?:string) {
   try {
     const { token, password, confirmPassword } = req.body as {
       token?: string;
@@ -447,7 +465,7 @@ router.post('/reset-password', async (req, res) => {
       confirmPassword?: string;
     };
 
-    if (!token) {
+    if (typeof token!=='string'||!token) {
       return res.status(400).json({ success: false, message: 'Token is required' });
     }
 
@@ -503,26 +521,18 @@ router.post('/reset-password', async (req, res) => {
     // Hash new password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Update user password
-    await prisma.user.update({
-      where: { id: passwordToken.userId },
-      data: {
-        password: hashedPassword,
-      },
+    const saved=await prisma.$transaction(async tx=>{
+      const consumed=await tx.passwordToken.updateMany({where:{id:passwordToken.id,used:false,expiresAt:{gt:new Date()}},data:{used:true,usedAt:new Date()}});
+      if(!consumed.count)return false;
+      await tx.user.update({where:{id:passwordToken.userId},data:{password:hashedPassword}});
+      await tx.portalSession.deleteMany({where:{grant:{contact:{linkedUserId:passwordToken.userId}}}});
+      return true;
     });
-
-    // Mark token as used
-    await prisma.passwordToken.update({
-      where: { id: passwordToken.id },
-      data: {
-        used: true,
-        usedAt: new Date(),
-      },
-    });
+    if(!saved)return res.status(400).json({message:'This link is no longer available.'});
 
     console.log(`[AUTH] Password reset completed for user: ${passwordToken.user.email}`);
 
-    // Generate JWT token for auto-login
+    if(portalUrl || passwordToken.user.globalRole==='CUSTOMER')return res.json({success:true,customer:true});
     const jwtToken = signSessionToken(
       {
         userId: passwordToken.user.id,
@@ -548,6 +558,6 @@ router.post('/reset-password', async (req, res) => {
     console.error('Reset password error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
-});
+}
 
 export default router;
