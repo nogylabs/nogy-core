@@ -1,4 +1,5 @@
 import { enqueue } from './delivery.js';
+import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { change, type Actor } from './registry.js';
@@ -132,11 +133,13 @@ export async function wakeClocks(){
       await tx.$queryRaw`SELECT id FROM "PortalSlaCycle" WHERE id=${c.id} FOR UPDATE`;
       const current=await tx.portalSlaCycle.findUnique({where:{id:c.id}});
       if(!current || current.endedAt || current.state!=='RUNNING' || Number(current.dueAt)!==Number(c.dueAt))return;
-      const r=await tx.portalStaffReview.findUnique({where:{workspaceId:c.request.activity.workspaceId}});
-      if(!r)return;
       const assigned=c.request.activity.assigneeId;
-      const recipients=assigned && r.agentIds.includes(assigned)?[assigned]:r.agentIds.slice(0,1);
-      if(kind==='BREACH' && r.agentIds[0] && !recipients.includes(r.agentIds[0]))recipients.push(r.agentIds[0]);
+      const primary=await deskNotificationRecipient(c.request.activity.workspaceId,assigned);
+      const recipients=primary?[primary]:[];
+      if(kind==='BREACH'){
+        const owner=await tx.workspace.findUnique({where:{id:c.request.activity.workspaceId},select:{ownerUserId:true}});
+        if(owner && await isEligibleDeskUser(owner.ownerUserId,c.request.activity.workspaceId,'VIEW_ACTIVITIES') && !recipients.includes(owner.ownerUserId))recipients.push(owner.ownerUserId);
+      }
       for(const recipientId of recipients){const notice=await tx.portalSlaNotice.upsert({where:{cycleId_recipientId_kind:{cycleId:c.id,recipientId,kind}},create:{cycleId:c.id,recipientId,kind},update:{}});await enqueue(tx,c.requestRef,'SLA:'+notice.id,'AGENT',recipientId);}
       await tx.portalSlaCycle.update({where:{id:c.id},data:{nextWakeAt:kind==='BREACH'?null:new Date(Number(c.dueAt)+1),...(kind==='BREACH'&&!current.breachedAt?{breachedAt:c.dueAt}:{})}});
     });

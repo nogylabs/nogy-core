@@ -7,15 +7,21 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { RegistryError, invalid } from './validation.js';
 import { change, type Actor } from './registry.js';
 import { resolveDeliveryAddress } from './path-resolution.js';
+import { resolveHelpDelivery } from './help-centre-resolution.js';
 import type { resolvePortalHost } from './host-resolution.js';
 
 export type HostPortal = NonNullable<Awaited<ReturnType<typeof resolvePortalHost>>> & { basePath?: string };
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const random = () => randomBytes(32).toString('base64url');
 export function portalCookie(p:HostPortal) {
+  if (p.basePath?.startsWith('/help')) {
+    return {name:'__Secure-nogy-help', options:{secure:true,httpOnly:true,path:'/help',sameSite:'lax' as const}};
+  }
   return {name:p.basePath ? '__Secure-nogy-path' : '__Host-nogy-portal',
     options:{secure:true,httpOnly:true,path:p.basePath || '/',sameSite:'lax' as const}};
 }
+export function sealPortalMail(s: string) { return seal(s); }
+export function openPortalMail(s: string) { return open(s); }
 const minute = 60000;
 const activeContact = { disabledAt: null, OR: [{linkedUserId:null},{linkedUser:{isAccountEnabled:true,emailVerified:true,lifecycleStatus:'ACTIVE' as const}}] };
 function key() {
@@ -80,6 +86,11 @@ export function throttle(value:string, limit:number) {
   if(++b.n>limit) throw new RegistryError(429,'Try again later');
 }
 export async function startSignIn(p:HostPortal,emailInput:unknown,state?:unknown) {
+  if (p.basePath?.startsWith('/help')) {
+    const { startHelpSignIn } = await import('./help-centre-session.js');
+    await startHelpSignIn(emailInput);
+    return;
+  }
   if (!process.env.PORTAL_MAIL_HOST || !process.env.PORTAL_MAIL_KEY_FILE) throw new RegistryError(503, 'Portal mail is unavailable');
   key();
   const email=emailOf(emailInput);
@@ -92,6 +103,8 @@ export async function startSignIn(p:HostPortal,emailInput:unknown,state?:unknown
   await prisma.portalChallenge.upsert({where:{grantId:grant.id},create:{grantId:grant.id,...data},update:data});
 }
 export async function deliverSignIns() {
+  const { deliverHelpSignIns } = await import('./help-centre-session.js');
+  await deliverHelpSignIns();
   if (!process.env.PORTAL_MAIL_HOST || !process.env.PORTAL_MAIL_KEY_FILE) return;
   const now=new Date();
   const rows=await prisma.portalChallenge.findMany({where:{usedAt:null,expiresAt:{gt:now},mailCipher:{not:null},sendAfter:{lte:now},grant:{revokedAt:null,contact:activeContact,portal:{archivedAt:null,desiredEnabled:true}}},
@@ -100,7 +113,7 @@ export async function deliverSignIns() {
     if(!row.mailCipher || row.grantVersion!==row.grant.version)continue;
     const won=await prisma.portalChallenge.updateMany({where:{id:row.id,hash:row.hash,sendAfter:row.sendAfter,usedAt:null},data:{sendAfter:new Date(+now+minute),attempts:{increment:1}}});
     if(!won.count)continue;
-    const portal=await resolveDeliveryAddress(row.host);
+    const portal=await resolveHelpDelivery(row.host) || await resolveDeliveryAddress(row.host);
     if(!portal || portal.id!==row.grant.portalId || portal.primaryHost!==row.host) continue;
     const mail=nodemailer.createTransport({host:process.env.PORTAL_MAIL_HOST,port:Number(process.env.PORTAL_MAIL_PORT || 1025),
       connectionTimeout:4000,socketTimeout:5000});
@@ -110,6 +123,11 @@ export async function deliverSignIns() {
   }
 }
 export function requireOrigin(req:Request,p:HostPortal) {
+  if (p.basePath?.startsWith('/help')) {
+    const origin = (process.env.PORTAL_PATH_ORIGIN || process.env.FRONTEND_URL || '');
+    if (!origin || req.get('origin') !== new URL(origin).origin) throw new RegistryError(403,'Origin not allowed');
+    return;
+  }
   if(req.get('origin')!==new URL(portalOrigin(p)).origin) throw new RegistryError(403,'Origin not allowed');
 }
 const rawCookie = (req:Request,p:HostPortal) => {
@@ -118,6 +136,11 @@ const rawCookie = (req:Request,p:HostPortal) => {
 };
 const csrfFor=(raw:string)=>createHmac('sha256',raw).update('portal-csrf-v1').digest('base64url');
 export async function exchange(req:Request,res:Response,p:HostPortal) {
+  if (p.basePath?.startsWith('/help')) {
+    const { exchangeHelpToken } = await import('./help-centre-session.js');
+    await exchangeHelpToken(req, res);
+    return;
+  }
   requireOrigin(req,p);
   const token=req.body?.token;
   if(typeof token!=='string'||token.length!==43)throw new RegistryError(401,'Link unavailable or expired');
@@ -135,6 +158,10 @@ export async function exchange(req:Request,res:Response,p:HostPortal) {
   res.cookie(name,raw,{...options,maxAge:480*minute});
 }
 export async function session(req:Request,p:HostPortal,write=false) {
+  if (p.basePath?.startsWith('/help')) {
+    const { helpSessionForPortal } = await import('./help-centre-session.js');
+    return helpSessionForPortal(req, p, write);
+  }
   const raw=rawCookie(req,p),now=new Date();
   if(raw.length!==43)throw new RegistryError(401,'Sign in to continue');
   const s=await prisma.portalSession.findFirst({where:{hash:digest(raw),host:p.primaryHost,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now},grant:{portalId:p.id,
@@ -152,6 +179,16 @@ export async function session(req:Request,p:HostPortal,write=false) {
 
 // Credential checks are shared with the internal directory. Only a portal session is issued.
 export async function passwordSession(req:Request,res:Response,p:HostPortal) {
+  if (p.basePath?.startsWith('/help')) {
+    const { passwordHelpSession } = await import('./help-centre-session.js');
+    await passwordHelpSession(req, res);
+    if (p.id !== 'help-centre' && p.type === 'SERVICE_DESK') {
+      const customer = await session(req, p);
+      if (!customer.grantId) throw new RegistryError(404, 'This page is unavailable.');
+    }
+    res.sendStatus(204);
+    return;
+  }
   requireOrigin(req,p);
   if(p.type!=='SERVICE_DESK')throw new RegistryError(404,'Sign-in unavailable');
   const email=emailOf(req.body?.email),password=req.body?.password;

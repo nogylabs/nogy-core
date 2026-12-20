@@ -1,4 +1,5 @@
 import {selectedOrganisation} from './organisation-scope.js';
+import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
 import sharp from 'sharp';
 import { customerOfferings,saveOffering } from './offerings.js';
@@ -52,13 +53,17 @@ async function staffRoster(tx:Tx,wid:string) {
     ids.add(row.ownerUserId);parent=row.parentId;
   }
   const people=await tx.user.findMany({where:{id:{in:[...ids]},globalRole:{not:'CUSTOMER'}},select:{id:true,email:true,fullName:true}});
-  return {visibility:workspace.visibility,people};
+  const assignable=[];
+  for (const person of people) {
+    if (await isEligibleDeskUser(person.id, wid, 'ASSIGNABLE_USER')) assignable.push(person);
+  }
+  return {visibility:workspace.visibility,people,assignable};
 }
 export async function staffSettings(wid:string,pid:string,actor:Actor){
   const portal=await read(wid,pid,actor);
   if(portal.type!=='SERVICE_DESK')throw miss();
-  const [roster,review,organizations,forms,bindings,entities,offerings,policies,statuses]=await Promise.all([
-    staffRoster(prisma,wid),prisma.portalStaffReview.findUnique({where:{workspaceId:wid}}),
+  const [roster,organizations,forms,bindings,entities,offerings,policies,statuses]=await Promise.all([
+    staffRoster(prisma,wid),
     prisma.organizationPortal.findMany({where:{portalId:pid,organization:selectedOrganisation(wid)},include:{organization:{select:{id:true,name:true,members:{include:{contact:{select:{email:true}}}}}}},orderBy:{brandName:'asc'}}),
     prisma.activityForm.findMany({where:{workspaceId:wid,...activeForm},include:formDetails}),prisma.portalRequestType.findMany({where:{portalId:pid},orderBy:[{displayOrder:'asc'},{displayName:'asc'}],include:{form:{select:{activityTypeId:true}}}}),
     prisma.catalogueEntity.findMany({where:{archivedAt:null,workspaces:{some:{workspaceId:wid}}},select:{id:true,name:true,type:true,versions:{where:{archivedAt:null,status:{not:'ARCHIVED'}},select:{id:true,name:true}}}}),
@@ -70,59 +75,22 @@ export async function staffSettings(wid:string,pid:string,actor:Actor){
     bindingId:binding.id, name:binding.displayName, edges:(await workflow.list(prisma,wid,binding.form.activityTypeId))
       .map(edge=>({id:edge.id,from:edge.from.name,to:edge.to.name,enabled:binding.customerTransitionIds.includes(edge.id)}))
   })));
-  const pending=await prisma.portalAccessRequest.findMany({where:{portalId:pid,status:'PENDING'},
-    select:{contactId:true,requestedAt:true,contact:{select:{email:true}}},orderBy:{requestedAt:'asc'},take:100});
-  return {pending,requireCustomerApproval:portal.requireCustomerApproval,transitionGroups,roster,review,organizations,slaFields,helpArticles,forms:forms.filter(f=>validForm(f,wid)).map(f=>({id:f.id,name:f.name,version:f.configVersion,fields:formView(f)})),bindings,entities,offerings,policies,statuses,defaults};
+  return {pending:[],requireCustomerApproval:false,transitionGroups,roster,review:null,organizations,slaFields,helpArticles,forms:forms.filter(f=>validForm(f,wid)).map(f=>({id:f.id,name:f.name,version:f.configVersion,fields:formView(f)})),bindings,entities,offerings,policies,statuses,defaults};
 }
 export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undefined,v:Input) {
   return change(wid,pid,actor,match,'PORTAL_SERVICE_SETTINGS',async(tx,p)=>{
     if(p.type!=='SERVICE_DESK')throw miss();
     switch(v.action){
-      case 'approvalMode': {
-        if(typeof v.enabled!=='boolean')invalid('Select an approval mode');
-        await tx.workspacePortal.update({where:{id:pid},data:{requireCustomerApproval:v.enabled}});
+      case 'approvalMode':
+      case 'reviewCustomer':
+        invalid('Desk access is managed in Portal settings');
         break;
-      }
-      case 'reviewCustomer': {
-        const contactId=text(v.contactId,'contact');
-        if(v.decision!=='APPROVED' && v.decision!=='REJECTED')invalid('Select a decision');
-        const updated=await tx.portalAccessRequest.updateMany({where:{portalId:pid,contactId,status:'PENDING'},
-          data:{status:v.decision,decidedBy:actor.userId,decidedAt:new Date()}});
-        if(!updated.count)throw new RegistryError(409,'This request has already been reviewed.');
-        if(v.decision==='APPROVED'){
-          await tx.portalGrant.create({data:{kind:'CUSTOMER',contactId,portalId:pid}});
-        }
-        break;
-      }
       case 'suggestSlas': await provisionServiceGoals(tx,wid,{id:pid,actorId:actor.userId});break;
       case 'review':{
-        const roster=await staffRoster(tx,wid);
-        const current=roster.people.map(m=>m.id).sort();
-        if(roster.visibility!=='PRIVATE')invalid('Use a private workspace for support requests');
-        if(!Array.isArray(v.approvedIds) || JSON.stringify([...v.approvedIds].sort())!==JSON.stringify(current))invalid('Review the complete current staff list');
-        if(!Array.isArray(v.agentIds) || v.agentIds.some(id=>!current.includes(id)))invalid('Choose agents from reviewed staff');
-        const approvedIds=[...current];
-        if(v.futureEmail){const u=await tx.user.findFirst({where:{email:text(v.futureEmail,'email').toLowerCase(),globalRole:{not:'CUSTOMER'},isAccountEnabled:true,lifecycleStatus:'ACTIVE'}});if(!u)invalid('Staff account not found');approvedIds.push(u.id);}
-        const data={reviewerId:actor.userId,approvedIds,agentIds:v.agentIds as string[]};
-        await tx.portalStaffReview.upsert({where:{workspaceId:wid},create:{workspaceId:wid,...data},update:data});break;
+        invalid('Staff access follows workspace membership');
       }
       case 'organization':{
-        if(await tx.workspace.count({where:{id:wid,organisationScope:{not:'LEGACY'}}}))invalid('Manage organisations in Products & Services');
-        const name=text(v.name,'organisation name'),normalizedName=name.toLowerCase();
-        const org=await tx.customerOrganization.upsert({where:{workspaceId_normalizedName:{workspaceId:wid,normalizedName}},create:{workspaceId:wid,normalizedName,name},update:{}});
-        if(v.logo){
-          const encoded=text(v.logo,'PNG or JPEG logo',90000);
-          const bytes=Buffer.from(encoded,'base64');
-          const img=sharp(bytes,{limitInputPixels:1024*1024,failOn:'warning'});
-          try{
-            const metadata=await img.metadata();
-            if(!['png','jpeg'].includes(metadata.format || ''))invalid('Choose a PNG or JPEG logo');
-            const png=await img.resize({width:200,height:100,fit:'inside',withoutEnlargement:true}).png().toBuffer();
-            await tx.customerOrganization.update({where:{id:org.id},data:{logoPng:png}});
-          }catch{invalid('Choose a valid PNG or JPEG logo up to one megapixel');}
-        }
-        const data={brandName:text(v.brandName || name,'brand name'),sharingDefault:sharing(v.visibility),enabled:v.enabled!==false};
-        await tx.organizationPortal.upsert({where:{portalId_organizationId:{portalId:pid,organizationId:org.id}},create:{portalId:pid,organizationId:org.id,...data},update:data});break;
+        invalid('Manage organisations in Products & Services');
       }
       case 'organisationAudience':{
         const oid=text(v.audienceId,'organisation');
@@ -136,12 +104,7 @@ export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undef
         break;
       }
       case 'membership':{
-        if(await tx.workspace.count({where:{id:wid,organisationScope:{not:'LEGACY'}}}))invalid('Manage customers in Products & Services');
-        const audience=await tx.organizationPortal.findFirst({where:{portalId:pid,id:text(v.audienceId,'organisation')}});
-        const grant=await tx.portalGrant.findFirst({where:{portalId:pid,kind:'CUSTOMER',revokedAt:null,contact:{email:text(v.email,'email').toLowerCase()}}});
-        if(!audience || !grant)invalid('Choose an organisation and an invited customer');
-        const data={organizationId:audience.organizationId,contactId:grant.contactId};
-        await tx.organizationMember.upsert({where:{organizationId_contactId:data},create:{...data,revokedAt:v.revoke===true?new Date():null},update:{revokedAt:v.revoke===true?new Date():null}});break;
+        invalid('Manage customers in Customers and access');
       }
       case 'binding':{
         const form=await tx.activityForm.findUnique({where:{id:text(v.formId,'form')},include:formDetails});
@@ -174,7 +137,16 @@ export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undef
 
 async function validSession(tx:Tx,p:HostPortal,c:Customer) {
   const now=new Date();
-  if(p.type!=='SERVICE_DESK' || !await tx.portalSession.count({where:{hash:c.hash,grantId:c.grantId,host:p.primaryHost,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now},grant:{
+  if(p.type!=='SERVICE_DESK')throw new RegistryError(401,'Sign in to continue');
+  if (p.basePath?.startsWith('/help')) {
+    const host = p.primaryHost.replace(p.basePath, '');
+    const sessionOk = await tx.helpCentreCustomerSession.count({where:{hash:c.hash,contactId:c.contactId,host,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now}}});
+    if (!sessionOk) throw new RegistryError(401,'Sign in to continue');
+    const { entitledServiceDesk } = await import('./customer-entitlements.js');
+    if (!(await entitledServiceDesk(c.contactId, p.id))) throw new RegistryError(404,'This page is unavailable.');
+    return;
+  }
+  if(!await tx.portalSession.count({where:{hash:c.hash,grantId:c.grantId,host:p.primaryHost,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now},grant:{
     portalId:p.id,kind:'CUSTOMER',revokedAt:null,contactId:c.contactId,contact:{disabledAt:null,verifiedAt:{not:null}}}}}))throw new RegistryError(401,'Sign in to continue');
 }
 const orgFilter=(p:HostPortal,c:Customer)=>({portalId:p.id,enabled:true,organization:{...selectedOrganisation(p.workspaceId),members:{some:{contactId:c.contactId,revokedAt:null}}}});
@@ -313,8 +285,8 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
   return prisma.$transaction(async tx=>{
     await tx.$queryRaw`SELECT id FROM "PortalPolicy" WHERE id='INSTANCE' FOR UPDATE`;
     const org=await audience(tx,p,c,oid);
-    const review=await tx.portalStaffReview.findUnique({where:{workspaceId:p.workspaceId}});
-    if(!review)throw new RegistryError(409,'Staff access review is required');
+    const workspace=await tx.workspace.findUniqueOrThrow({where:{id:p.workspaceId},select:{visibility:true}});
+    if(workspace.visibility!=='PRIVATE')throw new RegistryError(409,'Use a private workspace for support requests');
     const b=(await approvedTypes(tx,p,oid)).find(t=>t.slug===v.typeSlug);
     if(!b || b.approvedConfigVersion!==v.configVersion || b.revision!==v.bindingRevision)throw new RegistryError(409,'Request type changed. Refresh before submitting.');
     const vis=sharing(v.visibility || org.sharingDefault),values=v.values;
@@ -349,9 +321,8 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
     let ref='';
     await formWriter(tx,{code:b.form.code,configVersion:b.approvedConfigVersion,idempotencyKey,summary:title,externalEmail:c.email,values:mapped,submitter:null},{workspaceId:p.workspaceId,bind:async activityId=>{
       const row=await tx.serviceRequest.create({data:{activityId,organizationPortalId:oid==='me'?null:oid,requesterContactId:c.contactId,requestTypeId:b.id,sourceConfigVersion:b.approvedConfigVersion,requestHash,visibility:vis,publicSummary:title,offeringName:offering?.name,offeringId:offering?.id,offeringSelection:offering?{entity:offering.entityName,service:offering.serviceName,choices}:undefined,publicAnswers:answers}});
-      if(offering?.defaultAgentId && review.agentIds.includes(offering.defaultAgentId)){
-        const agent=await tx.user.findFirst({where:{id:offering.defaultAgentId,isAccountEnabled:true,lifecycleStatus:'ACTIVE'}});
-        if(agent && await can(agent.id,agent.globalRole,p.workspaceId,'ASSIGNABLE_USER'))await tx.activity.update({where:{id:activityId},data:{assigneeId:agent.id}});
+      if(offering?.defaultAgentId && await isEligibleDeskUser(offering.defaultAgentId,p.workspaceId,'ASSIGNABLE_USER')){
+        await tx.activity.update({where:{id:activityId},data:{assigneeId:offering.defaultAgentId}});
       }
       const native=await tx.activity.findUniqueOrThrow({where:{id:activityId},select:{priorityOption:{select:{key:true}}}});
       await beginClocks(tx,p.id,row.publicRef,native.priorityOption?.key || null,row.createdAt);
@@ -376,9 +347,7 @@ export async function appendMessage(tx:Tx,ref:string,authorKind:string,authorId:
     const request=await tx.serviceRequest.update({where:{publicRef:ref},data:{updatedAt:message.createdAt},include:{activity:{select:{workspaceId:true,assigneeId:true}}}});
     if(authorKind==='AGENT')await enqueue(tx,ref,'REPLY:'+message.id,'CUSTOMER',request.requesterContactId);
     else {
-      const review=await tx.portalStaffReview.findUnique({where:{workspaceId:request.activity.workspaceId}});
-      const assigned=request.activity.assigneeId;
-      const agent=assigned && review?.agentIds.includes(assigned)?assigned:review?.agentIds[0];
+      const agent=await deskNotificationRecipient(request.activity.workspaceId,request.activity.assigneeId);
       if(agent)await enqueue(tx,ref,'REPLY:'+message.id,'AGENT',agent);
     }
   }
@@ -392,9 +361,8 @@ export function reply(p:HostPortal,c:Customer,oid:string,ref:string,key:unknown,
   });
 }
 export async function requireAgent(wid:string,pid:string,actor:Actor){
-  const [portal,review,user]=await Promise.all([prisma.workspacePortal.findFirst({where:{id:pid,workspaceId:wid,type:'SERVICE_DESK',archivedAt:null},select:{id:true}}),
-    prisma.portalStaffReview.findUnique({where:{workspaceId:wid},select:{agentIds:true}}),prisma.user.findUnique({where:{id:actor.userId},select:{globalRole:true,isAccountEnabled:true,lifecycleStatus:true}})]);
-  if(!portal || !review?.agentIds.includes(actor.userId) || !user?.isAccountEnabled || user.lifecycleStatus!=='ACTIVE' || !await can(actor.userId,user.globalRole,wid,'VIEW_ACTIVITIES'))throw new RegistryError(403,'Service agent access required');
+  const portal=await prisma.workspacePortal.findFirst({where:{id:pid,workspaceId:wid,type:'SERVICE_DESK',archivedAt:null},select:{id:true}});
+  if(!portal || !(await isEligibleDeskUser(actor.userId,wid,'VIEW_ACTIVITIES')))throw new RegistryError(403,'Service agent access required');
 }
 
 const queueScope=(wid:string,pid:string)=>({activity:{workspaceId:wid,archivedAt:null,deletedAt:null},requestType:{portalId:pid}});
@@ -455,8 +423,7 @@ export async function agentReply(wid:string,pid:string,actor:Actor,ref:string,v:
   return prisma.$transaction(async tx=>{
     await tx.$queryRaw`SELECT id FROM "PortalPolicy" WHERE id='INSTANCE' FOR UPDATE`;
     const r=await tx.serviceRequest.findFirst({where:{...queueScope(wid,pid),publicRef:ref}});
-    const review=await tx.portalStaffReview.findUnique({where:{workspaceId:wid}});
-    if(!r || !review?.agentIds.includes(actor.userId))throw miss();
+    if(!r || !(await isEligibleDeskUser(actor.userId,wid,'EDIT_ACTIVITIES')))throw miss();
     await appendMessage(tx,ref,'AGENT',actor.userId,mode,key,v.body);
   });
 }
@@ -469,7 +436,7 @@ export async function workspaceQueue(wid:string,actor:Actor,q:Input){
   const boardId=text(q.board,'queue');
   const config=await resolveQueue(wid,boardId,actor.userId);
   const portals=await prisma.workspacePortal.findMany({where:{workspaceId:wid,type:'SERVICE_DESK',archivedAt:null},select:{id:true}});
-  if(!portals.length)return {requests:[],counts:{},next:null,setup:'Create a service portal in workspace settings, then approve its staff.'};
+  if(!portals.length)return {requests:[],counts:{},next:null,setup:'Create a service portal in workspace settings.'};
   await requireAgent(wid,portals[0].id,actor);
   const ids=portals.map(p=>p.id);
   const scope:Prisma.ServiceRequestWhereInput={activity:{AND:[{workspaceId:wid,archivedAt:null,deletedAt:null},config.activity]},

@@ -45,9 +45,22 @@ export async function resolveAddress(key: string): Promise<HostPortal | null> {
 export function resolveDeliveryAddress(address: string) {
   const origin = installationOrigin();
   const prefix = origin && origin + '/portals/';
-  return prefix && address.startsWith(prefix)
-    ? resolveAddress(address.slice(prefix.length))
-    : resolvePortalHost(address, 'serve');
+  if (prefix && address.startsWith(prefix)) return resolveAddress(address.slice(prefix.length));
+  return resolvePortalHost(address, 'serve');
+}
+
+export async function formerDirectorySlug(directory: 'DOCUMENTATION' | 'SERVICE_DESK', slug: string) {
+  if (!portalKey.test(slug)) return null;
+  const reserved = await prisma.portalSlugReservation.findUnique({
+    where: { directory_normalizedSlug: { directory, normalizedSlug: slug } },
+  });
+  if (!reserved?.portalId) return null;
+  const current = await prisma.workspacePortal.findUnique({
+    where: { id: reserved.portalId },
+    select: { slug: true, type: true, archivedAt: true },
+  });
+  if (!current || current.archivedAt || current.type !== directory || current.slug === slug) return null;
+  return current.slug;
 }
 
 export async function formerAddress(key:string, route:string) {

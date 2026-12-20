@@ -10,6 +10,7 @@ import {
   composeAccessRequestSubmittedEmail,
 } from './templates/access-request.js';
 import { composePasswordResetEmail } from './templates/password-reset.js';
+import { composeCustomerDeskMessageEmail } from './templates/customer-mail.js';
 import { composeSmtpTestEmail } from './templates/smtp-test.js';
 import type { EmailTemplateResult } from './templates/email-template.types.js';
 import { composeUserActivatedEmail } from './templates/user-activated.js';
@@ -243,13 +244,18 @@ async function deliverInstanceEmailOrThrow(
   }
 }
 
+function portalSignInUrl(portalUrl: string, hash: string) {
+  const base = portalUrl.replace(/\/+$/, '');
+  return (base.endsWith('/sign-in') ? base : `${base}/sign-in`) + hash;
+}
+
 export async function sendActivationEmail(email: string, token: string, tokenTTLHours: number, portalUrl?:string, returnState?:string): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
   assertAtomicBranding(branding);
   const result = composeActivationEmail(
     {
-      activationUrl: portalUrl ? `${portalUrl}/sign-in#activate.${token}${returnState?'.'+returnState:''}` : `${getFrontendBaseUrl()}/activate/${token}`,
+      activationUrl: portalUrl ? portalSignInUrl(portalUrl, `#activate.${token}${returnState?'.'+returnState:''}`) : `${getFrontendBaseUrl()}/activate/${token}`,
       expiryHours: tokenTTLHours,
     },
     branding,
@@ -272,13 +278,21 @@ export async function sendUserActivatedEmail(toEmail: string, fullName: string):
   await deliverInstanceEmailOrThrow(toEmail, result, branding.attachments);
 }
 
+export async function sendCustomerDeskMessageEmail(email: string, subject: string, message: string, deskName: string): Promise<boolean> {
+  const row = await loadInstanceBrandingRow();
+  const branding = buildEmailBranding(row, getFrontendBaseUrl());
+  assertAtomicBranding(branding);
+  const result = composeCustomerDeskMessageEmail({ subject, message, deskName }, branding);
+  return deliverInstanceEmail(email, result, branding.attachments);
+}
+
 export async function sendPasswordResetEmail(email: string, token: string, tokenTTLHours: number, portalUrl?:string, returnState?:string): Promise<boolean> {
   const row = await loadInstanceBrandingRow();
   const branding = buildEmailBranding(row, getFrontendBaseUrl());
   assertAtomicBranding(branding);
   const result = composePasswordResetEmail(
     {
-      resetUrl: portalUrl ? `${portalUrl}/sign-in#reset-password.${token}${returnState?'.'+returnState:''}` : `${getFrontendBaseUrl()}/reset-password/${token}`,
+      resetUrl: portalUrl ? portalSignInUrl(portalUrl, `#reset-password.${token}${returnState?'.'+returnState:''}`) : `${getFrontendBaseUrl()}/reset-password/${token}`,
       expiryHours: tokenTTLHours,
     },
     branding,

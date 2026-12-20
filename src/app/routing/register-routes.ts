@@ -9,6 +9,7 @@ import { submitFormTransaction } from '../../domains/forms/services/form-submit.
 import { observeActivityStatus } from '../../domains/activities/services/activity-events.service.js';
 import { Express } from 'express';
 import { portalPolicyRouter, workspacePortalsRouter } from '../../domains/portals/http/management.routes.js';
+import { helpCentreStaffRouter } from '../../domains/portals/http/help-centre.routes.js';
 import authRouter from '../../domains/identity/http/auth.routes.js';
 import workspacesRouter from '../../domains/workspaces/http/workspaces.routes.js';
 import activitiesRouter from '../../domains/activities/http/activities.routes.js';
@@ -82,6 +83,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/home', homeRouter);
   app.use('/api/my-work', myWorkRouter);
   app.use('/api/portal-redirect',publicRedirect);
+  app.use('/api/help-centre', helpCentreStaffRouter);
   app.use('/api/admin/portals', portalPolicyRouter);
   app.use('/api/workspaces/:wid/portals', workspacePortalsRouter);
   app.use('/api/workspaces', workspaceCatalogueRouter);

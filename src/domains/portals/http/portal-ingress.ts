@@ -3,9 +3,11 @@ import express, { type Request, type Response } from 'express';
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs';
 import { hostname, RegistryError } from '../core/validation.js';
 import { publicApi } from './public-api.js';
+import { helpCentreApi } from './help-centre-api.js';
 import { portalOrigin, type HostPortal } from '../core/identity.js';
 import { readyMarker } from '../core/checks.js';
-import { formerAddress, installationOrigin, resolveAddress } from '../core/path-resolution.js';
+import { installationOrigin } from '../core/path-resolution.js';
+import { centrePortal, helpCentreAvailability, resolveHelpSpace } from '../core/help-centre-resolution.js';
 import { resolvePortalHost } from '../core/host-resolution.js';
 
 function errorStatus(err: unknown, res: Response) {
@@ -29,13 +31,13 @@ export function createPublicPortalApp() {
     resolveRequest(req,res).then(proceed => { if(proceed) next(); }).catch(next);
   });
   app.get(['/sitemap.xml','/robots.txt'],(req,res,next)=>{metadata(req.path,res.locals.portal,res).catch(next);});
-  // The profile picture endpoint accepts up to 64 KiB before base64 encoding.
   app.put('/api/public/portals/session/avatar', express.json({ limit:'90kb' }));
   app.use('/api/public/portals', express.json({ limit:'72kb' }), publicApi);
+  app.use('/api/help-centre', express.json({ limit:'72kb' }), helpCentreApi);
   app.get(/^\/portal-assets\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/, (req,res,next) => {
     serveUi(req.path,res).catch(next);
   });
-  app.get(['/', '/sign-in','/docs/:slug','/o/:org','/o/:org/requests','/o/:org/requests/:ref','/o/:org/new/:slug','/o/:org/help/:slug'],(req,res,next)=>{
+  app.get(['/', '/sign-in','/docs','/docs/:slug','/support','/support/sign-in','/o/:org','/o/:org/requests','/o/:org/requests/:ref','/o/:org/new/:slug','/o/:org/help/:slug','/requests/:ref'],(req,res,next)=>{
     serveUi('/portal-assets/shell.txt',res,req.path).catch(next);
   });
   app.use((_req,res)=>{res.sendStatus(404);});
@@ -55,6 +57,10 @@ async function serveUi(path:string,res:Response,route?:string) {
     if(!template.includes('id="portal"') || !template.includes('/portal-assets/assets/')){res.sendStatus(503);return;}
     const prefix = res.locals.portal.basePath || '';
     const shell = template.replace(/\/portal-assets\//g, prefix + '/portal-assets/');
+    if (res.locals.helpCentre) {
+      res.send(shell.replace('<title>Workspace portal</title>','<title>Help Centre</title>'));
+      return;
+    }
     const html=await decorateDocument(shell,res.locals.portal,route);
     if(html===null){res.sendStatus(404);return;}
     if(typeof html==='object'){res.redirect(302,html.redirect);return;}
@@ -64,7 +70,11 @@ async function serveUi(path:string,res:Response,route?:string) {
 
 async function resolveRequest(req:Request,res:Response) {
   if (req.path === '/portals' || req.path.startsWith('/portals/')) {
-    return resolvePathRequest(req,res);
+    res.sendStatus(404);
+    return false;
+  }
+  if (req.path === '/help' || req.path.startsWith('/help/')) {
+    return resolveHelpRequest(req, res);
   }
   const host=hostname(req.headers.host);
   if(req.get('X-Nogy-Edge-Name')!==host){res.sendStatus(421);return false;}
@@ -85,40 +95,58 @@ async function resolveRequest(req:Request,res:Response) {
   return true;
 }
 
-async function resolvePathRequest(req:Request,res:Response) {
+async function resolveHelpRequest(req:Request,res:Response) {
   const origin = installationOrigin();
   const missing = () => { res.sendStatus(404); return false; };
   if (!origin) return missing();
   const installation = new URL(origin);
   if (req.headers.host !== installation.host || req.get('X-Nogy-Edge-Name') !== installation.hostname) return missing();
-  const match = /^\/portals\/([a-zA-Z0-9-]{1,80})(\/[a-zA-Z0-9_./-]*)?$/.exec(req.path);
-  if (!match || req.path.length > 1024) return missing();
-  const key = match[1].toLowerCase(), route = match[2] || '/';
-  if (route.includes('//') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(route)) return missing();
-  const site = await resolveAddress(key);
-  if (!site) {
-    const path = ['GET','HEAD'].includes(req.method) && await formerAddress(key,route);
-    if(!path) return missing();
-    res.set('Referrer-Policy','no-referrer').set('Cache-Control','no-store').redirect(302,path);
-    return false;
-  }
-  const read = req.method === 'GET' || req.method === 'HEAD';
-  if (!site.basePath) {
-    const allowed = site.type === 'DOCUMENTATION' ? /^\/docs\/[a-z0-9-]+$/ :
-      /^\/o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:new|help)\/[a-zA-Z0-9_-]+))?$/;
-    if (!read || (route !== '/' && !allowed.test(route))) return missing();
-    res.redirect(302,portalOrigin(site)+route);
-    return false;
-  }
+  if (!(await helpCentreAvailability()) || req.path.length > 1024) return missing();
   const query = req.url.slice(req.path.length);
-  if (match[1] !== key) {
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const centre = /^\/help(?:\/(docs|support(?:\/sign-in(?:\/sign-in)?)?|portal-assets(?:\/.*)?|api\/help-centre(?:\/.*)?|sitemap\.xml|robots\.txt))?$/.exec(req.path);
+  if (req.path === '/help' || req.path === '/help/' || centre) {
+    if (req.path === '/help/docs' && !(await helpCentreAvailability())?.settings.documentationEnabled) return missing();
+    if ((req.path === '/help/support' || req.path.startsWith('/help/support/sign-in')) && !(await helpCentreAvailability())?.settings.supportEnabled) return missing();
+    const portal = centrePortal();
+    if (!portal) return missing();
+    let route = req.path === '/help' || req.path === '/help/' ? '/' : req.path.slice('/help'.length) || '/';
+    if (route === '/support/sign-in/sign-in') route = '/support/sign-in';
+    req.url = route + query;
+    res.locals.portal = portal;
+    res.locals.helpCentre = !route.startsWith('/docs/') && route !== '/docs' ? route === '/' || route.startsWith('/docs') || route.startsWith('/support') || route.startsWith('/api/help-centre') || route.startsWith('/portal-assets') : true;
+    if (route === '/docs' || route.startsWith('/support') || route === '/') res.locals.helpCentre = true;
+    return true;
+  }
+  const space = /^\/help\/(docs|support)\/([a-zA-Z0-9-]{1,80})(\/[a-zA-Z0-9_./-]*)?$/.exec(req.path);
+  if (!space || space[3]?.includes('//') || /(?:^|\/)\.{1,2}(?:\/|$)/.test(space[3] || '')) return missing();
+  const directory = space[1] === 'docs' ? 'DOCUMENTATION' : 'SERVICE_DESK';
+  const slug = space[2].toLowerCase();
+  const resolved = await resolveHelpSpace(directory, slug);
+  if (!resolved) return missing();
+  if ('redirect' in resolved) {
     if (!read) return missing();
-    res.redirect(302,site.basePath+(match[2]||'')+query);
+    const rest = space[3] || '';
+    res.redirect(302, resolved.redirect + rest + query);
     return false;
   }
-  // Route only through the same public handlers that serve dedicated hosts.
+  if (space[2] !== slug) {
+    if (!read) return missing();
+    res.redirect(302, resolved.basePath + (space[3] || '') + query);
+    return false;
+  }
+  let route = space[3] || '/';
+  if (directory === 'DOCUMENTATION') {
+    const article = /^\/articles\/([a-z0-9-]+)$/.exec(route);
+    if (article) route = '/docs/' + article[1];
+    else if (route !== '/' && route !== '/sign-in' && !route.startsWith('/api/public/portals') && !route.startsWith('/portal-assets') && route !== '/sitemap.xml' && route !== '/robots.txt') return missing();
+  } else {
+    const request = /^\/requests\/([a-zA-Z0-9_-]+)$/.exec(route);
+    if (request) route = '/requests/' + request[1];
+    else if (route !== '/' && route !== '/sign-in' && !/^\/o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:new|help)\/[a-zA-Z0-9_-]+))?$/.test(route) && !route.startsWith('/api/public/portals') && !route.startsWith('/portal-assets')) return missing();
+  }
   req.url = route + query;
-  res.locals.portal = site;
+  res.locals.portal = resolved;
   return true;
 }
 

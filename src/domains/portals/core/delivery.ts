@@ -3,7 +3,9 @@ import nodemailer from 'nodemailer';
 import type { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { can } from '../../../platform/authz/workspace-authz.service.js';
+import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { resolveAddress } from './path-resolution.js';
+import { resolveHelpSpace } from './help-centre-resolution.js';
 import { resolvePortalHost } from './host-resolution.js';
 import { portalOrigin } from './identity.js';
 
@@ -19,9 +21,11 @@ async function authorizedMail(id:string){
   if((org?(!org.enabled || org.organization.disabledAt || org.portalId!==portal.id):r.visibility!=='OWN') || r.activity.deletedAt || r.activity.archivedAt || r.activity.workspace.visibility!=='PRIVATE' ||
     r.activity.workspace.lifecycleStatus!=='ACTIVE' || r.activity.workspaceId!==portal.workspaceId)return;
   const primary=portal.domains[0];
-  const p=primary ? await resolvePortalHost(primary.hostnameAscii,'serve') :
+  const help=portal.slug ? await resolveHelpSpace('SERVICE_DESK', portal.slug) : null;
+  const resolved=help && !('redirect' in help) ? help : primary ? await resolvePortalHost(primary.hostnameAscii,'serve') :
     portal.publicKey && await resolveAddress(portal.publicKey);
-  if(!p || p.id!==portal.id)return;
+  if(!resolved || resolved.id!==portal.id)return;
+  const p=resolved as import('./identity.js').HostPortal;
   if(job.recipientKind==='CUSTOMER'){
     if(org && !await prisma.customerOrganization.count({where:{id:org.organizationId,...selectedOrganisation(p.workspaceId)}}))return;
     if(job.recipientId!==r.requesterContactId)return;
@@ -29,16 +33,18 @@ async function authorizedMail(id:string){
       contact:{verifiedAt:{not:null},disabledAt:null,OR:[{linkedUserId:null},{linkedUser:{isAccountEnabled:true,emailVerified:true,lifecycleStatus:'ACTIVE'}}],
         memberships:org?{some:{organizationId:org.organizationId,revokedAt:null}}:undefined}},select:{contact:{select:{email:true}}}});
     if(!g)return;
-    return {to:g.contact.email,subject:'Update to your support request',text:'Open your request: '+portalOrigin(p)+'/o/'+(org?.id||'me')+'/requests/'+r.publicRef};
+    const href=p.basePath?.startsWith('/help') ? portalOrigin(p)+'/requests/'+r.publicRef : portalOrigin(p)+'/o/'+(org?.id||'me')+'/requests/'+r.publicRef;
+    return {to:g.contact.email,subject:'Update to your support request',text:'Open your request: '+href};
   }
-  const review=await prisma.portalStaffReview.findUnique({where:{workspaceId:p.workspaceId}});
   const user=await prisma.user.findFirst({where:{id:job.recipientId,isAccountEnabled:true,lifecycleStatus:'ACTIVE'}});
-  if(!user?.email || !review?.agentIds.includes(user.id) || !await can(user.id,user.globalRole,p.workspaceId,'VIEW_ACTIVITIES'))return;
+  if(!user?.email || !(await isEligibleDeskUser(user.id,p.workspaceId,'VIEW_ACTIVITIES')))return;
   if(job.event.startsWith('SLA:')){
     const notice=await prisma.portalSlaNotice.findUnique({where:{id:job.event.slice(4)},include:{cycle:true}});
     if(!notice || notice.recipientId!==user.id || notice.cycle.endedAt || notice.cycle.state!=='RUNNING' || (notice.kind==='WARNING' && (!notice.cycle.dueAt || notice.cycle.dueAt<new Date())))return;
   }
-  if(user.id!==r.activity.assigneeId && user.id!==review.agentIds[0])return;
+  const fallback=await deskNotificationRecipient(p.workspaceId,r.activity.assigneeId);
+  const owner=await prisma.workspace.findUnique({where:{id:p.workspaceId},select:{ownerUserId:true}});
+  if(user.id!==fallback && !(job.event.startsWith('SLA:') && owner?.ownerUserId===user.id && await isEligibleDeskUser(user.id,p.workspaceId,'VIEW_ACTIVITIES')))return;
   const href=(process.env.FRONTEND_URL || 'http://localhost:8080')+'/workspaces/'+p.workspaceId+'/portals/'+p.id+'/queue';
   return {to:user.email,subject:job.event.startsWith('SLA:')?'Service level alert':'Customer reply',text:'Review the request in the agent queue: '+href};
 }

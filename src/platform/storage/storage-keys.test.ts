@@ -77,6 +77,15 @@ describe('assertValidStorageKey', () => {
     );
   });
 
+  it('accepts portal and Help Centre logo keys', () => {
+    const portalLogo = createStorageKeyForDomain('PORTAL_LOGO', SAMPLE_UUID);
+    const helpCentreLogo = createStorageKeyForDomain('HELP_CENTRE_LOGO', SAMPLE_UUID);
+    assert.equal(portalLogo, `portals/logos/${SAMPLE_UUID}.png`);
+    assert.equal(helpCentreLogo, `system/help-centre/logos/${SAMPLE_UUID}.png`);
+    assert.doesNotThrow(() => assertValidStorageKey(portalLogo));
+    assert.doesNotThrow(() => assertValidStorageKey(helpCentreLogo));
+  });
+
   it('accepts users avatar keys', () => {
     assert.doesNotThrow(() =>
       assertValidStorageKey(`users/avatars/${SAMPLE_USER}/${SAMPLE_UUID}.webp`)

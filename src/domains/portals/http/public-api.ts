@@ -29,7 +29,12 @@ async function registrationEnabled(){
   const s=await prisma.instanceSettings.findUnique({where:{id:'INSTANCE'},select:{customerSelfRegistrationEnabled:true,smtpEnabled:true}});
   return Boolean(s?.smtpEnabled&&s.customerSelfRegistrationEnabled);
 }
-publicApi.get('/info',action(async (_req,res,p)=>res.json({canRegister:p.type==='SERVICE_DESK'&&await registrationEnabled(),name:p.name,type:p.type,mode:p.mode,branding:await publicBrand(p.branding)})));
+publicApi.get('/info',action(async (req,res,p)=>{
+  if(p.basePath?.startsWith('/help/support')){
+    try{await session(req,p);}catch{throw new RegistryError(404,'This page is unavailable.');}
+  }
+  res.json({canRegister:p.type==='SERVICE_DESK'&&await registrationEnabled(),name:p.name,type:p.type,mode:p.mode,branding:await publicBrand(p.branding)});
+}));
 publicApi.get('/logo',action(async(_req,res,p)=>{
   res.set('Cache-Control','no-store').type('image/png').send(await logo(p.id));
 }));
@@ -73,7 +78,18 @@ for (const method of ['put','delete'] as const) publicApi[method]('/session/avat
   if(p.type!=='SERVICE_DESK')throw new RegistryError(404,'Profile unavailable');
   const s=await session(req,p,true);await replaceAvatar(s.contactId,req.body?.image,method==='delete');res.sendStatus(204);
 }));
+publicApi.get('/requests/:ref',action(async(req,res,p)=>{
+  const customer=await session(req,p);
+  const row=await prisma.serviceRequest.findFirst({where:{publicRef:req.params.ref,requesterContactId:customer.contactId,requestType:{portalId:p.id}},select:{organizationPortalId:true,publicRef:true}});
+  if(!row)throw new RegistryError(404,'Request unavailable');
+  res.json({oid:row.organizationPortalId||'me',ref:row.publicRef});
+}));
 publicApi.delete('/session',action(async(req,res,p)=>{
+  if (p.basePath?.startsWith('/help')) {
+    const { endHelpSession } = await import('../core/help-centre-session.js');
+    await endHelpSession(req, res);
+    return;
+  }
   const s=await session(req,p,true);
   await prisma.portalSession.deleteMany({where:{hash:s.hash}});
   const {name,options}=portalCookie(p);
@@ -81,7 +97,9 @@ publicApi.delete('/session',action(async(req,res,p)=>{
 }));
 async function allowDocs(req:Request,p:HostPortal) {
   if(p.type!=='DOCUMENTATION')throw new RegistryError(404,'Article unavailable');
-  if(p.mode!=='PUBLIC')await session(req,p);
+  if(p.mode!=='PUBLIC'){
+    try{await session(req,p);}catch{throw new RegistryError(404,'Article unavailable');}
+  }
 }
 publicApi.get('/docs/tree',action(async(req,res,p)=>{
   await allowDocs(req,p);
@@ -132,7 +150,8 @@ publicApi.get('/orgs/:oid/help/:slug',action(async(req,res,p)=>res.json(await de
 publicApi.get('/orgs/:oid/requests/:ref',action(async(req,res,p)=>res.json(await desk.detail(p,await session(req,p),req.params.oid,req.params.ref))));
 publicApi.post('/orgs/:oid/requests',action(async(req,res,p)=>{
   const r=await desk.createRequest(p,await session(req,p,true),req.params.oid,req.get('Idempotency-Key'),req.body || {});
-  res.status(r.replay?200:201).json({ref:r.ref,href:(p.basePath||'')+'/o/'+req.params.oid+'/requests/'+r.ref});
+  const href=p.basePath?.startsWith('/help/support/') ? p.basePath+'/requests/'+r.ref : (p.basePath||'')+'/o/'+req.params.oid+'/requests/'+r.ref;
+  res.status(r.replay?200:201).json({ref:r.ref,href});
 }));
 publicApi.post('/orgs/:oid/requests/:ref/transitions',action(async(req,res,p)=>{
   await desk.customerTransition(p,await session(req,p,true),req.params.oid,req.params.ref,req.body?.edgeId);

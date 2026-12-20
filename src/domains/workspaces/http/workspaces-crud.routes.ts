@@ -1,5 +1,7 @@
 class ReservedWorkspaceKey extends Error {}
 import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
+import { provisionWorkspacePortal } from '../../portals/core/provision.js';
+import { RegistryError } from '../../portals/core/validation.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
@@ -440,9 +442,11 @@ router.post('/', async (req: any, res) => {
         });
 
         if (workspaceType === 'SERVICE_DESK') await provisionServiceGoals(tx,workspace.id);
+        await provisionWorkspacePortal(tx, { id: workspace.id, name: workspace.name, type: workspace.type, slug: workspace.slug, organisationScope: workspace.organisationScope }, ownerUserId);
         console.log(`✅ Workspace ${key} configured with cloned schemes`);
       } else {
         console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
+        await provisionWorkspacePortal(tx, { id: workspace.id, name: workspace.name, type: workspace.type, slug: workspace.slug, organisationScope: workspace.organisationScope }, ownerUserId);
       }
 
       return { workspace, template, clonedSchemes };
@@ -487,6 +491,7 @@ router.post('/', async (req: any, res) => {
     });
   } catch (error) {
     if(error instanceof ReservedWorkspaceKey) return res.status(409).json({success:false,message:'Workspace key is reserved'});
+    if(error instanceof RegistryError) return res.status(error.status).json({success:false,code:'WORKSPACE_CREATE_FAILED',message:error.message});
     console.error('Create workspace error:', error);
     res.status(500).json({ success: false, code: 'WORKSPACE_CREATE_FAILED', message: 'Workspace creation failed. No workspace or schemes were saved. Please try again.' });
   }

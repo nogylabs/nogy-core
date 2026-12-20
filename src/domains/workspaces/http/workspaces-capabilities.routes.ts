@@ -8,7 +8,7 @@ import {
 } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
 import { getArchiveCounts } from '../services/archive-list.service.js';
-import { canManagePortalsFromFacts } from '../../portals/core/portal-capabilities.js';
+import { canManagePortalsFromFacts, canViewPortalSettingsFromFacts } from '../../portals/core/portal-capabilities.js';
 
 const router = Router();
 
@@ -47,6 +47,13 @@ router.get('/:id/capabilities', async (req: any, res) => {
           isManagerWithConfigure: false,
           isSystemOrAdmin: true,
         }),
+        canViewPortalSettings: canViewPortalSettingsFromFacts({
+          lifecycleStatus: gate?.lifecycleStatus,
+          isOwner: gate?.ownerUserId === userId,
+          isMemberOrManager: true,
+          isSystemOrAdmin: true,
+        }),
+        canAccessDeskCustomers: gate?.type === 'SERVICE_DESK' && !archived,
         canManageBoards: !archived,
         canViewWiki: true,
         canEditWiki: !archived,
@@ -158,12 +165,25 @@ router.get('/:id/capabilities', async (req: any, res) => {
       isManagerWithConfigure: effective === 'WORKSPACE_MANAGER' && canConfigureWorkspace,
       isSystemOrAdmin: false,
     });
+    const canViewPortalSettings = canViewPortalSettingsFromFacts({
+      lifecycleStatus: gate?.lifecycleStatus,
+      isOwner: gate?.ownerUserId === userId || effective === 'WORKSPACE_OWNER',
+      isMemberOrManager:
+        effective === 'WORKSPACE_OWNER' || effective === 'WORKSPACE_MANAGER' || effective === 'WORKSPACE_MEMBER',
+      isSystemOrAdmin: false,
+    });
+    const canAccessDeskCustomers =
+      !archived &&
+      gate?.type === 'SERVICE_DESK' &&
+      (effective === 'WORKSPACE_OWNER' || effective === 'WORKSPACE_MANAGER' || effective === 'WORKSPACE_MEMBER');
 
     return res.json({
       workspaceType:gate?.type, lifecycleStatus: gate?.lifecycleStatus ?? 'ACTIVE',
       canAccessWorkspaceSettings,
       canConfigureWorkspace,
       canManagePortals,
+      canViewPortalSettings,
+      canAccessDeskCustomers,
       canManageBoards,
       canViewWiki,
       canEditWiki,

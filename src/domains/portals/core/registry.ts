@@ -1,11 +1,19 @@
 import { installationOrigin, portalKey } from './path-resolution.js';
-import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
 import { Prisma, type PortalPolicy } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { isAdminOrSystemAdmin } from '../../access-control/policies/index.js';
 import { RegistryError, body, flag, hostname, hostnameAllowed, invalid, revision, text } from './validation.js';
+import {
+  assertPortalSlug,
+  claimDirectorySlug,
+  eligiblePortalType,
+  lockSlugReservations,
+  provisionWorkspacePortal,
+  rememberDirectorySlug,
+} from './provision.js';
 
 type Tx = Prisma.TransactionClient;
-export type Actor = { userId: string };
+export type Actor = { userId: string; globalRole?: string };
 export const policyId = 'INSTANCE';
 const domainSelect = {
   challengeGeneration: true, challengeExpiresAt: true, lastRetryAt: true,
@@ -18,7 +26,7 @@ type Detail = Prisma.WorkspacePortalGetPayload<{ include: typeof details }>;
 
 function present(p: Detail, policy: PortalPolicy) {
   const primary = p.domains.find(d => d.primary && !d.detachedAt);
-  const pathReady = p.publicKey && installationOrigin() && !p.domains.some(d => !d.detachedAt);
+  const pathReady = Boolean(p.slug && installationOrigin());
   const servingReady = Boolean(policy.enabled && !p.archivedAt && p.desiredEnabled && (pathReady || (primary &&
     hostnameAllowed(primary.hostnameAscii, policy) && primary.state === 'VERIFIED' &&
     primary.proofValidUntil && primary.proofValidUntil > new Date() &&
@@ -29,6 +37,21 @@ function present(p: Detail, policy: PortalPolicy) {
     allowedActions: p.archivedAt ? [] : ['edit', 'attach', 'archive'],
     domains: p.domains.map(d => ({ ...d, allowedActions: d.detachedAt ? [] : d.state === 'DISABLED' ? ['detach'] :
       ['challenge', ...(d.checks.length ? ['retry'] : []), ...(d.primary ? [] : ['primary']), 'disable', 'detach'] })) };
+}
+
+async function withDeskAccess<T extends { id: string; type: string }>(portal: T, workspaceId: string) {
+  if (portal.type !== 'SERVICE_DESK') return portal;
+  const { deskPortalAccess } = await import('./customer-entitlements.js');
+  const access = await deskPortalAccess(portal.id);
+  if (!access) return { ...portal, workspaceId };
+  // Keep portalAccess from the row already loaded. A second read can lag an open transaction.
+  return {
+    ...portal,
+    organisationScope: access.organisationScope,
+    organisations: access.organisations,
+    organisationCount: access.organisationCount,
+    workspaceId,
+  };
 }
 
 // Policy and quota decisions serialize across workspace boundaries, including global hostname claims.
@@ -79,19 +102,23 @@ export async function policyPatch(actor: Actor, match: string | undefined, raw: 
   });
 }
 
-async function authorize(tx: Tx, wid: string, actor: Actor) {
-  await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${wid} FOR SHARE`;
-  const w = await tx.workspace.findUnique({ where: { id: wid }, select: { ownerUserId: true, lifecycleStatus: true, slug: true } });
+async function authorize(tx: Tx, wid: string, actor: Actor, write = false) {
+  if (write) await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${wid} FOR UPDATE`;
+  else await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${wid} FOR SHARE`;
+  const w = await tx.workspace.findUnique({ where: { id: wid }, select: { ownerUserId: true, lifecycleStatus: true, slug: true, type: true, name: true, organisationScope: true } });
   if (!w) throw new RegistryError(404, 'Workspace not found');
-  if (w.ownerUserId !== actor.userId) {
+  const actorUser = await tx.user.findUnique({ where: { id: actor.userId }, select: { globalRole: true } });
+  const globalRole = actor.globalRole ?? actorUser?.globalRole;
+  if (!isAdminOrSystemAdmin(globalRole) && w.ownerUserId !== actor.userId) {
     const member = await tx.workspaceMembership.findUnique({ where: { workspaceId_userId: { workspaceId: wid, userId: actor.userId } } });
-    const permission = member?.role === 'MANAGER' && await tx.workspaceRolePermission.findFirst({
+    const canRead = member?.role === 'MEMBER' || member?.role === 'MANAGER';
+    const canWrite = member?.role === 'MANAGER' && await tx.workspaceRolePermission.findFirst({
       where: { workspaceId: wid, role: 'MANAGER', enabled: true, permission: { code: 'CONFIGURE_WORKSPACE' } },
     });
-    if (!permission) throw new RegistryError(403, 'Workspace management access required');
+    if (write ? !canWrite : !canRead) throw new RegistryError(403, write ? 'Workspace management access required' : 'Portal settings access required');
   }
   if (w.lifecycleStatus !== 'ACTIVE') throw new RegistryError(409, 'Workspace is archived');
-  return w.slug.toLowerCase();
+  return w;
 }
 
 async function findPortal(tx: Tx, workspaceId: string, id: string) {
@@ -114,11 +141,12 @@ export function availableDomains(wid: string, actor: Actor) {
 
 export function list(wid: string, actor: Actor) {
   return prisma.$transaction(async tx => {
-    const workspaceKey = await authorize(tx, wid, actor);
+    const workspace = await authorize(tx, wid, actor);
     const policy = await tx.portalPolicy.findUniqueOrThrow({ where: { id: policyId } });
     const rows = await tx.workspacePortal.findMany({ where: { workspaceId: wid, archivedAt: null }, include: details, orderBy: { slug: 'asc' } });
-    const {type:workspaceType}=await tx.workspace.findUniqueOrThrow({where:{id:wid},select:{type:true}});
-    return { workspaceKey, workspaceType, portals: rows.map(p => present(p, policy)) };
+    const portals = [];
+    for (const row of rows) portals.push(await withDeskAccess(present(row, policy), wid));
+    return { workspaceKey: workspace.slug.toLowerCase(), workspaceType: workspace.type, portals };
   });
 }
 
@@ -126,7 +154,7 @@ export function read(wid: string, id: string, actor: Actor) {
   return prisma.$transaction(async tx => {
     await authorize(tx, wid, actor);
     const policy = await tx.portalPolicy.findUniqueOrThrow({ where: { id: policyId } });
-    return present(await findPortal(tx, wid, id), policy);
+    return withDeskAccess(present(await findPortal(tx, wid, id), policy), wid);
   });
 }
 
@@ -137,29 +165,29 @@ export function create(wid: string, actor: Actor, raw: unknown) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) invalid('Invalid slug');
   const type = fields.type;
   if (type !== 'DOCUMENTATION' && type !== 'SERVICE_DESK') invalid('Invalid type');
+  assertPortalSlug(slug);
   return transaction(async (tx, policy) => {
-    await authorize(tx, wid, actor);
-    if (await tx.workspacePortal.count({ where: { workspaceId: wid, archivedAt: null } }) >= policy.maxPortals) {
-      throw new RegistryError(409, 'Portal quota reached');
+    const workspace = await authorize(tx, wid, actor, true);
+    if (!eligiblePortalType(workspace.type) || workspace.type !== type) {
+      throw new RegistryError(409, 'This workspace uses one matching portal provisioned with the workspace.');
     }
-    const p = await tx.workspacePortal.create({ data: { workspaceId: wid, name, type, slug, mode: type === 'DOCUMENTATION' ? 'RESTRICTED' : 'CUSTOMER' }, include: details });
-    if (type === 'SERVICE_DESK' && await tx.workspace.count({where:{id:wid,type:'SERVICE_DESK'}})) {
-      await provisionServiceGoals(tx,wid,{id:p.id,actorId:actor.userId});
-      const scope=await tx.workspace.findUniqueOrThrow({where:{id:wid},select:{organisationScope:true}});
-      if(scope.organisationScope!=='LEGACY'){
-        const organisations=await tx.customerOrganization.findMany({where:{catalogueKey:{not:null},workspaces:scope.organisationScope==='ALL'?{none:{workspaceId:wid}}:{some:{workspaceId:wid}}},select:{id:true,name:true}});
-        if(organisations.length)await tx.organizationPortal.createMany({data:organisations.map(o=>({portalId:p.id,organizationId:o.id,brandName:o.name})),skipDuplicates:true});
-      }
+    if (await tx.workspacePortal.findUnique({ where: { workspaceId: wid }, select: { id: true } })) {
+      throw new RegistryError(409, 'This workspace already has a portal.');
     }
+    const claimed = await claimDirectorySlug(tx, type, slug);
+    const created = await tx.workspacePortal.create({ data: { workspaceId: wid, name, type, slug: claimed, mode: type === 'DOCUMENTATION' ? 'RESTRICTED' : 'CUSTOMER' } });
+    await rememberDirectorySlug(tx, type, claimed, created.id, wid);
+    const provisioned = await provisionWorkspacePortal(tx, { ...workspace, id: wid }, actor.userId);
+    const p = await findPortal(tx, wid, (provisioned ?? created).id);
     await audit(tx, actor, 'WorkspacePortal', p.id, 'PORTAL_CREATED', null, p);
-    return present(p, policy);
+    return withDeskAccess(present(p, policy), wid);
   });
 }
 
 type Mutation = (tx: Tx, portal: Detail, policy: PortalPolicy) => Promise<Prisma.WorkspacePortalUpdateInput>;
 export function change(wid: string, id: string, actor: Actor, match: string | undefined, action: string, mutate: Mutation,serial=false) {
   return transaction(async (tx, policy) => {
-    await authorize(tx, wid, actor);
+    await authorize(tx, wid, actor, true);
     await tx.$queryRaw`SELECT id FROM "WorkspacePortal" WHERE id = ${id} AND "workspaceId" = ${wid} FOR UPDATE`;
     const prev = await findPortal(tx, wid, id);
     revision(match, prev.revision);
@@ -167,14 +195,25 @@ export function change(wid: string, id: string, actor: Actor, match: string | un
     const data = await mutate(tx, prev, policy);
     const next = await tx.workspacePortal.update({ where: { id }, data: { ...data, revision: { increment: 1 } }, include: details });
     await audit(tx, actor, 'WorkspacePortal', id, action, prev, next);
-    return present(next, policy);
+    return withDeskAccess(present(next, policy), wid);
   },serial);
 }
 
 export function patch(wid: string, id: string, actor: Actor, match: string | undefined, raw: unknown) {
-  const f = body(raw, ['name','branding','desiredEnabled','mode','confirmPublic','archive','publicKey']);
+  const f = body(raw, ['name','branding','desiredEnabled','mode','confirmPublic','archive','publicKey','slug','portalAccess']);
   return change(wid, id, actor, match, 'PORTAL_UPDATED', async (tx, p) => {
     const data: Prisma.WorkspacePortalUpdateInput = {};
+    if ('slug' in f) {
+      const slug = text(f.slug, 'slug', 80).toLowerCase();
+      assertPortalSlug(slug);
+      if (slug !== p.slug) {
+        await lockSlugReservations(tx, p.type, [p.slug, slug]);
+        await claimDirectorySlug(tx, p.type, slug, p.id);
+        await rememberDirectorySlug(tx, p.type, p.slug, p.id, wid);
+        await rememberDirectorySlug(tx, p.type, slug, p.id, wid);
+        data.slug = slug;
+      }
+    }
     const needsKey = f.desiredEnabled === true && !p.publicKey && !p.domains.some(d=>!d.detachedAt);
     if ('publicKey' in f || needsKey) {
       const key = 'publicKey' in f ? text(f.publicKey,'public address',80).toLowerCase() :
@@ -206,6 +245,11 @@ export function patch(wid: string, id: string, actor: Actor, match: string | und
       data.branding = { ...(p.branding as Prisma.JsonObject), version:1, ...(typeof brand.colour==='string'?{colour:brand.colour}:{}), accent: brand.accent, welcome: brand.welcome.trim(), sections };
     }
     if ('desiredEnabled' in f) data.desiredEnabled = flag(f.desiredEnabled, 'desiredEnabled');
+    if ('portalAccess' in f) {
+      if (p.type !== 'SERVICE_DESK') invalid('Portal access applies to service desks');
+      if (f.portalAccess !== 'OPEN' && f.portalAccess !== 'RESTRICTED') invalid('Choose Open or Restricted portal access');
+      data.portalAccess = f.portalAccess;
+    }
     if ('mode' in f) {
       if (p.type !== 'DOCUMENTATION' || (f.mode !== 'RESTRICTED' && f.mode !== 'PUBLIC')) invalid('Invalid documentation mode');
       if (f.mode === 'PUBLIC' && p.mode !== 'PUBLIC' && f.confirmPublic !== true) invalid('Confirm public documentation');

@@ -15,3 +15,13 @@ export function canManagePortalsFromFacts(facts: PortalManageFacts): boolean {
   if (facts.isOwner) return true;
   return facts.isManagerWithConfigure;
 }
+
+export function canViewPortalSettingsFromFacts(facts: {
+  lifecycleStatus: string | null | undefined;
+  isOwner: boolean;
+  isMemberOrManager: boolean;
+  isSystemOrAdmin: boolean;
+}): boolean {
+  if (facts.lifecycleStatus === 'ARCHIVED') return false;
+  return facts.isSystemOrAdmin || facts.isOwner || facts.isMemberOrManager;
+}

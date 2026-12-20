@@ -1,5 +1,6 @@
 erDiagram
-  WORKSPACE ||--o{ WORKSPACE_PORTAL : hosts
+  WORKSPACE ||--o| WORKSPACE_PORTAL : hosts
+  WORKSPACE_PORTAL ||--o{ PORTAL_SLUG_RESERVATION : reserves
   WORKSPACE_PORTAL |o--o{ PORTAL_DOMAIN : reserves
   PORTAL_POLICY {
     string id
@@ -13,10 +14,20 @@ erDiagram
     int maxDomains
     int proofTtlSeconds
     int revision
+    json helpCentre
   }
   PORTAL_KEY_RESERVATION {
     string id
     string publicKey
+    string portalId
+    string workspaceId
+    datetime reservedAt
+    datetime expiresAt
+  }
+  PORTAL_SLUG_RESERVATION {
+    string id
+    string directory
+    string normalizedSlug
     string portalId
     string workspaceId
     datetime reservedAt
@@ -34,12 +45,13 @@ erDiagram
   PORTAL_CONTACT ||--o{ PORTAL_ACCESS_REQUEST : requests
   WORKSPACE_PORTAL {
     boolean requireCustomerApproval
+    string portalAccess
     string publicKey "optional unique shortcut"
     string id
-    string workspaceId
+    string workspaceId "unique"
     string type
     string name
-    string slug
+    string slug "unique per directory"
     string mode
     boolean desiredEnabled
     json branding
@@ -84,6 +96,8 @@ erDiagram
   PORTAL_CONTACT ||--o{ PORTAL_GRANT : contact
   PORTAL_GRANT ||--o{ PORTAL_CHALLENGE : grant
   PORTAL_GRANT ||--o{ PORTAL_SESSION : grant
+  PORTAL_CONTACT ||--o{ HELP_CENTRE_CUSTOMER_SESSION : contact
+  PORTAL_CONTACT ||--o| HELP_CENTRE_CUSTOMER_CHALLENGE : contact
   WORKSPACE_PORTAL ||--o{ PORTAL_PUBLICATION : portal
   WIKI_PAGE ||--o{ PORTAL_PUBLICATION : page
   PORTAL_PUBLICATION ||--o{ PORTAL_PUBLICATION_PATH : reserves
@@ -95,8 +109,8 @@ erDiagram
   PORTAL_PUBLICATION ||--o{ PORTAL_RELEASE : publication
   PORTAL_RELEASE ||--o{ PORTAL_RELEASE_ASSET : release
   STORED_FILE_LINK ||--o{ PORTAL_RELEASE_ASSET : link
-  WORKSPACE ||--o| PORTAL_STAFF_REVIEW : workspace
   WORKSPACE ||--o{ CUSTOMER_ORGANIZATION : workspace
+  USER ||--o{ CUSTOMER_ORGANIZATION : owns
   WORKSPACE_PORTAL ||--o{ ORGANIZATION_PORTAL : portal
   CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_PORTAL : organization
   CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_MEMBER : organization
@@ -123,6 +137,7 @@ erDiagram
     datetime verifiedAt
     datetime disabledAt
     string linkedUserId
+    int revision
   }
   PORTAL_GRANT {
     string chartView
@@ -154,6 +169,41 @@ erDiagram
     datetime expiresAt
     datetime idleUntil
     datetime revokedAt
+  }
+  HELP_CENTRE_CUSTOMER_SESSION {
+    string hash
+    string contactId
+    string host
+    datetime expiresAt
+    datetime idleUntil
+    datetime revokedAt
+  }
+  HELP_CENTRE_CUSTOMER_CHALLENGE {
+    string id
+    string contactId
+    string hash
+    string host
+    datetime expiresAt
+    datetime usedAt
+    string mailCipher
+    datetime sendAfter
+    int attempts
+  }
+  HELP_CENTRE_AUTH_RETURN_STATE {
+    string hash
+    string host
+    string emailHash
+    string destination
+    string browserHash
+    datetime expiresAt
+  }
+  HELP_CENTRE_STAFF_EXCHANGE {
+    string hash
+    string userId
+    string contactId
+    string host
+    datetime expiresAt
+    datetime usedAt
   }
   PORTAL_PUBLICATION {
     string id
@@ -193,19 +243,14 @@ erDiagram
     string checksum
     string name
   }
-  PORTAL_STAFF_REVIEW {
-    string workspaceId
-    string reviewerId
-    stringArray approvedIds
-    stringArray agentIds
-    datetime updatedAt
-  }
   CUSTOMER_ORGANIZATION {
     string catalogueKey "unique catalogue identity"
     string id
     string workspaceId
     string name
     string normalizedName
+    string description
+    string ownerUserId "optional"
     datetime disabledAt
   }
   ORGANIZATION_PORTAL {
@@ -220,7 +265,15 @@ erDiagram
     string organizationId
     string contactId
     datetime revokedAt
+    datetime createdAt
   }
+  ORGANIZATION_CATALOGUE_LINK {
+    string organizationId
+    string entityId
+    datetime createdAt
+  }
+  CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_CATALOGUE_LINK : links
+  CATALOGUE_ENTITY ||--o{ ORGANIZATION_CATALOGUE_LINK : linked
   PORTAL_REQUEST_TYPE {
     int displayOrder
     stringArray customerTransitionIds

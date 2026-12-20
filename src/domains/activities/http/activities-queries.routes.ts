@@ -11,6 +11,7 @@ import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-sch
 import { getActivitySprintFieldContext } from '../services/activity-sprint-field.service.js';
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 import { activityTextQWhereForWorkspace } from '../../search/services/activity-fts-engine.service.js';
+import { isEligibleDeskUser } from '../../portals/core/desk-staff.js';
 
 const router = Router();
 
@@ -899,8 +900,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
     const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
 
     if (screenFields.some(field => field.fieldType === 'SLA')) {
-      const review = await prisma.portalStaffReview.findUnique({where:{workspaceId},select:{agentIds:true}});
-      if (review?.agentIds.includes(actorId)) {
+      if (await isEligibleDeskUser(actorId, workspaceId, 'VIEW_ACTIVITIES')) {
         const clocks = await prisma.portalSlaCycle.findMany({where:{request:{activityId:activity.id}},include:{policy:{select:{fieldId:true}}},orderBy:{number:'asc'}});
         for (const clock of clocks) existingFieldValues.set(clock.policy.fieldId, {
           state:clock.breachedAt ? 'BREACHED' : clock.state,dueAt:clock.dueAt,endedAt:clock.endedAt,
@@ -1051,8 +1051,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       console.warn('activity child capabilities failed', capErr);
     }
 
-    const serviceRequest = await prisma.serviceRequest.findUnique({where:{activityId:activity.id},select:{publicRef:true,requestType:{select:{portalId:true}},activity:{select:{workspace:{select:{supportReview:{select:{agentIds:true}}}}}}}});
-    const serviceDesk = serviceRequest?.activity.workspace.supportReview?.agentIds.includes(actorId) ? {
+    const serviceRequest = await prisma.serviceRequest.findUnique({where:{activityId:activity.id},select:{publicRef:true,requestType:{select:{portalId:true}},activity:{select:{workspaceId:true}}}});
+    const serviceDesk = serviceRequest && await isEligibleDeskUser(actorId, serviceRequest.activity.workspaceId, 'VIEW_ACTIVITIES') ? {
       ref:serviceRequest.publicRef,portalId:serviceRequest.requestType.portalId,
     } : undefined;
     const result = {

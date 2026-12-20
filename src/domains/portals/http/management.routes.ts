@@ -1,4 +1,6 @@
 import {replaceLogo} from '../core/portal-brand.js';
+import {patchHelpCentre, readHelpCentre} from '../core/help-centre-settings.js';
+import {readHelpCentreLogo, replaceHelpCentreLogo} from '../core/help-centre-brand.js';
 import * as desk from '../core/support.js';
 import { policy as slaPolicy } from '../core/service-clock.js';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
@@ -10,8 +12,9 @@ import { candidates, publicationCommand, previewRelease } from '../core/publicat
 import { invite } from '../core/identity.js';
 import { rotate, retry } from '../core/checks.js';
 import * as registry from '../core/registry.js';
+import * as customers from '../core/customer-directory.js';
 
-type AuthenticatedRequest = Request & { user: registry.Actor };
+type AuthenticatedRequest = Request & { user: registry.Actor & { globalRole?: string } };
 
 function handle(run: (req: AuthenticatedRequest, res: Response) => Promise<void>): RequestHandler {
   return (req, res) => {
@@ -37,6 +40,20 @@ portalPolicyRouter.get('/policy', requireAdminReadOnlyOrSystemAdmin, handle(asyn
 }));
 portalPolicyRouter.patch('/policy', requireSystemAdmin, handle(async (req, res) => {
   res.json({ policy: await registry.policyPatch(req.user, req.get('If-Match'), req.body) });
+}));
+portalPolicyRouter.get('/help-centre', requireAdminReadOnlyOrSystemAdmin, handle(async (req, res) => {
+  res.json({ canEdit: !(req as typeof req & { isReadOnly?: boolean }).isReadOnly, ...(await readHelpCentre()) });
+}));
+portalPolicyRouter.patch('/help-centre', requireSystemAdmin, handle(async (req, res) => {
+  await patchHelpCentre(req.user, req.get('If-Match'), req.body);
+  res.json({ canEdit: true, ...(await readHelpCentre()) });
+}));
+portalPolicyRouter.get('/help-centre/logo', requireAdminReadOnlyOrSystemAdmin, handle(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').type('image/png').send(await readHelpCentreLogo());
+}));
+portalPolicyRouter.post('/help-centre/logo', requireSystemAdmin, handle(async (req, res) => {
+  await replaceHelpCentreLogo(req.user, req.get('If-Match'), req.body?.image ?? null);
+  res.json({ canEdit: true, ...(await readHelpCentre()) });
 }));
 portalPolicyRouter.post('/reservations/:did/release', requireSystemAdmin, handle(async (req, res) => {
   await registry.release(req.params.did, req.user, req.get('If-Match'), req.body);
@@ -94,6 +111,8 @@ workspacePortalsRouter.get('/:pid/grants',handle(async(req,res)=>{
   res.json({grants});
 }));
 workspacePortalsRouter.post('/:pid/grants',handle(async(req,res)=>{
+  const portal=await registry.read(req.params.wid,req.params.pid,req.user);
+  if(portal.type==='SERVICE_DESK')throw new RegistryError(410,'Desk access is managed in Portal settings');
   res.json({portal:await invite(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body?.email,req.body?.revoke===true)});
 }));
 
@@ -105,6 +124,43 @@ workspacePortalsRouter.get('/:pid/publications/preview/:pageId',handle(async(req
 }));
 workspacePortalsRouter.post('/:pid/publications',handle(async(req,res)=>{
   res.json({portal:await publicationCommand(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {})});
+}));
+
+workspacePortalsRouter.get('/:pid/desk-organisations',handle(async(req,res)=>{
+  res.json(await customers.listDeskOrganisations(req.params.wid,req.params.pid,req.user));
+}));
+workspacePortalsRouter.post('/:pid/desk-organisations',handle(async(req,res)=>{
+  res.status(201).json(await customers.createDeskOrganisation(req.params.wid,req.params.pid,req.user,req.body || {}));
+}));
+workspacePortalsRouter.get('/:pid/customers',handle(async(req,res)=>{
+  res.json(await customers.listDeskCustomers(req.params.wid,req.params.pid,req.user,req.query));
+}));
+workspacePortalsRouter.get('/:pid/customers/lookup',handle(async(req,res)=>{
+  res.json(await customers.lookupDeskCustomer(req.params.wid,req.params.pid,req.user,req.query.email));
+}));
+workspacePortalsRouter.post('/:pid/customers/add',handle(async(req,res)=>{
+  res.json(await customers.addDeskCustomer(req.params.wid,req.params.pid,req.user,req.body || {}));
+}));
+workspacePortalsRouter.post('/:pid/customers/create',handle(async(req,res)=>{
+  res.status(201).json(await customers.createDeskCustomer(req.params.wid,req.params.pid,req.user,req.body || {}));
+}));
+workspacePortalsRouter.get('/:pid/customers/:cid',handle(async(req,res)=>{
+  res.json(await customers.getDeskCustomer(req.params.wid,req.params.pid,req.user,req.params.cid));
+}));
+workspacePortalsRouter.get('/:pid/customers/:cid/activities',handle(async(req,res)=>{
+  res.json(await customers.listDeskCustomerActivities(req.params.wid,req.params.pid,req.user,req.params.cid,req.query));
+}));
+workspacePortalsRouter.patch('/:pid/customers/:cid/membership',handle(async(req,res)=>{
+  res.json(await customers.updateDeskMembership(req.params.wid,req.params.pid,req.user,req.params.cid,req.body || {}));
+}));
+workspacePortalsRouter.post('/:pid/customers/:cid/access',handle(async(req,res)=>{
+  res.json(await customers.setDeskCustomerAccess(req.params.wid,req.params.pid,req.user,req.params.cid,req.body?.disabled===true,req.body?.revision));
+}));
+workspacePortalsRouter.patch('/:pid/customers/:cid',handle(async(req,res)=>{
+  res.json(await customers.editDeskCustomer(req.params.wid,req.params.pid,req.user,req.params.cid,req.body || {}));
+}));
+workspacePortalsRouter.post('/:pid/customers/:cid/message',handle(async(req,res)=>{
+  res.json(await customers.sendDeskCustomerMessage(req.params.wid,req.params.pid,req.user,req.params.cid,req.body || {}));
 }));
 
 workspacePortalsRouter.get('/:pid/desk',handle(async(req,res)=>{

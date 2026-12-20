@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { invalid, text } from './validation.js';
 import { liveArticles } from './publication.js';
+import { isEligibleDeskUser } from './desk-staff.js';
 
 type Tx=Prisma.TransactionClient;
 const list=(v:unknown):string[]=>Array.isArray(v)?[...new Set(v.map(x=>text(x,'selection')))]:[];
@@ -24,8 +25,7 @@ export async function saveOffering(tx:Tx,wid:string,pid:string,v:Record<string,u
   const componentScope={...attached(wid),type:'COMPONENT' as const,relationsTo:{some:{sourceEntityId:primary.id,relationshipType:primary.type==='PRODUCT'?'PRODUCT_COMPONENT' as const:'SERVICE_COMPONENT' as const}}};
   if(await tx.catalogueEntity.count({where:{...componentScope,id:{in:components},...(relatedEntityId?{AND:{relationsTo:{some:{sourceEntityId:relatedEntityId,relationshipType:'SERVICE_COMPONENT'}}}}:{})}})!==components.length)invalid('Components must belong to the selected offering');
   const defaultAgentId=v.defaultAgentId?text(v.defaultAgentId,'agent'):null;
-  const staff=await tx.portalStaffReview.findUnique({where:{workspaceId:wid}});
-  if(defaultAgentId && !staff?.agentIds.includes(defaultAgentId))invalid('Choose a reviewed service agent');
+  if(defaultAgentId && !(await isEligibleDeskUser(defaultAgentId,wid,'ASSIGNABLE_USER')))invalid('Choose an assignable workspace member');
   const data={portalId:pid,name:text(v.name,'customer label'),description:text(v.description,'customer description',800),enabled:v.enabled!==false,relatedEntityId,defaultAgentId};
   const o=await tx.portalOffering.upsert({where:{requestTypeId_entityId:{requestTypeId:type.id,entityId:primary.id}},create:{...data,entityId:primary.id,requestTypeId:type.id},update:data});
   await tx.portalOfferingAudience.deleteMany({where:{offeringId:o.id,organizationPortalId:{notIn:audienceIds}}});

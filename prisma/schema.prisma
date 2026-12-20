@@ -80,6 +80,7 @@ model User {
   activityFormsUpdated         ActivityForm[]              @relation("ActivityFormUpdatedBy")
   /// NG-759-P15 / NGF-045 — hybrid catalogue ownership + editor grants
   catalogueEntitiesOwned   CatalogueEntity[]  @relation("CatalogueEntityOwner")
+  customerOrganizationsOwned CustomerOrganization[] @relation("CustomerOrganizationOwner")
   catalogueEntitiesCreated CatalogueEntity[]  @relation("CatalogueEntityCreatedBy")
   productVersionsCreated   ProductVersion[]   @relation("ProductVersionCreatedBy")
   catalogueEditors         CatalogueEditor[]
@@ -303,8 +304,8 @@ model Workspace {
   organisationScope String @default("LEGACY")
   organisationLinks WorkspaceOrganisation[]
   customerOrganizations CustomerOrganization[]
-  supportReview PortalStaffReview?
   portals                    WorkspacePortal[]
+  portalSlugReservations     PortalSlugReservation[]
   id                         String                      @id @default(uuid())
   name                       String
   slug                       String                      @unique
@@ -1774,6 +1775,7 @@ enum ActivityEventType {
 enum StoredFileOwnerType {
   PORTAL_CONTACT
   PORTAL
+  HELP_CENTRE
   ACTIVITY
   USER
   WORKSPACE
@@ -2277,6 +2279,7 @@ model CatalogueEntity {
   relationsTo    CatalogueRelationship[] @relation("CatalogueRelTarget")
   workspaces     CatalogueWorkspace[]
   editors        CatalogueEditor[]
+  organisationLinks OrganizationCatalogueLink[]
 
   @@unique([type, nameNormalized])
   @@index([type, archivedAt])
@@ -2368,6 +2371,12 @@ enum PortalMode {
   CUSTOMER
 }
 
+enum HelpCentrePortalAccess {
+  PUBLIC
+  OPEN
+  RESTRICTED
+}
+
 model PortalPolicy {
   id                String   @id @default("INSTANCE")
   enabled           Boolean  @default(false)
@@ -2381,6 +2390,8 @@ model PortalPolicy {
   maxDomains        Int      @default(10)
   proofTtlSeconds   Int      @default(86400)
   revision          Int      @default(1)
+  /// Installation Help Centre branding, modules and directory defaults.
+  helpCentre        Json     @default("{}")
 }
 
 /// Former portal public keys reserved for safe reading redirects (Q796.4).
@@ -2391,6 +2402,22 @@ model PortalKeyReservation {
   workspaceId String?
   reservedAt  DateTime @default(now())
   expiresAt   DateTime?
+}
+
+/// Directory-scoped current and former portal slugs (G2).
+model PortalSlugReservation {
+  id             String      @id @default(uuid())
+  directory      PortalType
+  normalizedSlug String
+  portalId       String?
+  workspaceId    String?
+  reservedAt     DateTime    @default(now())
+  expiresAt      DateTime?
+  portal         WorkspacePortal? @relation(fields: [portalId], references: [id], onDelete: SetNull)
+  workspace      Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@unique([directory, normalizedSlug])
+  @@index([portalId])
 }
 
 model PortalAuthReturnState {
@@ -2420,8 +2447,10 @@ model PortalAccessRequest {
 
 model WorkspacePortal {
   requireCustomerApproval Boolean @default(false)
+  portalAccess HelpCentrePortalAccess @default(OPEN)
   accessRequests PortalAccessRequest[]
   returnStates PortalAuthReturnState[]
+  slugReservations PortalSlugReservation[]
   publicKey String? @unique
   organizationLinks OrganizationPortal[]
   requestTypes PortalRequestType[]
@@ -2430,7 +2459,7 @@ model WorkspacePortal {
   publications PortalPublication[]
   grants PortalGrant[]
   id             String        @id @default(uuid())
-  workspaceId    String
+  workspaceId    String        @unique
   workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   type           PortalType
   name           String
@@ -2443,7 +2472,7 @@ model WorkspacePortal {
   archivedAt     DateTime?
   domains        PortalDomain[]
 
-  @@unique([workspaceId, slug])
+  @@unique([type, slug])
 }
 
 model PortalDomain {
@@ -2493,8 +2522,11 @@ model PortalContact {
   verifiedAt DateTime?
   disabledAt DateTime?
   linkedUserId String? @unique
+  revision Int @default(1)
   linkedUser User? @relation(fields: [linkedUserId], references: [id], onDelete: Restrict)
   grants PortalGrant[]
+  helpCentreSessions HelpCentreCustomerSession[]
+  helpCentreChallenge HelpCentreCustomerChallenge?
 }
 
 model PortalGrant {
@@ -2538,6 +2570,51 @@ model PortalSession {
   revokedAt DateTime?
   grant PortalGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
   @@index([grantId, expiresAt])
+}
+
+model HelpCentreCustomerSession {
+  hash String @id
+  contactId String
+  host String
+  expiresAt DateTime
+  idleUntil DateTime
+  revokedAt DateTime?
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  @@index([contactId, expiresAt])
+}
+
+model HelpCentreCustomerChallenge {
+  id String @id @default(uuid())
+  contactId String @unique
+  hash String @unique
+  host String
+  expiresAt DateTime
+  usedAt DateTime?
+  mailCipher String?
+  sendAfter DateTime @default(now())
+  attempts Int @default(0)
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  @@index([sendAfter])
+}
+
+model HelpCentreAuthReturnState {
+  hash String @id
+  host String
+  emailHash String
+  destination String
+  browserHash String @default("")
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
+model HelpCentreStaffExchange {
+  hash String @id
+  userId String
+  contactId String
+  host String
+  expiresAt DateTime
+  usedAt DateTime?
+  @@index([expiresAt])
 }
 
 model PortalPublication {
@@ -2594,15 +2671,6 @@ model PortalReleaseAsset {
   @@unique([releaseId, linkId])
 }
 
-model PortalStaffReview {
-  workspaceId String @id
-  reviewerId String
-  approvedIds String[]
-  agentIds String[]
-  updatedAt DateTime @updatedAt
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-}
-
 model CustomerOrganization {
   catalogueKey String? @unique
   workspaces WorkspaceOrganisation[]
@@ -2611,11 +2679,26 @@ model CustomerOrganization {
   workspaceId String?
   name String
   normalizedName String
+  description String @default("")
+  ownerUserId String?
   disabledAt DateTime?
   workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  owner User? @relation("CustomerOrganizationOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   portals OrganizationPortal[]
   members OrganizationMember[]
+  catalogueLinks OrganizationCatalogueLink[]
   @@unique([workspaceId, normalizedName])
+  @@index([ownerUserId])
+}
+
+model OrganizationCatalogueLink {
+  organizationId String
+  entityId String
+  createdAt DateTime @default(now())
+  organization CustomerOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entity CatalogueEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  @@id([organizationId, entityId])
+  @@index([entityId])
 }
 
 model WorkspaceOrganisation {
@@ -2645,6 +2728,7 @@ model OrganizationMember {
   organizationId String
   contactId String
   revokedAt DateTime?
+  createdAt DateTime @default(now())
   organization CustomerOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
   @@id([organizationId, contactId])

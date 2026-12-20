@@ -643,6 +643,10 @@ router.post('/:id/members', async (req: any, res) => {
   } catch (err) {
     if (sendAuthzError(res, err)) return;
     console.error('Add member error:', err);
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('private workspace') || message.includes('23514')) {
+      return res.status(409).json({ success: false, message: 'A service desk requires a private workspace' });
+    }
     return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
@@ -731,6 +735,10 @@ router.post('/:id/members/batch', async (req: any, res) => {
   } catch (err) {
     if (sendAuthzError(res, err)) return;
     console.error('Batch add members error:', err);
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('private workspace') || message.includes('23514')) {
+      return res.status(409).json({ success: false, message: 'A service desk requires a private workspace' });
+    }
     return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });

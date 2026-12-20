@@ -5,6 +5,7 @@ export type StorageDomain =
   | 'WIKI_ATTACHMENT'
   | 'WHITEBOARD_ATTACHMENT'
   | 'PORTAL_LOGO'
+  | 'HELP_CENTRE_LOGO'
   | 'PORTAL_AVATAR'
   | 'USER_AVATAR'
   | 'CHALLENGE_STEP_IMAGE'
@@ -17,6 +18,7 @@ export const STORAGE_DOMAIN_PREFIXES = {
   CHALLENGE_STEP_IMAGE: 'challenges/steps',
   FORM_LOGO: 'forms/logos',
   PORTAL_LOGO: 'portals/logos',
+  HELP_CENTRE_LOGO: 'system/help-centre/logos',
   PORTAL_AVATAR: 'portals/avatars',
 } as const satisfies Record<Exclude<StorageDomain, 'USER_AVATAR'>, string>;
 
@@ -62,6 +64,7 @@ export function createStorageKeyForDomain(
   }
 
   if(domain==='PORTAL_LOGO')return 'portals/logos/'+fileId+'.png';
+  if(domain==='HELP_CENTRE_LOGO')return 'system/help-centre/logos/'+fileId+'.png';
   const prefix = STORAGE_DOMAIN_PREFIXES[domain];
   return `${prefix}/${createPartitionedStorageKey(fileId)}`;
 }

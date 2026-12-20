@@ -169,10 +169,9 @@ erDiagram
   }
 
   %% see m_portals.mmd
-  WORKSPACE ||--o{ WORKSPACE_PORTAL : hosts
+  WORKSPACE ||--o| WORKSPACE_PORTAL : hosts
 
   %% Portal domain references
-  WORKSPACE ||--o| PORTAL_STAFF_REVIEW : workspace
   WORKSPACE ||--o{ CUSTOMER_ORGANIZATION : workspace
 
   WORKSPACE_ORGANISATION {

@@ -69,5 +69,12 @@ erDiagram
     string workspaceId FK
     string organizationId FK
   }
+  ORGANIZATION_CATALOGUE_LINK {
+    string organizationId PK_FK
+    string entityId PK_FK
+    datetime createdAt
+  }
   WORKSPACE ||--o{ WORKSPACE_ORGANISATION : scopes
   CUSTOMER_ORGANIZATION ||--o{ WORKSPACE_ORGANISATION : selected
+  CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_CATALOGUE_LINK : links
+  CATALOGUE_ENTITY ||--o{ ORGANIZATION_CATALOGUE_LINK : linked
