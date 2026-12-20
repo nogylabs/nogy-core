@@ -12,7 +12,9 @@ export async function resolvePortalHost(host: string, purpose: 'ask' | 'readines
   // A single statement observes changes to policy, portal, workspace and both domain
   // records together. Every request checks current state, including requests for assets.
   const [row] = await prisma.$queryRaw<HostRow[]>`
-    SELECT p.id, p."workspaceId", p.type, p.mode, p.name, p.branding,
+    SELECT p.id, p."workspaceId", p.type, CASE WHEN p.type='DOCUMENTATION' THEN
+      CASE WHEN p."portalAccess"='PUBLIC' THEN 'PUBLIC'::"PortalMode" ELSE 'RESTRICTED'::"PortalMode" END
+      ELSE p.mode END AS mode, p.name, p.branding,
            i."ingressMode", i."permittedSuffixes", i."reservedHosts",
            d."challengeHash", d."primary", main."hostnameAscii" AS "primaryHost",
            (d.state = 'VERIFIED' AND main.state = 'VERIFIED'

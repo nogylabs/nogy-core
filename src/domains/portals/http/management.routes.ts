@@ -1,3 +1,6 @@
+import {documentationVisibility} from '../core/documentation-visibility.js';
+import {liveArticles} from '../core/documentation-reader.js';
+import {WorkspaceAuthzError} from '../../../platform/authz/workspace-authz.errors.js';
 import {replaceLogo} from '../core/portal-brand.js';
 import {patchHelpCentre, readHelpCentre} from '../core/help-centre-settings.js';
 import {readHelpCentreLogo, replaceHelpCentreLogo} from '../core/help-centre-brand.js';
@@ -9,7 +12,7 @@ import { authenticateToken, requireAdminReadOnlyOrSystemAdmin, requireSystemAdmi
 import prisma from '../../../platform/persistence/prisma.js';
 import { RegistryError } from '../core/validation.js';
 import { candidates, publicationCommand, previewRelease } from '../core/publication.js';
-import { invite } from '../core/identity.js';
+
 import { rotate, retry } from '../core/checks.js';
 import * as registry from '../core/registry.js';
 import * as customers from '../core/customer-directory.js';
@@ -19,7 +22,8 @@ type AuthenticatedRequest = Request & { user: registry.Actor & { globalRole?: st
 function handle(run: (req: AuthenticatedRequest, res: Response) => Promise<void>): RequestHandler {
   return (req, res) => {
     run(req as AuthenticatedRequest, res).catch((err: unknown) => {
-      if(err instanceof Prisma.PrismaClientKnownRequestError && err.code==='P2034'){
+      if(err instanceof WorkspaceAuthzError) res.status(err.statusCode).json({error:err.message});
+      else if(err instanceof Prisma.PrismaClientKnownRequestError && err.code==='P2034'){
         res.status(409).json({error:'The selection changed. Refresh the preview and confirm again.'});
       } else if (err instanceof RegistryError) {
         res.status(err.status).json({ error: err.message });
@@ -62,6 +66,18 @@ portalPolicyRouter.post('/reservations/:did/release', requireSystemAdmin, handle
 
 export const workspacePortalsRouter = Router({ mergeParams: true });
 workspacePortalsRouter.use(authenticateToken);
+workspacePortalsRouter.get('/documentation/visibility/:pageId',handle(async(req,res)=>{
+  res.json(await documentationVisibility(req.params.wid,req.params.pageId,req.user));
+}));
+workspacePortalsRouter.post('/documentation/visibility/:pageId',handle(async(req,res)=>{
+  res.json(await documentationVisibility(req.params.wid,req.params.pageId,req.user,{input:req.body,match:req.get('If-Match')}));
+}));
+workspacePortalsRouter.get('/:pid/documentation/tree',handle(async(req,res)=>{
+  const portal=await registry.read(req.params.wid,req.params.pid,req.user);
+  if(portal.type!=='DOCUMENTATION')throw new RegistryError(404,'Unavailable');
+  const rows=await liveArticles(prisma,req.params.wid,req.params.pid);
+  res.json({articles:rows.map(({id,title,slug,parentId,pageId})=>({id,title,slug,parentId,pageId}))});
+}));
 workspacePortalsRouter.get('/', handle(async (req, res) => {
   res.json(await registry.list(req.params.wid, req.user));
 }));
@@ -105,15 +121,18 @@ workspacePortalsRouter.post('/:pid/domains/:did/retry', handle(async (req, res) 
   res.json({ portal: await retry(wid, pid, did, req.user, req.get('If-Match')) });
 }));
 
+workspacePortalsRouter.use(['/:pid/grants','/:pid/publications'], (req,res,next) => {
+  prisma.workspacePortal.findFirst({where:{id:req.params.pid,workspaceId:req.params.wid,type:'SERVICE_DESK'}})
+    .then(row => row ? next() : res.sendStatus(404)).catch(next);
+});
 workspacePortalsRouter.get('/:pid/grants',handle(async(req,res)=>{
   await registry.read(req.params.wid,req.params.pid,req.user);
   const grants=await prisma.portalGrant.findMany({where:{portalId:req.params.pid},select:{id:true,kind:true,revokedAt:true,contact:{select:{id:true,email:true,verifiedAt:true}}},orderBy:{id:'asc'},take:200});
   res.json({grants});
 }));
 workspacePortalsRouter.post('/:pid/grants',handle(async(req,res)=>{
-  const portal=await registry.read(req.params.wid,req.params.pid,req.user);
-  if(portal.type==='SERVICE_DESK')throw new RegistryError(410,'Desk access is managed in Portal settings');
-  res.json({portal:await invite(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body?.email,req.body?.revoke===true)});
+  await registry.read(req.params.wid,req.params.pid,req.user);
+  throw new RegistryError(410,'Access is managed in Portal settings');
 }));
 
 workspacePortalsRouter.get('/:pid/publications',handle(async(req,res)=>{

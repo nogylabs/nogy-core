@@ -1,5 +1,6 @@
 import prisma from '../../../platform/persistence/prisma.js';
-import { liveArticles } from './publication.js';
+import { liveArticles, publicPlainText } from './documentation-reader.js';
+import { entitledServiceDesk } from './customer-entitlements.js';
 import { publicBrand } from './portal-brand.js';
 import { helpCentreHasLogo, readHelpCentreLogo } from './help-centre-brand.js';
 import { helpCentreAvailability } from './help-centre-resolution.js';
@@ -9,7 +10,7 @@ import type { Request } from 'express';
 
 const publicDocs = {
   type: 'DOCUMENTATION' as const,
-  mode: 'PUBLIC' as const,
+
   desiredEnabled: true,
   archivedAt: null,
   workspace: { lifecycleStatus: 'ACTIVE' as const },
@@ -30,6 +31,8 @@ export async function publicHelpCentre() {
     documentationEnabled: settings.documentationEnabled,
     supportEnabled: settings.supportEnabled,
     welcome: settings.welcome,
+    documentationDescription: settings.documentationDescription,
+    supportDescription: settings.supportDescription,
     documentationModules: settings.documentationEnabled ? settings.documentationModules : [],
     supportModules: settings.supportEnabled ? settings.supportModules : [],
     accent: settings.accent === 'system' ? inherited.accent : settings.accent,
@@ -37,6 +40,27 @@ export async function publicHelpCentre() {
     hasLogo,
     inheritedLogo: Boolean(instance?.logoData),
     applicationName: instance?.applicationName || 'NoGy',
+  };
+}
+
+export async function publicHelpSpaceBrand(type: 'DOCUMENTATION' | 'SERVICE_DESK') {
+  const centre = await helpCentreAvailability();
+  if (!centre) return publicBrand({ accent: 'system' });
+  const inherited = await publicBrand({ accent: 'system' });
+  const instance = await prisma.instanceSettings.findUnique({
+    where: { id: 'INSTANCE' },
+    select: { logoData: true },
+  });
+  const settings = centre.settings;
+  const customLogo = settings.logoMode === 'custom' && await helpCentreHasLogo();
+  return {
+    hasLogo: customLogo || Boolean(instance?.logoData),
+    accent: settings.accent === 'system' ? inherited.accent : settings.accent,
+    colour: settings.accent === 'custom' ? settings.colour : settings.accent === 'system' ? inherited.colour : undefined,
+    welcome: settings.welcome,
+    sections: type === 'DOCUMENTATION'
+      ? (settings.documentationEnabled ? settings.documentationModules : [])
+      : (settings.supportEnabled ? settings.supportModules : []),
   };
 }
 
@@ -50,14 +74,24 @@ export async function publicHelpLogo() {
   return Buffer.from(raw, 'base64');
 }
 
-export async function listPublicDocumentation() {
+async function visibleSpaces(req?: Request) {
+  const customer = req && await helpCentreSession(req).catch(() => null);
+  const candidates = await prisma.workspacePortal.findMany({
+    where: { ...publicDocs, ...(!customer && {portalAccess:'PUBLIC' as const}) },
+    orderBy: { name: 'asc' },
+    select: { slug: true, name: true, id: true, workspaceId: true, portalAccess: true },
+  });
+  const spaces = [];
+  for (const space of candidates) {
+    if (space.portalAccess === 'PUBLIC' || (customer && await entitledServiceDesk(customer.contactId, space.id, 'DOCUMENTATION'))) spaces.push(space);
+  }
+  return spaces;
+}
+
+export async function listPublicDocumentation(req?: Request) {
   const centre = await helpCentreAvailability();
   if (!centre?.settings.documentationEnabled) throw new RegistryError(404, 'This page is unavailable.');
-  const spaces = await prisma.workspacePortal.findMany({
-    where: publicDocs,
-    orderBy: { name: 'asc' },
-    select: { slug: true, name: true, id: true, workspaceId: true },
-  });
+  const spaces = await visibleSpaces(req);
   const rows = [];
   for (const space of spaces) {
     const articles = await liveArticles(prisma, space.workspaceId, space.id);
@@ -66,19 +100,16 @@ export async function listPublicDocumentation() {
   return { spaces: rows };
 }
 
-export async function searchPublicDocumentation(query: unknown, cursor: unknown) {
+export async function searchPublicDocumentation(query: unknown, cursor: unknown, req?: Request) {
   const centre = await helpCentreAvailability();
   if (!centre?.settings.documentationEnabled) throw new RegistryError(404, 'This page is unavailable.');
   const q = typeof query === 'string' ? query.trim().slice(0, 160).toLowerCase() : '';
-  const spaces = await prisma.workspacePortal.findMany({
-    where: publicDocs,
-    select: { slug: true, name: true, id: true, workspaceId: true },
-  });
+  const spaces = await visibleSpaces(req);
   const matches: { space: string; spaceName: string; slug: string; title: string; id: string }[] = [];
   if (q) {
     for (const space of spaces) {
       for (const article of await liveArticles(prisma, space.workspaceId, space.id)) {
-        if ((article.title + ' ' + article.safeText).toLowerCase().includes(q)) {
+        if ((article.title + ' ' + publicPlainText(article.safeText)).toLowerCase().includes(q)) {
           matches.push({ space: space.slug, spaceName: space.name, slug: article.slug, title: article.title, id: space.slug + '/' + article.id });
         }
       }

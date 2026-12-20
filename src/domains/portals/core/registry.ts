@@ -40,7 +40,6 @@ function present(p: Detail, policy: PortalPolicy) {
 }
 
 async function withDeskAccess<T extends { id: string; type: string }>(portal: T, workspaceId: string) {
-  if (portal.type !== 'SERVICE_DESK') return portal;
   const { deskPortalAccess } = await import('./customer-entitlements.js');
   const access = await deskPortalAccess(portal.id);
   if (!access) return { ...portal, workspaceId };
@@ -175,7 +174,7 @@ export function create(wid: string, actor: Actor, raw: unknown) {
       throw new RegistryError(409, 'This workspace already has a portal.');
     }
     const claimed = await claimDirectorySlug(tx, type, slug);
-    const created = await tx.workspacePortal.create({ data: { workspaceId: wid, name, type, slug: claimed, mode: type === 'DOCUMENTATION' ? 'RESTRICTED' : 'CUSTOMER' } });
+    const created = await tx.workspacePortal.create({ data: { workspaceId: wid, name, type, slug: claimed, mode: type === 'DOCUMENTATION' ? 'PUBLIC' : 'CUSTOMER', portalAccess: type === 'DOCUMENTATION' ? 'PUBLIC' : 'OPEN' } });
     await rememberDirectorySlug(tx, type, claimed, created.id, wid);
     const provisioned = await provisionWorkspacePortal(tx, { ...workspace, id: wid }, actor.userId);
     const p = await findPortal(tx, wid, (provisioned ?? created).id);
@@ -245,15 +244,16 @@ export function patch(wid: string, id: string, actor: Actor, match: string | und
       data.branding = { ...(p.branding as Prisma.JsonObject), version:1, ...(typeof brand.colour==='string'?{colour:brand.colour}:{}), accent: brand.accent, welcome: brand.welcome.trim(), sections };
     }
     if ('desiredEnabled' in f) data.desiredEnabled = flag(f.desiredEnabled, 'desiredEnabled');
+    if ('mode' in f) invalid('Use portalAccess to change access');
     if ('portalAccess' in f) {
-      if (p.type !== 'SERVICE_DESK') invalid('Portal access applies to service desks');
-      if (f.portalAccess !== 'OPEN' && f.portalAccess !== 'RESTRICTED') invalid('Choose Open or Restricted portal access');
-      data.portalAccess = f.portalAccess;
-    }
-    if ('mode' in f) {
-      if (p.type !== 'DOCUMENTATION' || (f.mode !== 'RESTRICTED' && f.mode !== 'PUBLIC')) invalid('Invalid documentation mode');
-      if (f.mode === 'PUBLIC' && p.mode !== 'PUBLIC' && f.confirmPublic !== true) invalid('Confirm public documentation');
-      data.mode = f.mode;
+      const access = f.portalAccess;
+      if (access !== 'OPEN' && access !== 'RESTRICTED' && access !== 'PUBLIC') invalid('Invalid portal access');
+      if (access === 'PUBLIC' && p.type !== 'DOCUMENTATION') invalid('Service desks require sign-in');
+      if (p.type === 'DOCUMENTATION') {
+        if (access === 'PUBLIC' && p.portalAccess !== 'PUBLIC' && f.confirmPublic !== true) invalid('Confirm public documentation');
+        data.mode = access === 'PUBLIC' ? 'PUBLIC' : 'RESTRICTED';
+      }
+      data.portalAccess = access;
     }
     if ('archive' in f && flag(f.archive, 'archive')) {
       data.archivedAt = new Date();

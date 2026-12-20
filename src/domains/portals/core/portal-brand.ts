@@ -13,6 +13,14 @@ export async function publicBrand(raw:unknown){
   const system=await prisma.instanceSettings.findUnique({where:{id:'INSTANCE'},select:{appearancePreset:true,appearanceCustomPrimary:true}});
   return {...settings,accent:system?.appearancePreset.toLowerCase()||'light',colour:system?.appearanceCustomPrimary};
 }
+export async function publicPortalBrand(type:'DOCUMENTATION'|'SERVICE_DESK', raw:unknown){
+  const {helpCentreAvailability}=await import('./help-centre-resolution.js');
+  if(await helpCentreAvailability()){
+    const {publicHelpSpaceBrand}=await import('./help-centre-discovery.js');
+    return publicHelpSpaceBrand(type);
+  }
+  return publicBrand(raw);
+}
 export async function logo(id:string){
   const link=await prisma.storedFileLink.findFirst({where:{...scope(id),file:{deletedAt:null,mimeType:'image/png'}},include:{file:true}});
   if(!link)throw new RegistryError(404,'Logo unavailable');

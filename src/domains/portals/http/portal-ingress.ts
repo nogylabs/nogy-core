@@ -107,7 +107,11 @@ async function resolveHelpRequest(req:Request,res:Response) {
   const centre = /^\/help(?:\/(docs|support(?:\/sign-in(?:\/sign-in)?)?|portal-assets(?:\/.*)?|api\/help-centre(?:\/.*)?|sitemap\.xml|robots\.txt))?$/.exec(req.path);
   if (req.path === '/help' || req.path === '/help/' || centre) {
     if (req.path === '/help/docs' && !(await helpCentreAvailability())?.settings.documentationEnabled) return missing();
-    if ((req.path === '/help/support' || req.path.startsWith('/help/support/sign-in')) && !(await helpCentreAvailability())?.settings.supportEnabled) return missing();
+    if (req.path === '/help/support' && !(await helpCentreAvailability())?.settings.supportEnabled) return missing();
+    if (req.path.startsWith('/help/support/sign-in')) {
+      const settings=(await helpCentreAvailability())?.settings;
+      if(!settings?.supportEnabled && !settings?.documentationEnabled)return missing();
+    }
     const portal = centrePortal();
     if (!portal) return missing();
     let route = req.path === '/help' || req.path === '/help/' ? '/' : req.path.slice('/help'.length) || '/';

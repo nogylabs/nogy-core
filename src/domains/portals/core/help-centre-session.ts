@@ -65,20 +65,12 @@ export async function helpCentreSession(req: Request, write = false) {
   return { contactId: row.contactId, email: row.contact.email, csrf, hash: row.hash };
 }
 
-export async function grantForPortal(contactId: string, portal: HostPortal) {
-  const kind = portal.type === 'DOCUMENTATION' ? 'READER' : 'CUSTOMER';
-  const grant = await prisma.portalGrant.findFirst({
-    where: { portalId: portal.id, contactId, kind, revokedAt: null },
-  });
-  if (!grant) throw new RegistryError(404, 'This page is unavailable.');
-  return grant;
-}
-
 export async function helpSessionForPortal(req: Request, portal: HostPortal, write = false) {
   const customer = await helpCentreSession(req, write);
   if (portal.type === 'DOCUMENTATION') {
-    const grant = await grantForPortal(customer.contactId, portal);
-    return { ...customer, grantId: grant.id, chartView: grant.chartView, emailNotifications: grant.emailNotifications };
+    const { entitledServiceDesk } = await import('./customer-entitlements.js');
+    if (!await entitledServiceDesk(customer.contactId, portal.id, 'DOCUMENTATION')) throw new RegistryError(404, 'This page is unavailable.');
+    return { ...customer, grantId: '', chartView: 'COUNTS', emailNotifications: false };
   }
   const { requireDeskEntitlement, preferenceGrant } = await import('./customer-entitlements.js');
   await requireDeskEntitlement(customer.contactId, portal.id);
@@ -86,7 +78,7 @@ export async function helpSessionForPortal(req: Request, portal: HostPortal, wri
   return { ...customer, grantId: grant.id, chartView: grant.chartView, emailNotifications: grant.emailNotifications };
 }
 
-export async function startHelpSignIn(emailInput: unknown) {
+export async function startHelpSignIn(emailInput: unknown, state?:unknown) {
   if (!process.env.PORTAL_MAIL_HOST || !process.env.PORTAL_MAIL_KEY_FILE) throw new RegistryError(503, 'Portal mail is unavailable');
   const host = helpCentreHost();
   if (!host) throw new RegistryError(503, 'Help Centre unavailable');
@@ -104,7 +96,7 @@ export async function startHelpSignIn(emailInput: unknown) {
     host,
     expiresAt: new Date(+now + 10 * minute),
     usedAt: null,
-    mailCipher: sealPortalMail(host + '/help/support/sign-in#' + token),
+    mailCipher: sealPortalMail(host + '/help/support/sign-in#' + token + (typeof state==='string' && /^[a-zA-Z0-9_-]{43}$/.test(state)?'.'+state:'')),
     attempts: 0,
     sendAfter: now,
   };

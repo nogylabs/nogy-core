@@ -16,6 +16,8 @@ export type HelpCentreDocument = {
   accent: string;
   colour: string;
   welcome: string;
+  documentationDescription: string;
+  supportDescription: string;
   documentationModules: string[];
   supportModules: string[];
   documentationEnabled: boolean;
@@ -29,6 +31,8 @@ export function defaultHelpCentre(): HelpCentreDocument {
     accent: 'system',
     colour: '#175cd3',
     welcome: '',
+    documentationDescription: 'Explore guides, step-by-step instructions and answers to frequently asked questions.',
+    supportDescription: 'Submit a request, report an issue or check the progress of your existing requests.',
     documentationModules: [...documentationModules],
     supportModules: [...supportModules],
     documentationEnabled: true,
@@ -65,6 +69,8 @@ export function normalizeHelpCentre(raw: unknown): HelpCentreDocument {
     accent,
     colour,
     welcome,
+    documentationDescription: String(source.documentationDescription || defaultHelpCentre().documentationDescription).slice(0,240),
+    supportDescription: String(source.supportDescription || defaultHelpCentre().supportDescription).slice(0,240),
     documentationModules: docs.length ? docs : [...documentationModules],
     supportModules: support,
     documentationEnabled: source.documentationEnabled !== false,
@@ -74,7 +80,7 @@ export function normalizeHelpCentre(raw: unknown): HelpCentreDocument {
 
 function parseHelpCentrePatch(raw: unknown, current: HelpCentreDocument): HelpCentreDocument {
   const fields = body(raw, [
-    'version', 'logoMode', 'accent', 'colour', 'welcome', 'documentationModules', 'supportModules',
+    'version', 'logoMode', 'accent', 'colour', 'welcome', 'documentationDescription', 'supportDescription', 'documentationModules', 'supportModules',
     'documentationEnabled', 'supportEnabled',
   ]);
   if ('version' in fields && fields.version !== 1) invalid('Unsupported Help Centre settings version');
@@ -90,6 +96,12 @@ function parseHelpCentrePatch(raw: unknown, current: HelpCentreDocument): HelpCe
   if ('colour' in fields) {
     if (typeof fields.colour !== 'string' || !/^#[\da-f]{6}$/i.test(fields.colour)) invalid('Choose a valid colour');
     next.colour = fields.colour;
+  }
+  for (const key of ['documentationDescription','supportDescription'] as const) {
+    const value = fields[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.length > 240) invalid('Use up to 240 characters per description');
+    next[key] = value.trim() || defaultHelpCentre()[key];
   }
   if ('welcome' in fields) {
     if (typeof fields.welcome !== 'string' || fields.welcome.length > 240) invalid('Welcome text can contain up to 240 characters');
@@ -128,6 +140,8 @@ export async function readHelpCentre() {
     settings,
     preview: {
       welcome: settings.welcome,
+      documentationDescription: settings.documentationDescription,
+      supportDescription: settings.supportDescription,
       accent: settings.accent === 'system' ? inherited.accent : settings.accent,
       colour: settings.accent === 'custom' ? settings.colour : settings.accent === 'system' ? inherited.colour : undefined,
       documentationModules: settings.documentationEnabled ? settings.documentationModules : [],

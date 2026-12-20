@@ -21,7 +21,9 @@ export async function resolveAddress(key: string): Promise<HostPortal | null> {
   type Row = Pick<HostPortal,'id'|'workspaceId'|'type'|'mode'|'name'|'branding'> &
     { domain: string | null; attached: boolean };
   const [site] = await prisma.$queryRaw<Row[]>`
-    SELECT p.id, p."workspaceId", p.type, p.mode, p.name, p.branding,
+    SELECT p.id, p."workspaceId", p.type, CASE WHEN p.type='DOCUMENTATION' THEN
+      CASE WHEN p."portalAccess"='PUBLIC' THEN 'PUBLIC'::"PortalMode" ELSE 'RESTRICTED'::"PortalMode" END
+      ELSE p.mode END AS mode, p.name, p.branding,
            d."hostnameAscii" AS domain,
            EXISTS(SELECT 1 FROM "PortalDomain" a WHERE a."portalId" = p.id
                   AND a."detachedAt" IS NULL) AS attached

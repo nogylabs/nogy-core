@@ -53,7 +53,7 @@ router.get('/:id/capabilities', async (req: any, res) => {
           isMemberOrManager: true,
           isSystemOrAdmin: true,
         }),
-        canAccessDeskCustomers: gate?.type === 'SERVICE_DESK' && !archived,
+        canAccessDeskCustomers: (gate?.type === 'SERVICE_DESK' || gate?.type === 'DOCUMENTATION') && !archived,
         canManageBoards: !archived,
         canViewWiki: true,
         canEditWiki: !archived,
@@ -174,7 +174,7 @@ router.get('/:id/capabilities', async (req: any, res) => {
     });
     const canAccessDeskCustomers =
       !archived &&
-      gate?.type === 'SERVICE_DESK' &&
+      (gate?.type === 'SERVICE_DESK' || gate?.type === 'DOCUMENTATION') &&
       (effective === 'WORKSPACE_OWNER' || effective === 'WORKSPACE_MANAGER' || effective === 'WORKSPACE_MEMBER');
 
     return res.json({

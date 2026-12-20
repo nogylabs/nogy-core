@@ -12,14 +12,14 @@ export async function contactCanUseSupport(contactId: string) {
   return Boolean(await prisma.portalContact.findFirst({ where: { id: contactId, ...activeContact }, select: { id: true } }));
 }
 
-export async function entitledServiceDesk(contactId: string, portalId: string) {
+export async function entitledServiceDesk(contactId: string, portalId: string, type: "SERVICE_DESK" | "DOCUMENTATION" = "SERVICE_DESK") {
   const centre = await helpCentreAvailability();
-  if (!centre?.settings.supportEnabled) return false;
+  if (!(type === 'DOCUMENTATION' ? centre?.settings.documentationEnabled : centre?.settings.supportEnabled)) return false;
   if (!(await contactCanUseSupport(contactId))) return false;
   const portal = await prisma.workspacePortal.findFirst({
     where: {
       id: portalId,
-      type: 'SERVICE_DESK',
+      type,
       desiredEnabled: true,
       archivedAt: null,
       workspace: { lifecycleStatus: 'ACTIVE' },
@@ -73,7 +73,7 @@ export async function preferenceGrant(contactId: string, portalId: string) {
 
 export async function deskPortalAccess(portalId: string) {
   const portal = await prisma.workspacePortal.findFirst({
-    where: { id: portalId, type: 'SERVICE_DESK' },
+    where: { id: portalId, archivedAt: null },
     select: {
       portalAccess: true,
       workspaceId: true,

@@ -358,7 +358,7 @@ erDiagram
 
   %% Service Management uses SERVICE_DESK. Documentation uses DOCUMENTATION.
   WORKSPACE {
-    string organisationScope "LEGACY, ALL or SELECTED"
+    string organisationScope "LEGACY or SELECTED; ALL converts to SELECTED"
     string id
     string name
     string slug
@@ -1510,6 +1510,7 @@ erDiagram
     string pageId
     string slug
     int currentGeneration
+    datetime publishedAt
   }
   WORKSPACE_PORTAL ||--o{ PORTAL_AUTH_RETURN_STATE : restores
   PORTAL_AUTH_RETURN_STATE {

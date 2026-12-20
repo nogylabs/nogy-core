@@ -39,8 +39,8 @@ helpCentreApi.get('/', run(async (_req, res) => res.json(await publicHelpCentre(
 helpCentreApi.get('/logo', run(async (_req, res) => {
   res.set('Cache-Control', 'no-store').type('image/png').send(await publicHelpLogo());
 }));
-helpCentreApi.get('/docs', run(async (_req, res) => res.json(await listPublicDocumentation())));
-helpCentreApi.get('/docs/search', run(async (req, res) => res.json(await searchPublicDocumentation(req.query.q, req.query.cursor))));
+helpCentreApi.get('/docs', run(async (_req, res) => res.json(await listPublicDocumentation(_req))));
+helpCentreApi.get('/docs/search', run(async (req, res) => res.json(await searchPublicDocumentation(req.query.q, req.query.cursor, req))));
 helpCentreApi.get('/support', run(async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   res.json(await listAuthorisedDesks(req));
@@ -57,7 +57,7 @@ helpCentreApi.post('/session/password', run(async (req, res) => {
 helpCentreApi.post('/session/start', run(async (req, res) => {
   requireHelpOrigin(req);
   throttle('help-start/' + (req.socket.remoteAddress || ''), 50);
-  await startHelpSignIn(req.body?.email);
+  await startHelpSignIn(req.body?.email,req.body?.state);
   res.sendStatus(202);
 }));
 helpCentreApi.post('/session/exchange', run(async (req, res) => {

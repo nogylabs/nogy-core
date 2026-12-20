@@ -24,7 +24,7 @@ router.route('/:workspaceId/catalogue/organisations')
    try{
     const id=String(req.params.workspaceId);
     await assertCan(req.user.userId,req.user.globalRole,id,'CONFIGURE_WORKSPACE',{directResource:true});
-    const w=await prisma.workspace.findFirst({where:{id,type:'SERVICE_DESK'},select:{id:true,organisationScope:true}});
+    const w=await prisma.workspace.findFirst({where:{id,type:{in:['SERVICE_DESK','DOCUMENTATION']}},select:{id:true,organisationScope:true}});
     if(!w)return res.sendStatus(404);
     next();
    }catch(e){if(!sendAuthz(res,e))next(e)}
@@ -34,11 +34,12 @@ router.route('/:workspaceId/catalogue/organisations')
     const workspaceId=String(req.params.workspaceId);
     const w=await prisma.workspace.findUniqueOrThrow({where:{id:workspaceId},select:{organisationScope:true,updatedAt:true,organisationLinks:{select:{organizationId:true}}}});
     const orgs=await prisma.customerOrganization.findMany({where:{catalogueKey:{not:null},disabledAt:null},select:directorySelect,orderBy:{name:'asc'}});
-    const ids=w.organisationLinks.map(l=>l.organizationId);
+    const stored=w.organisationLinks.map(l=>l.organizationId);
     const mode=w.organisationScope==='ALL'?'ALL':'SELECTED';
+    const ids=mode==='ALL'?orgs.filter(o=>!stored.includes(o.id)).map(o=>o.id):stored;
     const revision=String(w.updatedAt.getTime());
     res.setHeader('ETag', revision);
-    res.json({mode,ids,revision,orgs:orgs.map(o=>({...o,members:(mode==='ALL'?!ids.includes(o.id):ids.includes(o.id))?o.members:[]}))});
+    res.json({mode:'SELECTED',ids,revision,orgs:orgs.map(o=>({...o,members:ids.includes(o.id)?o.members:[]}))});
    }catch(e){next(e)}
  })
  .put(async(req,res,next)=>{
@@ -53,10 +54,11 @@ router.route('/:workspaceId/catalogue/organisations')
     if(!ifMatch || ifMatch!==revision)return {ok:false as const, reason:'stale' as const, revision};
     const all=await tx.customerOrganization.findMany({where:{catalogueKey:{not:null}},select:{id:true,name:true}});
     if(ids.some(id=>!all.some(o=>o.id===id)))return {ok:false as const, reason:'invalid' as const, revision};
-    const updated=await tx.workspace.update({where:{id:workspaceId},data:{updatedAt:new Date(Math.max(Date.now(),current.updatedAt.getTime()+1)),organisationScope:mode,organisationLinks:{deleteMany:{},create:ids.map(organizationId=>({organizationId}))}},select:{updatedAt:true}});
-    const portals=await tx.workspacePortal.findMany({where:{workspaceId,type:'SERVICE_DESK',archivedAt:null},select:{id:true}});
+    const attached=mode==='ALL'?all.filter(o=>!ids.includes(o.id)).map(o=>o.id):ids;
+    const updated=await tx.workspace.update({where:{id:workspaceId},data:{updatedAt:new Date(Math.max(Date.now(),current.updatedAt.getTime()+1)),organisationScope:'SELECTED',organisationLinks:{deleteMany:{},create:attached.map(organizationId=>({organizationId}))}},select:{updatedAt:true}});
+    const portals=await tx.workspacePortal.findMany({where:{workspaceId,type:{in:['SERVICE_DESK','DOCUMENTATION']},archivedAt:null},select:{id:true}});
     for(const portal of portals){
-      const data=all.filter(o=>mode==='ALL'?!ids.includes(o.id):ids.includes(o.id)).map(o=>({organizationId:o.id,portalId:portal.id,brandName:o.name}));
+      const data=all.filter(o=>attached.includes(o.id)).map(o=>({organizationId:o.id,portalId:portal.id,brandName:o.name}));
       if(data.length)await tx.organizationPortal.createMany({data,skipDuplicates:true});
     }
     return {ok:true as const, revision:String(updated.updatedAt.getTime())};

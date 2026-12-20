@@ -1,14 +1,16 @@
 import {registerAccount,recoverAccount,activateAccount,resetAccount} from '../../identity/http/auth-registration.routes.js';
 import {passwordSession,portalOrigin} from '../core/identity.js';
 import {createReturn,consumeReturn} from '../core/return-state.js';
-import {logo,publicBrand} from '../core/portal-brand.js';
+import {logo,publicPortalBrand} from '../core/portal-brand.js';
+import {publicHelpLogo} from '../core/help-centre-discovery.js';
 import { avatar, replaceAvatar } from '../core/customer-avatar.js';
 import sharp from 'sharp';
 import * as desk from '../core/support.js';
 import { Router, type RequestHandler, type Request, type Response } from 'express';
 import { portalCookie, exchange, requireOrigin, session, startSignIn, throttle, type HostPortal } from '../core/identity.js';
 import prisma from '../../../platform/persistence/prisma.js';
-import { liveArticles, readAsset } from '../core/publication.js';
+import {helpCentreAvailability} from '../core/help-centre-resolution.js';
+import { liveArticles, publicPlainText, readAsset } from '../core/documentation-reader.js';
 import { RegistryError } from '../core/validation.js';
 
 export const publicApi=Router();
@@ -33,10 +35,18 @@ publicApi.get('/info',action(async (req,res,p)=>{
   if(p.basePath?.startsWith('/help/support')){
     try{await session(req,p);}catch{throw new RegistryError(404,'This page is unavailable.');}
   }
-  res.json({canRegister:p.type==='SERVICE_DESK'&&await registrationEnabled(),name:p.name,type:p.type,mode:p.mode,branding:await publicBrand(p.branding)});
+  const supportEnabled=p.basePath?.startsWith('/help/docs/') && (await helpCentreAvailability())?.settings.supportEnabled;
+  if(p.type==='DOCUMENTATION' && p.mode!=='PUBLIC'){
+    try{await session(req,p)}catch{
+      return res.json({canRegister:false,name:'Documentation',type:p.type,mode:p.mode,branding:{},supportEnabled});
+    }
+  }
+  res.json({supportEnabled,canRegister:p.type==='SERVICE_DESK'&&await registrationEnabled(),name:p.name,type:p.type,mode:p.mode,branding:await publicPortalBrand(p.type,p.branding)});
 }));
 publicApi.get('/logo',action(async(_req,res,p)=>{
-  res.set('Cache-Control','no-store').type('image/png').send(await logo(p.id));
+  res.set('Cache-Control','no-store').type('image/png');
+  try{res.send(await publicHelpLogo());}
+  catch{res.send(await logo(p.id));}
 }));
 publicApi.post('/session/return-state',action(async(req,res,p)=>{
   requireOrigin(req,p);
@@ -61,6 +71,7 @@ publicApi.get('/session', action(async(req,res,p)=>{
   const s=await session(req,p);res.json({email:s.email,csrf:s.csrf,chartView:s.chartView,hasAvatar:p.type==='SERVICE_DESK' && !!(await prisma.storedFileLink.count({where:{ownerType:'PORTAL_CONTACT',ownerId:s.contactId,kind:'AVATAR'}})),emailNotifications:s.emailNotifications});
 }));
 publicApi.patch('/session/preferences',action(async(req,res,p)=>{
+  if (p.type !== 'SERVICE_DESK') throw new RegistryError(404,'Unavailable');
   const s=await session(req,p,true);
   if (req.body?.chartView !== undefined) {
     if (p.type!=='SERVICE_DESK' || !['COUNTS','BARS'].includes(req.body.chartView)) throw new RegistryError(422,'Choose a chart style');
@@ -109,7 +120,7 @@ publicApi.get('/docs/tree',action(async(req,res,p)=>{
 publicApi.get('/docs/search',action(async(req,res,p)=>{
   await allowDocs(req,p);
   const q=String(req.query.q || '').trim().slice(0,160).toLowerCase();
-  const matches=q?(await liveArticles(prisma,p.workspaceId,p.id)).filter(x=>(x.title+' '+x.safeText).toLowerCase().includes(q)):[];
+  const matches=q?(await liveArticles(prisma,p.workspaceId,p.id)).filter(x=>(x.title+' '+publicPlainText(x.safeText)).toLowerCase().includes(q)):[];
   const cursor=req.query.cursor;
   const start=cursor?matches.findIndex(x=>x.id===cursor)+1:0;
   if(cursor && !start)throw new RegistryError(400,'Invalid cursor');
@@ -120,13 +131,7 @@ publicApi.get('/docs/:slug',action(async(req,res,p)=>{
   await allowDocs(req,p);
   const article=(await liveArticles(prisma,p.workspaceId,p.id)).find(x=>x.paths.includes(req.params.slug));
   if(!article)throw new RegistryError(404,'Article unavailable');
-  const files = await prisma.$queryRaw<{id:string;name:string;image:boolean}[]>`
-    SELECT a.id, a.name, f."mimeType" IN ('image/png','image/jpeg','image/webp') AS image
-      FROM "PortalReleaseAsset" a JOIN "StoredFileLink" l ON a."linkId" = l.id
-      JOIN "StoredFile" f ON f.id = l."fileId"
-     WHERE a."releaseId" = ${article.releaseId} AND l."ownerId" = ${article.pageId}
-       AND l."ownerType" = 'WIKI_PAGE' AND l.kind = 'WIKI_ATTACHMENT'
-       AND f."deletedAt" IS NULL AND f."checksumSha256" = a.checksum`;
+  const files=article.files.map(({id,name,image})=>({id,name,image}));
   res.json({slug:article.slug,title:article.title,body:article.safeText,updatedAt:article.updatedAt,files});
 }));
 publicApi.get('/assets/:key/preview',action(async(req,res,p)=>{
@@ -134,7 +139,7 @@ publicApi.get('/assets/:key/preview',action(async(req,res,p)=>{
   const asset=await readAsset(p.workspaceId,p.id,req.params.key);
   const raster=sharp(asset.bytes,{limitInputPixels:16000000,pages:1});
   const metadata=await raster.metadata();
-  if(!['png','jpeg','webp'].includes(metadata.format || ''))throw new RegistryError(404,'Preview unavailable');
+  if(!['png','jpeg','webp','gif'].includes(metadata.format || ''))throw new RegistryError(404,'Preview unavailable');
   const bytes=await raster.resize({width:1400,height:1400,fit:'inside',withoutEnlargement:true}).png().toBuffer();
   res.type('image/png').send(bytes);
 }));

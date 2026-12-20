@@ -162,10 +162,11 @@ export async function session(req:Request,p:HostPortal,write=false) {
     const { helpSessionForPortal } = await import('./help-centre-session.js');
     return helpSessionForPortal(req, p, write);
   }
+  if(p.type==='DOCUMENTATION') throw new RegistryError(404,'Use the Help Centre to sign in');
   const raw=rawCookie(req,p),now=new Date();
   if(raw.length!==43)throw new RegistryError(401,'Sign in to continue');
   const s=await prisma.portalSession.findFirst({where:{hash:digest(raw),host:p.primaryHost,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now},grant:{portalId:p.id,
-    kind:p.type==='DOCUMENTATION'?'READER':'CUSTOMER',revokedAt:null,contact:{...activeContact,verifiedAt:{not:null}}}},include:{grant:{include:{contact:true}}}});
+    kind:'CUSTOMER',revokedAt:null,contact:{...activeContact,verifiedAt:{not:null}}}},include:{grant:{include:{contact:true}}}});
   if(!s||s.grantVersion!==s.grant.version)throw new RegistryError(401,'Sign in to continue');
   const csrf=csrfFor(raw);
   if(write){requireOrigin(req,p);if(req.get('X-Portal-CSRF')!==csrf)throw new RegistryError(403,'Refresh your session');}

@@ -30,7 +30,9 @@ export async function resolveHelpSpace(directory: HelpDirectory, slug: string): 
   if (directory === 'DOCUMENTATION' && !centre.settings.documentationEnabled) return null;
   if (directory === 'SERVICE_DESK' && !centre.settings.supportEnabled) return null;
   const [site] = await prisma.$queryRaw<Row[]>`
-    SELECT p.id, p."workspaceId", p.type, p.mode, p.name, p.branding, p.slug,
+    SELECT p.id, p."workspaceId", p.type, CASE WHEN p.type='DOCUMENTATION' THEN
+      CASE WHEN p."portalAccess"='PUBLIC' THEN 'PUBLIC'::"PortalMode" ELSE 'RESTRICTED'::"PortalMode" END
+      ELSE p.mode END AS mode, p.name, p.branding, p.slug,
            d."hostnameAscii" AS domain,
            EXISTS(SELECT 1 FROM "PortalDomain" a WHERE a."portalId" = p.id
                   AND a."detachedAt" IS NULL) AS attached

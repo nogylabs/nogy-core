@@ -102,13 +102,13 @@ export async function provisionWorkspacePortal(
       name: workspace.name,
       type: workspace.type,
       slug,
-      mode: workspace.type === 'DOCUMENTATION' ? 'RESTRICTED' : 'CUSTOMER',
+      mode: workspace.type === 'DOCUMENTATION' ? 'PUBLIC' : 'CUSTOMER', portalAccess: workspace.type === 'DOCUMENTATION' ? 'PUBLIC' : 'OPEN',
       desiredEnabled: false,
     },
   });
   await rememberDirectorySlug(tx, workspace.type, slug, portal.id, workspace.id);
-  if (workspace.type === 'SERVICE_DESK') {
-    if (actorId) await provisionServiceGoals(tx, workspace.id, { id: portal.id, actorId });
+  if (workspace.type === 'SERVICE_DESK' || workspace.type === 'DOCUMENTATION') {
+    if (workspace.type === 'SERVICE_DESK' && actorId) await provisionServiceGoals(tx, workspace.id, { id: portal.id, actorId });
     const scope = workspace.organisationScope ?? (await tx.workspace.findUniqueOrThrow({
       where: { id: workspace.id },
       select: { organisationScope: true },

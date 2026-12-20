@@ -18,8 +18,8 @@ type Query = Record<string, unknown>;
 async function requireDesk(workspaceId: string, portalId: string, actor: DeskCustomerActor) {
   const role = await deskCustomerRole(workspaceId, actor);
   const portal = await prisma.workspacePortal.findFirst({
-    where: { id: portalId, workspaceId, type: 'SERVICE_DESK', archivedAt: null },
-    select: { id: true, name: true, workspaceId: true },
+    where: { id: portalId, workspaceId, type: { in: ['SERVICE_DESK','DOCUMENTATION'] }, archivedAt: null },
+    select: { id: true, name: true, workspaceId: true, type: true },
   });
   if (!portal) throw new RegistryError(404, 'Portal not found');
   return { role, portal };
@@ -91,7 +91,7 @@ export async function listDeskOrganisations(workspaceId: string, portalId: strin
 }
 
 export async function listDeskCustomers(workspaceId: string, portalId: string, actor: DeskCustomerActor, query: Query) {
-  await requireDesk(workspaceId, portalId, actor);
+  const { portal } = await requireDesk(workspaceId, portalId, actor);
   const organisationId = typeof query.organisationId === 'string' && query.organisationId !== 'all' ? query.organisationId : null;
   const q = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
   const page = Math.max(0, Number.parseInt(String(query.page || '0'), 10) || 0);
@@ -100,6 +100,7 @@ export async function listDeskCustomers(workspaceId: string, portalId: string, a
     where: selectedOrganisation(workspaceId),
     select: { id: true },
   })).map((row) => row.id);
+  if(organisationId && !orgIds.includes(organisationId)) throw new RegistryError(404,'Organisation unavailable');
   const contacts = await prisma.portalContact.findMany({
     where: {
       AND: [
@@ -138,7 +139,7 @@ export async function listDeskCustomers(workspaceId: string, portalId: string, a
     take: take + 1,
   });
   const slice = contacts.slice(0, take);
-  const counts = await activityCounts(workspaceId, slice.map((row) => row.id));
+  const counts = portal.type === "DOCUMENTATION" ? new Map() : await activityCounts(workspaceId, slice.map((row) => row.id));
   return {
     page,
     next: contacts.length > take ? page + 1 : null,
@@ -152,7 +153,7 @@ export async function listDeskCustomers(workspaceId: string, portalId: string, a
       customerOnly: row.linkedUser?.globalRole === 'CUSTOMER',
       userId: row.linkedUser?.id || null,
       organisation: row.memberships[0]?.organization || null,
-      activities: counts.get(row.id) || { open: 0, closed: 0 },
+      activities: portal.type === 'DOCUMENTATION' ? undefined : counts.get(row.id) || { open: 0, closed: 0 },
     })),
   };
 }
@@ -344,7 +345,7 @@ export async function getDeskCustomer(
   actor: DeskCustomerActor,
   contactId: string,
 ) {
-  const { role } = await requireDesk(workspaceId, portalId, actor);
+  const { role, portal } = await requireDesk(workspaceId, portalId, actor);
   const listed = await listDeskCustomers(workspaceId, portalId, actor, { q: '' });
   const customer = listed.customers.find((row) => row.id === contactId)
     || (await prisma.portalContact.findUnique({
@@ -359,7 +360,7 @@ export async function getDeskCustomer(
       },
     }).then(async (row) => {
       if (!row) return null;
-      const counts = await activityCounts(workspaceId, [row.id]);
+      const counts = portal.type === "DOCUMENTATION" ? new Map() : await activityCounts(workspaceId, [row.id]);
       return {
         id: row.id,
         email: row.email,
@@ -370,7 +371,7 @@ export async function getDeskCustomer(
         customerOnly: row.linkedUser?.globalRole === 'CUSTOMER',
         userId: row.linkedUser?.id || null,
         organisation: row.memberships[0]?.organization || null,
-        activities: counts.get(row.id) || { open: 0, closed: 0 },
+        activities: portal.type === 'DOCUMENTATION' ? undefined : counts.get(row.id) || { open: 0, closed: 0 },
       };
     }));
   if (!customer) throw new RegistryError(404, 'Customer not found');
@@ -384,7 +385,8 @@ export async function listDeskCustomerActivities(
   contactId: string,
   query: Query,
 ) {
-  await requireDesk(workspaceId, portalId, actor);
+  const { portal } = await requireDesk(workspaceId, portalId, actor);
+  if (portal.type !== 'SERVICE_DESK') throw new RegistryError(404, 'Activities unavailable');
   const closed = query.status === 'closed';
   const page = Math.max(0, Number.parseInt(String(query.page || '0'), 10) || 0);
   const where = {
@@ -468,7 +470,7 @@ export async function createDeskOrganisation(
       });
     }
     const sites = await tx.workspacePortal.findMany({
-      where: { archivedAt: null, type: 'SERVICE_DESK', workspace: { organisationScope: 'ALL' } },
+      where: { archivedAt: null, type: { in: ['SERVICE_DESK','DOCUMENTATION'] }, workspace: { organisationScope: 'ALL' } },
       select: { id: true },
     });
     if (sites.length) {

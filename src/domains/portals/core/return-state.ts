@@ -2,7 +2,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import type {Request,Response} from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import type {HostPortal,session} from './identity.js';
-import {liveArticles} from './publication.js';
+import {liveArticles} from './documentation-reader.js';
 import {customerDesk,detail} from './support.js';
 import {entitledServiceDesk} from './customer-entitlements.js';
 
@@ -82,6 +82,12 @@ export async function consumeHelpReturn(req:Request,customer:{email:string;conta
   const row=await prisma.helpCentreAuthReturnState.findFirst({where});
   if(!row||!cookieMatches(req,row.browserHash)||!(await prisma.helpCentreAuthReturnState.deleteMany({where})).count)return '/help/support';
   if(!helpDest.test(row.destination))return '/help/support';
+  const docs=/^\/help\/docs\/([a-z0-9-]+)(?:\/articles\/([a-z0-9-]+))?$/.exec(row.destination);
+  if(docs){
+    const portal=await prisma.workspacePortal.findFirst({where:{slug:docs[1],type:'DOCUMENTATION',archivedAt:null,desiredEnabled:true,workspace:{lifecycleStatus:'ACTIVE'}}});
+    if(!portal || (portal.portalAccess!=='PUBLIC' && !await entitledServiceDesk(customer.contactId,portal.id,'DOCUMENTATION')))return '/help/docs';
+    if(docs[2] && !(await liveArticles(prisma,portal.workspaceId,portal.id)).some(article=>article.paths.includes(docs[2])))return '/help/docs';
+  }
   const slug=/^\/help\/support\/([a-z0-9-]+)/.exec(row.destination)?.[1];
   if(slug){
     const portal=await prisma.workspacePortal.findFirst({where:{slug,type:'SERVICE_DESK',archivedAt:null},select:{id:true}});

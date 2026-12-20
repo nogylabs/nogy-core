@@ -382,7 +382,7 @@ router.post('/', async (req: any, res) => {
           routeCode: routedWorkspace.routeCode,
           name,
           slug: key,
-          organisationScope:workspaceType==='SERVICE_DESK'?'ALL':'LEGACY',
+          organisationScope:(workspaceType==='SERVICE_DESK'||workspaceType==='DOCUMENTATION')?'SELECTED':'LEGACY',
           type: workspaceType,
           parentId: parentId || null,
           rootId,

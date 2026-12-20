@@ -2625,6 +2625,7 @@ model PortalPublication {
   pageId String
   slug String
   currentGeneration Int?
+  publishedAt DateTime?
   portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
   page WikiPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
   releases PortalRelease[]

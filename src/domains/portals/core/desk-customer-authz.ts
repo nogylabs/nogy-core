@@ -16,7 +16,7 @@ export async function deskCustomerRole(workspaceId: string, actor: DeskCustomerA
   });
   if (!workspace) throw new RegistryError(404, 'Workspace not found');
   if (workspace.lifecycleStatus !== 'ACTIVE') throw new RegistryError(409, 'Workspace is archived');
-  if (workspace.type !== 'SERVICE_DESK') throw new RegistryError(404, 'Service desk not found');
+  if (workspace.type !== 'SERVICE_DESK' && workspace.type !== 'DOCUMENTATION') throw new RegistryError(404, 'Service desk not found');
   if (workspace.ownerUserId === actor.userId || isAdminOrSystemAdmin(actor.globalRole)) return 'OWNER';
   const member = await prisma.workspaceMembership.findUnique({
     where: { workspaceId_userId: { workspaceId, userId: actor.userId } },
