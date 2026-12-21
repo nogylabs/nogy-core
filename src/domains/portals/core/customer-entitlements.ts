@@ -19,7 +19,7 @@ export async function entitledServiceDesk(contactId: string, portalId: string, t
   const portal = await prisma.workspacePortal.findFirst({
     where: {
       id: portalId,
-      type,
+      ...(type==='DOCUMENTATION' && centre?.settings.supportEnabled ? {type:{in:['DOCUMENTATION','SERVICE_DESK']}} : {type}),
       desiredEnabled: true,
       archivedAt: null,
       workspace: { lifecycleStatus: 'ACTIVE' },
@@ -53,12 +53,13 @@ export async function requireDeskEntitlement(contactId: string, portalId: string
 export async function listEntitledDesks(contactId: string) {
   const portals = await prisma.workspacePortal.findMany({
     where: { type: 'SERVICE_DESK', desiredEnabled: true, archivedAt: null, workspace: { lifecycleStatus: 'ACTIVE' } },
-    select: { id: true, slug: true, name: true },
+    select: { id: true, workspaceId:true, slug: true, name: true, supportDescription:true },
     orderBy: { name: 'asc' },
   });
-  const desks: { slug: string; name: string }[] = [];
+  const desks = [];
+  const {requestTypeCount}=await import('./support.js');
   for (const portal of portals) {
-    if (await entitledServiceDesk(contactId, portal.id)) desks.push({ slug: portal.slug, name: portal.name });
+    if (await entitledServiceDesk(contactId, portal.id)) desks.push({ slug: portal.slug, name: portal.name, description:portal.supportDescription, requestTypeCount:await requestTypeCount(portal,contactId) });
   }
   return desks;
 }

@@ -10,10 +10,12 @@ const missing = () => new RegistryError(404,'Documentation page unavailable');
 
 async function selection(tx:Prisma.TransactionClient, wid:string, pageId:string, actorId:string) {
   const portal = await tx.workspacePortal.findFirst({
-    where:{workspaceId:wid,type:'DOCUMENTATION',archivedAt:null,workspace:{type:'DOCUMENTATION',lifecycleStatus:'ACTIVE'}},
-    select:{id:true,slug:true,revision:true,portalAccess:true,desiredEnabled:true}
+    where:{workspaceId:wid,type:{in:['DOCUMENTATION','SERVICE_DESK']},archivedAt:null,workspace:{type:{in:['DOCUMENTATION','SERVICE_DESK']},lifecycleStatus:'ACTIVE'}},
+    select:{id:true,type:true,slugReservations:{where:{directory:'DOCUMENTATION',expiresAt:null},select:{normalizedSlug:true}},slug:true,revision:true,portalAccess:true,desiredEnabled:true}
   });
   if (!portal) throw missing();
+  const docsSlug=portal.type==='DOCUMENTATION'?portal.slug:portal.slugReservations[0]?.normalizedSlug;
+  if(!docsSlug)throw missing();
   const pages = await tx.wikiPage.findMany({
     where:{archivedAt:null,wikiSpace:{workspaceId:wid,deletedAt:null}},
     select:{id:true,title:true,parentPageId:true,versionNumber:true,sortOrder:true,
@@ -41,7 +43,7 @@ async function selection(tx:Prisma.TransactionClient, wid:string, pageId:string,
   const digest = createHash('sha256').update(JSON.stringify([wid,actorId,pageId,portal,rows])).digest('hex');
   return {portal,rows,summary:{digest,revision:portal.revision,access:portal.portalAccess,
     enabled:portal.desiredEnabled,published:!!root.portalPublications[0]?.publishedAt,
-    url:root.portalPublications[0]?.publishedAt?'/help/docs/'+portal.slug+'/articles/'+root.portalPublications[0].slug:null,
+    url:root.portalPublications[0]?.publishedAt?'/help/docs/'+docsSlug+'/articles/'+root.portalPublications[0].slug:null,
     title:root.title,descendants:rows.length-1,limit}};
 }
 

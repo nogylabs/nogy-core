@@ -2446,6 +2446,9 @@ model PortalAccessRequest {
 }
 
 model WorkspacePortal {
+  documentationDescription String @default("")
+  supportDescription String @default("")
+  requestGroups PortalRequestGroup[]
   requireCustomerApproval Boolean @default(false)
   portalAccess HelpCentrePortalAccess @default(OPEN)
   accessRequests PortalAccessRequest[]
@@ -2736,12 +2739,50 @@ model OrganizationMember {
   @@index([contactId, revokedAt])
 }
 
+model PortalRequestGroup {
+  id String @id @default(uuid())
+  portalId String
+  name String
+  description String @default("")
+  icon String
+  portal WorkspacePortal @relation(fields:[portalId], references:[id], onDelete:Cascade)
+  links PortalRequestMembership[]
+  @@unique([portalId,name])
+}
+
+model PortalRequestMembership {
+  typeId String
+  groupId String
+  requestType PortalRequestType @relation(fields:[typeId],references:[id],onDelete:Cascade)
+  group PortalRequestGroup @relation(fields:[groupId],references:[id],onDelete:Cascade)
+  @@id([typeId,groupId])
+  @@index([groupId])
+}
+
+model PortalRequestRevision {
+  typeId String
+  revision Int
+  config Json
+  createdAt DateTime @default(now())
+  requestType PortalRequestType @relation(fields:[typeId],references:[id],onDelete:Cascade)
+  @@id([typeId,revision])
+}
+
 model PortalRequestType {
+  groups PortalRequestMembership[]
+  revisions PortalRequestRevision[]
+  icon String @default("LifeBuoy")
+  color String @default("#111827")
+  description String @default("")
+  activityTypeId String?
+  fields Json @default("[]")
+  creatorId String?
+  defaultAgentId String?
   displayOrder Int @default(0)
   customerTransitionIds String[] @default([])
   id String @id @default(uuid())
   portalId String
-  formId String
+  formId String?
   approvedConfigVersion Int
   revision Int @default(1)
   slug String
@@ -2750,7 +2791,7 @@ model PortalRequestType {
   statusMap Json
   enabled Boolean @default(true)
   portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
-  form ActivityForm @relation(fields: [formId], references: [id], onDelete: Restrict)
+  form ActivityForm? @relation(fields: [formId], references: [id], onDelete: Restrict)
   requests ServiceRequest[]
   offerings PortalOffering[]
   @@unique([portalId, slug])
@@ -2779,6 +2820,8 @@ model PortalOffering {
 }
 
 model ServiceRequest {
+  sourceRevision Int?
+  submissionKey String? @unique
   deliveries PortalDelivery[]
   publicRef String @id @default(uuid())
   activityId String @unique

@@ -199,9 +199,15 @@ export function change(wid: string, id: string, actor: Actor, match: string | un
 }
 
 export function patch(wid: string, id: string, actor: Actor, match: string | undefined, raw: unknown) {
-  const f = body(raw, ['name','branding','desiredEnabled','mode','confirmPublic','archive','publicKey','slug','portalAccess']);
+  const f = body(raw, ['name','branding','desiredEnabled','mode','confirmPublic','archive','publicKey','slug','portalAccess','documentationDescription','supportDescription']);
   return change(wid, id, actor, match, 'PORTAL_UPDATED', async (tx, p) => {
     const data: Prisma.WorkspacePortalUpdateInput = {};
+    for (const key of ['documentationDescription','supportDescription'] as const) {
+      if (!(key in f)) continue;
+      const value=f[key];
+      if (typeof value !== 'string' || value.length>500 || (key==='supportDescription' && p.type!=='SERVICE_DESK')) invalid('Invalid directory description');
+      data[key]=value.trim();
+    }
     if ('slug' in f) {
       const slug = text(f.slug, 'slug', 80).toLowerCase();
       assertPortalSlug(slug);

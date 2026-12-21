@@ -2,10 +2,14 @@ import { publicRedirect } from '../../domains/portals/http/public-redirect.route
 import { bindQueueAccess,workspaceQueueSource } from '../../domains/boards/shared/queue-configuration.js';
 import { bindWorkspaceQueue, requireAgent, bindCustomerWorkflow } from '../../domains/portals/core/support.js';
 import { workflowEdges, applyCustomerStatus } from '../../domains/activities/services/customer-workflow.js';
-import { assertFormDependenciesForSubmit } from '../../domains/forms/services/form-dependency.service.js';
-import { bindFormWriter, customerStatus } from '../../domains/portals/core/support.js';
+import { bindIntake } from '../../domains/portals/core/request-intake.js';
+import { customerStatus } from '../../domains/portals/core/support.js';
 import { clockEvent } from '../../domains/portals/core/service-clock.js';
-import { submitFormTransaction } from '../../domains/forms/services/form-submit.service.js';
+import { asCustomField } from '../../domains/forms/services/form-submit.service.js';
+import { createActivityRecord } from '../../domains/activities/services/activity-create.service.js';
+import { getHighestRank } from '../../domains/activities/lib/rank.js';
+import { isDoneStatus } from '../../domains/activities/services/activity-events.service.js';
+import { resolveInitialActivityStatusForWorkspaceType } from '../../domains/activities/services/resolve-initial-activity-status.service.js';
 import { observeActivityStatus } from '../../domains/activities/services/activity-events.service.js';
 import { Express } from 'express';
 import { portalPolicyRouter, workspacePortalsRouter } from '../../domains/portals/http/management.routes.js';
@@ -59,7 +63,7 @@ export function registerApiRoutes(app: Express): void {
   bindQueueAccess(requireAgent);
   bindWorkspaceQueue(workspaceQueueSource);
   bindCustomerWorkflow({list:workflowEdges,apply:applyCustomerStatus});
-  bindFormWriter(submitFormTransaction,assertFormDependenciesForSubmit);
+  bindIntake({asCustomField,createActivityRecord,getHighestRank,isDoneStatus,resolveInitialActivityStatusForWorkspaceType});
   observeActivityStatus(async(tx,activityId,at,prior)=>{
     const request=await tx.serviceRequest.findUnique({where:{activityId},include:{activity:{select:{currentStatus:{select:{key:true}}}},requestType:{select:{statusMap:true}}}});
     if(!request)return;

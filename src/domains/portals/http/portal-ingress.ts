@@ -31,13 +31,13 @@ export function createPublicPortalApp() {
     resolveRequest(req,res).then(proceed => { if(proceed) next(); }).catch(next);
   });
   app.get(['/sitemap.xml','/robots.txt'],(req,res,next)=>{metadata(req.path,res.locals.portal,res).catch(next);});
-  app.put('/api/public/portals/session/avatar', express.json({ limit:'90kb' }));
+  app.put(['/api/public/portals/session/avatar','/api/help-centre/session/avatar'], express.json({ limit:'90kb' }));
   app.use('/api/public/portals', express.json({ limit:'72kb' }), publicApi);
   app.use('/api/help-centre', express.json({ limit:'72kb' }), helpCentreApi);
   app.get(/^\/portal-assets\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/, (req,res,next) => {
     serveUi(req.path,res).catch(next);
   });
-  app.get(['/', '/sign-in','/docs','/docs/:slug','/support','/support/sign-in','/o/:org','/o/:org/requests','/o/:org/requests/:ref','/o/:org/new/:slug','/o/:org/help/:slug','/requests/:ref'],(req,res,next)=>{
+  app.get(['/', '/sign-in','/docs','/docs/:slug','/support','/support/sign-in','/account','/requests','/new/:slug','/o/:org','/o/:org/requests','/o/:org/requests/:ref','/o/:org/new/:slug','/o/:org/help/:slug','/requests/:ref'],(req,res,next)=>{
     serveUi('/portal-assets/shell.txt',res,req.path).catch(next);
   });
   app.use((_req,res)=>{res.sendStatus(404);});
@@ -104,7 +104,7 @@ async function resolveHelpRequest(req:Request,res:Response) {
   if (!(await helpCentreAvailability()) || req.path.length > 1024) return missing();
   const query = req.url.slice(req.path.length);
   const read = req.method === 'GET' || req.method === 'HEAD';
-  const centre = /^\/help(?:\/(docs|support(?:\/sign-in(?:\/sign-in)?)?|portal-assets(?:\/.*)?|api\/help-centre(?:\/.*)?|sitemap\.xml|robots\.txt))?$/.exec(req.path);
+  const centre = /^\/help(?:\/(account|docs|support(?:\/sign-in(?:\/sign-in)?)?|portal-assets(?:\/.*)?|api\/help-centre(?:\/.*)?|sitemap\.xml|robots\.txt))?$/.exec(req.path);
   if (req.path === '/help' || req.path === '/help/' || centre) {
     if (req.path === '/help/docs' && !(await helpCentreAvailability())?.settings.documentationEnabled) return missing();
     if (req.path === '/help/support' && !(await helpCentreAvailability())?.settings.supportEnabled) return missing();
@@ -119,7 +119,7 @@ async function resolveHelpRequest(req:Request,res:Response) {
     req.url = route + query;
     res.locals.portal = portal;
     res.locals.helpCentre = !route.startsWith('/docs/') && route !== '/docs' ? route === '/' || route.startsWith('/docs') || route.startsWith('/support') || route.startsWith('/api/help-centre') || route.startsWith('/portal-assets') : true;
-    if (route === '/docs' || route.startsWith('/support') || route === '/') res.locals.helpCentre = true;
+    if (route === '/account' || route === '/docs' || route.startsWith('/support') || route === '/') res.locals.helpCentre = true;
     return true;
   }
   const space = /^\/help\/(docs|support)\/([a-zA-Z0-9-]{1,80})(\/[a-zA-Z0-9_./-]*)?$/.exec(req.path);
@@ -147,7 +147,7 @@ async function resolveHelpRequest(req:Request,res:Response) {
   } else {
     const request = /^\/requests\/([a-zA-Z0-9_-]+)$/.exec(route);
     if (request) route = '/requests/' + request[1];
-    else if (route !== '/' && route !== '/sign-in' && !/^\/o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:new|help)\/[a-zA-Z0-9_-]+))?$/.test(route) && !route.startsWith('/api/public/portals') && !route.startsWith('/portal-assets')) return missing();
+    else if (route !== '/' && route !== '/requests' && !/^\/new\/[a-z0-9-]+$/.test(route) && route !== '/sign-in' && !/^\/o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:new|help)\/[a-zA-Z0-9_-]+))?$/.test(route) && !route.startsWith('/api/public/portals') && !route.startsWith('/portal-assets')) return missing();
   }
   req.url = route + query;
   res.locals.portal = resolved;

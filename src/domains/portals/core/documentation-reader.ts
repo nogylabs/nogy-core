@@ -203,7 +203,7 @@ export async function liveArticles(tx:Prisma.TransactionClient,wid:string,pid:st
   const pages=await tx.wikiPage.findMany({
     where:{archivedAt:null,wikiSpace:{workspaceId:wid,deletedAt:null,workspace:{lifecycleStatus:'ACTIVE'}}},
     select:{id:true,parentPageId:true,sortOrder:true,slug:true,routeCode:true,
-      portalPublications:{where:{portalId:pid,publishedAt:{not:null},portal:{type:'DOCUMENTATION',workspaceId:wid,archivedAt:null}},
+      portalPublications:{where:{portalId:pid,publishedAt:{not:null},portal:{type:{in:['DOCUMENTATION','SERVICE_DESK']},workspaceId:wid,archivedAt:null}},
         select:{id:true,slug:true,paths:{select:{slug:true}},page:{select:{title:true,contentMarkdown:true,updatedAt:true}}}}},
     orderBy:[{sortOrder:'asc'},{title:'asc'},{id:'asc'}]
   });

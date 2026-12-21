@@ -1,3 +1,5 @@
+import { configuredFields, definitions, deskDefinitions, saveConfiguration } from './request-types.js';
+import { intake } from './request-intake.js';
 import {selectedOrganisation} from './organisation-scope.js';
 import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
@@ -12,30 +14,16 @@ import { change, read, type Actor } from './registry.js';
 import { invalid, RegistryError, text } from './validation.js';
 import type { HostPortal } from './identity.js';
 import { beginClocks, clockEvent } from './service-clock.js';
-import { liveArticles } from './publication.js';
+import { liveArticles } from './documentation-reader.js';
 
 type Tx=Prisma.TransactionClient;
 type Input=Record<string,unknown>;
 type Customer={contactId:string;grantId:string;email:string;hash:string};
 const miss=()=>new RegistryError(404,'Service desk item unavailable');
-const formFields={orderBy:{position:'asc' as const},include:{field:{select:{key:true,type:true,name:true}},options:{orderBy:{position:'asc' as const},include:{option:{select:{label:true}}}}}};
-const formDetails={fields:formFields,activityType:{select:{key:true}}};
-type Form=Prisma.ActivityFormGetPayload<{include:typeof formDetails}>;
-const types=['TEXT','TEXTAREA','NUMBER','TOGGLE','DATE','SINGLE_SELECT','MULTI_SELECT'];
-const forbiddenKeys=['REPORTER','CREATOR','ASSIGNEE','PRIORITY','STATUS','VERSION','PRODUCT','SERVICE','ORGANIZATION'];
 const publicStatuses=['Open','In progress','Waiting for you','Resolved','Cancelled','In review'];
 const defaults:Record<string,string>={TODO:'Open',OPEN:'Open',IN_PROGRESS:'In progress',WAITING_FOR_CUSTOMER:'Waiting for you',RESOLVED:'Resolved',DONE:'Resolved',CLOSED:'Resolved',CANCELLED:'Cancelled'};
 
-function validForm(f:Form,wid:string) {
-  return f.workspaceId===wid && f.status==='PUBLISHED' && f.access==='INTERNAL' && ['REQUEST','INCIDENT'].includes(f.activityType.key)
-    && !!f.defaultCreatorUserId && f.fields.some(r=>r.field.key==='SUMMARY') && f.fields.every(r=>
-      !forbiddenKeys.includes(r.field.key) && (['DESCRIPTION','SUMMARY'].includes(r.field.key) || types.includes(r.field.type)));
-}
-const formView=(form:Form)=>form.fields.map(f=>({key:f.id,label:f.label || f.field.name,help:f.helpText,required:f.required || f.field.key==='SUMMARY',
-  type:f.field.key==='DESCRIPTION'?'TEXTAREA':f.field.key==='SUMMARY'?'TEXT':f.field.type,options:f.options.map(o=>({key:o.id,label:o.option.label}))}));
 function sharing(value:unknown) {if(value!=='OWN'&&value!=='ORGANIZATION')invalid('Choose a request audience');return value;}
-function slug(value:unknown){const s=text(value,'slug',70);if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s))invalid('Invalid request type slug');return s;}
-const activeForm={status:'PUBLISHED' as const,access:'INTERNAL' as const};
 type Edge = {id:string;from:ActivityStatus;to:ActivityStatus};
 let workflow: {
   list(tx:Tx,wid:string,typeId:string):Promise<Edge[]>;
@@ -59,23 +47,25 @@ async function staffRoster(tx:Tx,wid:string) {
   }
   return {visibility:workspace.visibility,people,assignable};
 }
+export async function requestSettings(wid:string,pid:string,actor:Actor){
+  const portal=await read(wid,pid,actor);
+  if(portal.type!=='SERVICE_DESK')throw miss();
+  return deskDefinitions(prisma,wid,pid,workflow.list);
+}
 export async function staffSettings(wid:string,pid:string,actor:Actor){
   const portal=await read(wid,pid,actor);
   if(portal.type!=='SERVICE_DESK')throw miss();
-  const [roster,organizations,forms,bindings,entities,offerings,policies,statuses]=await Promise.all([
+  const [roster,organizations,configuration,entities,offerings,policies,statuses]=await Promise.all([
     staffRoster(prisma,wid),
     prisma.organizationPortal.findMany({where:{portalId:pid,organization:selectedOrganisation(wid)},include:{organization:{select:{id:true,name:true,members:{include:{contact:{select:{email:true}}}}}}},orderBy:{brandName:'asc'}}),
-    prisma.activityForm.findMany({where:{workspaceId:wid,...activeForm},include:formDetails}),prisma.portalRequestType.findMany({where:{portalId:pid},orderBy:[{displayOrder:'asc'},{displayName:'asc'}],include:{form:{select:{activityTypeId:true}}}}),
+    prisma.portalRequestType.findMany({where:{portalId:pid},select:{id:true,displayName:true,enabled:true}}),
     prisma.catalogueEntity.findMany({where:{archivedAt:null,workspaces:{some:{workspaceId:wid}}},select:{id:true,name:true,type:true,versions:{where:{archivedAt:null,status:{not:'ARCHIVED'}},select:{id:true,name:true}}}}),
     prisma.portalOffering.findMany({where:{portalId:pid},include:{audiences:true,choices:true,help:true}}),prisma.portalSlaPolicy.findMany({where:{portalId:pid},include:{field:{select:{name:true}}}}),
     prisma.activityStatus.findMany({select:{key:true,name:true}})]);
   const slaFields=await prisma.fieldDefinition.findMany({where:{type:'SLA'},select:{id:true,name:true}});
   const helpArticles=(await liveArticles(prisma,wid,pid)).map(a=>({id:a.id,title:a.title}));
-  const transitionGroups = await Promise.all(bindings.map(async binding => ({
-    bindingId:binding.id, name:binding.displayName, edges:(await workflow.list(prisma,wid,binding.form.activityTypeId))
-      .map(edge=>({id:edge.id,from:edge.from.name,to:edge.to.name,enabled:binding.customerTransitionIds.includes(edge.id)}))
-  })));
-  return {pending:[],requireCustomerApproval:false,transitionGroups,roster,review:null,organizations,slaFields,helpArticles,forms:forms.filter(f=>validForm(f,wid)).map(f=>({id:f.id,name:f.name,version:f.configVersion,fields:formView(f)})),bindings,entities,offerings,policies,statuses,defaults};
+  return {pending:[],requireCustomerApproval:false,transitionGroups:[],roster,review:null,organizations,slaFields,helpArticles,
+    bindings:configuration,entities,offerings,policies,statuses,defaults};
 }
 export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undefined,v:Input) {
   return change(wid,pid,actor,match,'PORTAL_SERVICE_SETTINGS',async(tx,p)=>{
@@ -106,28 +96,12 @@ export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undef
       case 'membership':{
         invalid('Manage customers in Customers and access');
       }
-      case 'binding':{
-        const form=await tx.activityForm.findUnique({where:{id:text(v.formId,'form')},include:formDetails});
-        if(!form || !validForm(form,wid) || form.configVersion!==v.version)invalid('Select a current published internal Request or Incident form with Summary, supported fields and a default creator');
-        try{await checkForm(tx,form);}catch{invalid('The form actor, fields or activity scheme require review');}
-        const map=v.statusMap??defaults;
-        if(typeof map!=='object' || !map || Array.isArray(map) || Object.values(map).some(x=>!publicStatuses.includes(x)))invalid('Invalid public status map');
-        const displayOrder=v.displayOrder??0;
-        if(typeof displayOrder!=='number'||!Number.isInteger(displayOrder)||displayOrder<0||displayOrder>9999)invalid('Choose a display order between 0 and 9999');
-        const key=slug(v.slug),data={displayOrder,formId:form.id,approvedConfigVersion:form.configVersion,displayName:text(v.name,'name'),category:text(v.category || 'Support','category'),statusMap:map as Prisma.InputJsonObject,enabled:v.enabled!==false};
-        await tx.portalRequestType.upsert({where:{portalId_slug:{portalId:pid,slug:key}},create:{portalId:pid,slug:key,...data},update:{...data,...(await tx.portalRequestType.count({where:{portalId:pid,slug:key,formId:{not:form.id}}}) ? {customerTransitionIds:[]}:{}),revision:{increment:1}}});break;
-      }
-      case 'customerTransition': {
-        const binding = await tx.portalRequestType.findFirst({where:{portalId:pid,id:text(v.bindingId,'request type')},include:{form:true}});
-        if (!binding || binding.form.workspaceId!==wid || typeof v.enabled!=='boolean') invalid('Choose a request type and permission');
-        const edges = await workflow.list(tx,wid,binding.form.activityTypeId);
-        const edge = edges.find(e=>e.id===v.edgeId);
-        if (!edge) invalid('The published workflow changed. Reload its transitions.');
-        const selected = new Set(binding.customerTransitionIds.filter(id=>edges.some(e=>e.id===id)));
-        if (v.enabled) selected.add(edge.id); else selected.delete(edge.id);
-        await tx.portalRequestType.update({where:{id:binding.id},data:{customerTransitionIds:[...selected]}});
+      case 'requestGroup':
+      case 'requestType':
+      case 'requestGroups':
+      case 'requestEnabled':
+        await saveConfiguration(tx,wid,pid,v,workflow.list,defaults);
         break;
-      }
       case 'offering':await saveOffering(tx,wid,pid,v);break;
       default:invalid('Unknown service desk command');
     }
@@ -196,22 +170,91 @@ export function customerStatus(map:unknown,status:string){
   const label=(map as Record<string,unknown> | null)?.[status];
   return typeof label==='string' && publicStatuses.includes(label)?label:'In review';
 }
-const summary=(r:Row)=>({ref:r.publicRef,title:r.publicSummary,status:customerStatus(r.requestType.statusMap,r.activity.currentStatus.key),updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,offering:r.offeringName});
-const visible=(p:HostPortal,c:Customer,oid:string) :Prisma.ServiceRequestWhereInput=>({
+const summary=(r:Pick<Row,"publicRef"|"publicSummary"|"requestType"|"activity"|"updatedAt"|"createdAt"|"visibility"|"offeringName">)=>({ref:r.publicRef,title:r.publicSummary,status:customerStatus(r.requestType.statusMap,r.activity.currentStatus.key),updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,offering:r.offeringName});
+const visible=(p:HostPortal,c:Customer,oid:string | null) :Prisma.ServiceRequestWhereInput=>({
   requestType:{portalId:p.id},
   ...(oid==='me'?{organizationPortalId:null,requesterContactId:c.contactId,visibility:'OWN'}:
-    {organizationPortalId:oid,audience:orgFilter(p,c)}),activity:{workspaceId:p.workspaceId,workspace:{visibility:'PRIVATE' as const},archivedAt:null,deletedAt:null},
+    {organizationPortalId:oid??{not:null},audience:orgFilter(p,c)}),activity:{workspaceId:p.workspaceId,workspace:{visibility:'PRIVATE' as const},archivedAt:null,deletedAt:null},
   OR:[{requesterContactId:c.contactId},{visibility:'ORGANIZATION'}]});
-async function approvedTypes(tx:Tx,p:HostPortal,oid:string){
-  const bindings=await tx.portalRequestType.findMany({where:{portalId:p.id,enabled:true,form:activeForm},orderBy:[{displayOrder:'asc'},{displayName:'asc'}],include:{form:{include:formDetails}}});
-  const offerings=await customerOfferings(tx,p.workspaceId,p.id,oid);
-  return bindings.filter(b=>b.form.configVersion===b.approvedConfigVersion && validForm(b.form,p.workspaceId)).map(b=>({...b,offerings:offerings.filter(o=>o.typeId===b.id)}));
+// Match the same personal and organisation audiences as detail() before paging.
+export async function customerRequests(p: HostPortal, c: Customer, q: Input) {
+  return prisma.$transaction(async tx => {
+    await validSession(tx,p,c);
+    const accessible: Prisma.ServiceRequestWhereInput = {
+      OR: [visible(p,c,'me'), visible(p,c,null)],
+    };
+    const types = await tx.portalRequestType.findMany({
+      where:{portalId:p.id,requests:{some:accessible}},
+      select:{id:true,slug:true,displayName:true,statusMap:true}, orderBy:{displayName:'asc'},
+    });
+    // Customer status labels are mapped per type. Unmapped workflow states use In review.
+    const byStatus = (status:string): Prisma.ServiceRequestWhereInput => ({
+      OR:types.map(type=>{
+        const keys=Object.keys((type.statusMap || {}) as object);
+        const matching=keys.filter(key=>customerStatus(type.statusMap,key)===status);
+        return {requestTypeId:type.id,activity:{currentStatus:{key:status==='In review'
+          ? {notIn:keys.filter(key=>!matching.includes(key))} : {in:matching}}}};
+      }),
+    });
+    const term=typeof q.q==='string'?q.q.trim().slice(0,160):'';
+    const match={contains:term.replace(/[\\%_]/g,'\\$&'),mode:'insensitive' as const};
+    const filter:Prisma.ServiceRequestWhereInput={
+      AND:[accessible],
+      ...(q.scope==='mine'?{requesterContactId:c.contactId}:q.scope==='shared'?{visibility:'ORGANIZATION'}:{}),
+      ...(typeof q.type==='string' && q.type?{requestType:{slug:q.type}}:{}),
+      ...(term?{OR:[{publicSummary:match},{publicRef:match}]}:{}),
+    };
+    const where:Prisma.ServiceRequestWhereInput = typeof q.status==='string' && q.status
+      ? {AND:[filter,byStatus(q.status)]} : filter;
+    const cursor=typeof q.cursor==='string'?q.cursor:'';
+    if(cursor && (cursor.length>100 || !await tx.serviceRequest.findFirst({where:{...where,publicRef:cursor},select:{publicRef:true}}))) throw miss();
+    const rows=await tx.serviceRequest.findMany({
+      where, take:21, ...(cursor?{cursor:{publicRef:cursor},skip:1}:{}),
+      orderBy:[q.sort==='created'?{createdAt:'desc'}:{updatedAt:'desc'},{publicRef:'asc'}],
+      select:{publicRef:true, publicSummary:true,createdAt:true,updatedAt:true,visibility:true,offeringName:true,
+        activity:requestInclude.activity, requestType:{select:{displayName:true,statusMap:true}}},
+    });
+    const counts:Record<string,number>={};
+    if(q.report==='1' && types.length) for(const label of publicStatuses){
+      const count=await tx.serviceRequest.count({where:{AND:[filter,byStatus(label)]}});
+      if(count)counts[label]=count;
+    }
+    return {requests:rows.slice(0,20).map(r=>({...summary(r),type:r.requestType.displayName})),
+      next:rows.length>20?rows[19].publicRef:null, statuses:publicStatuses, counts,
+      types:types.map(t=>({slug:t.slug,name:t.displayName}))};
+  },{isolationLevel:'RepeatableRead'});
+}
+
+async function approvedTypes(tx:Tx,p:{id:string;workspaceId:string},oid:string){
+  const [bindings,defs,offerings]=await Promise.all([
+    tx.portalRequestType.findMany({where:{portalId:p.id,enabled:true},orderBy:[{displayOrder:'asc'},{displayName:'asc'}],
+      include:{groups:{include:{group:true}}}}),
+    definitions(tx,p.workspaceId),customerOfferings(tx,p.workspaceId,p.id,oid)
+  ]);
+  return bindings.flatMap(b=>{
+    const def=defs.find(d=>d.id===b.activityTypeId);
+    if(!def||!b.creatorId) return [];
+    try {
+      return [{...b,resolved:configuredFields(def,b.fields),offerings:offerings.filter(o=>o.typeId===b.id)}];
+    } catch(e){if(e instanceof RegistryError) return []; throw e;}
+  });
+}
+export async function requestTypeCount(p:{id:string;workspaceId:string},contactId:string) {
+  const org=await prisma.organizationPortal.findFirst({where:{portalId:p.id,enabled:true,organization:{...selectedOrganisation(p.workspaceId),members:{some:{contactId,revokedAt:null}}}},select:{id:true}});
+  return (await approvedTypes(prisma,p,org?.id??'me')).length;
+}
+export async function resolveRequest(p:HostPortal,c:Customer,ref:string){
+  const row=await prisma.serviceRequest.findUnique({where:{publicRef:ref},select:{organizationPortalId:true}});
+  if(!row) throw miss();
+  const oid=row.organizationPortalId||'me';
+  await detail(p,c,oid,ref);
+  return {oid,ref};
 }
 export async function customerDesk(p:HostPortal,c:Customer,oid:string,q:Input) {
   return prisma.$transaction(async tx=>{
     const org=await audience(tx,p,c,oid);
     const hasLogo=org.organizationId && await tx.customerOrganization.count({where:{id:org.organizationId,logoPng:{not:null}}});
-    const rows=await tx.serviceRequest.findMany({where:{...visible(p,c,oid),...(q.scope==='mine'?{requesterContactId:c.contactId}:q.scope==='shared'&&oid!=='me'?{visibility:'ORGANIZATION'}:{})},include:requestInclude,orderBy:[q.sort==='created'?{createdAt:'desc'}:{updatedAt:'desc'},{publicRef:'asc'}]});
+    const rows=q.catalogue==="1"?[]:await tx.serviceRequest.findMany({where:{...visible(p,c,oid),...(q.scope==='mine'?{requesterContactId:c.contactId}:q.scope==='shared'&&oid!=='me'?{visibility:'ORGANIZATION'}:{})},include:requestInclude,orderBy:[q.sort==='created'?{createdAt:'desc'}:{updatedAt:'desc'},{publicRef:'asc'}]});
     const needle=typeof q.q==='string'?q.q.trim().toLowerCase().slice(0,160):'';
     const matching=rows.map(summary).filter(r=>!needle || r.title.toLowerCase().includes(needle) || r.ref.toLowerCase().includes(needle));
     const filtered=matching.filter(r=>!q.status || r.status===q.status);
@@ -219,9 +262,12 @@ export async function customerDesk(p:HostPortal,c:Customer,oid:string,q:Input) {
     const page=filtered.slice(start,start+20);
     const types=await approvedTypes(tx,p,oid);
     const articles=await liveArticles(tx,p.workspaceId,p.id);
-    return {organization:{id:org.id,name:org.brandName,sharingDefault:org.sharingDefault,hasLogo:!!hasLogo},requests:page,next:start+20<filtered.length?page[page.length-1].ref:null,
+    const docs=await tx.portalSlugReservation.findFirst({where:{directory:'DOCUMENTATION',portalId:p.id,expiresAt:null}});
+    return {docsSlug:docs?.normalizedSlug,organization:{id:org.id,name:org.brandName,sharingDefault:org.sharingDefault,hasLogo:!!hasLogo},requests:page,next:start+20<filtered.length?page[page.length-1].ref:null,
       counts:matching.reduce<Record<string,number>>((acc,r)=>{acc[r.status]=(acc[r.status]||0)+1;return acc;},{}),
-      types:types.map(b=>({slug:b.slug,name:b.displayName,category:b.category,offerings:b.offerings.map(({id,name,description,choices,help})=>({id,name,description,choices,help})),fields:formView(b.form),version:b.approvedConfigVersion,revision:b.revision})),
+      types:types.map(b=>({slug:b.slug,name:b.displayName,description:b.description,icon:b.icon,groups:b.groups.map(({group:g})=>({id:g.id,name:g.name,description:g.description,icon:g.icon})),offerings:b.offerings.map(({id,name,description,choices,help})=>({id,name,description,choices,help})),fields:b.resolved.map(f=>({key:f.fieldId,label:f.label,help:f.helpText,required:f.required,
+        type:f.key==='SUMMARY'?'TEXT':f.key==='DESCRIPTION'?'TEXTAREA':f.type,
+        options:f.options.filter(o=>f.optionIds.includes(o.id)).map(o=>({key:o.id,label:o.label}))})),version:b.approvedConfigVersion,revision:b.revision})),
       articles:articles.filter(a=>!needle || (a.title+' '+a.safeText).toLowerCase().includes(needle)).map(a=>({slug:a.slug,title:a.title}))};
   },{isolationLevel:'RepeatableRead'});
 }
@@ -233,8 +279,8 @@ export async function helpArticle(p:HostPortal,c:Customer,oid:string,slug:string
 const transitionInclude={
   activity:{select:{activityTypeId:true,currentStatusId:true,currentStatus:{select:{key:true}}}},
   requestType:{select:{
-    enabled:true,portalId:true,approvedConfigVersion:true,customerTransitionIds:true,statusMap:true,
-    form:{select:{workspaceId:true,activityTypeId:true,status:true,access:true,configVersion:true}}
+    displayName:true,enabled:true,portalId:true,approvedConfigVersion:true,customerTransitionIds:true,statusMap:true,
+    activityTypeId:true
   }}
 } satisfies Prisma.ServiceRequestInclude;
 type TransitionRow=Prisma.ServiceRequestGetPayload<{include:typeof transitionInclude}>;
@@ -248,9 +294,7 @@ async function requestEdges(tx:Tx,p:HostPortal,c:Customer,oid:string,ref:string)
 async function allowedEdges(tx:Tx,p:HostPortal,c:Customer,row:TransitionRow|null){
   if(!row || row.requesterContactId!==c.contactId)return [];
   const binding=row.requestType;
-  if (!binding.enabled || binding.portalId!==p.id || binding.form.workspaceId!==p.workspaceId ||
-      binding.form.activityTypeId!==row.activity.activityTypeId || binding.form.status!=='PUBLISHED' || binding.form.access!=='INTERNAL' ||
-      binding.approvedConfigVersion!==binding.form.configVersion || !binding.customerTransitionIds.length) return [];
+  if (!binding.enabled || binding.portalId!==p.id || binding.activityTypeId!==row.activity.activityTypeId || !binding.customerTransitionIds.length) return [];
   return (await workflow.list(tx,p.workspaceId,row.activity.activityTypeId))
     .filter(e=>e.from.id===row.activity.currentStatusId && binding.customerTransitionIds.includes(e.id))
     .map(edge=>({edge,activityId:row.activityId,label:customerStatus(binding.statusMap,edge.to.key)}));
@@ -271,15 +315,10 @@ export async function detail(p:HostPortal,c:Customer,oid:string,ref:string) {
     // ownership in this snapshot. Do not repeat it to derive the displayed actions.
     await validSession(tx,p,c);
     const row=await tx.serviceRequest.findFirst({where:{...visible(p,c,oid),publicRef:ref},include:{...transitionInclude,messages:{where:{audience:'PUBLIC'},select:{id:true,body:true,authorKind:true,createdAt:true},orderBy:[{createdAt:'asc'},{id:'asc'}]}}});
-    if(!row)throw miss();return {...summary(row),answers:row.publicAnswers,messages:row.messages,transitions:(await allowedEdges(tx,p,c,row)).map(r=>({id:r.edge.id,label:r.label}))};
+    if(!row)throw miss();return {...summary(row),type:row.requestType.displayName,answers:row.publicAnswers,messages:row.messages,transitions:(await allowedEdges(tx,p,c,row)).map(r=>({id:r.edge.id,label:r.label}))};
   },{isolationLevel:'RepeatableRead'});
 }
 function clientKey(key:unknown){if(typeof key!=='string'||!/^[A-Za-z0-9-]{16,100}$/.test(key))invalid('A valid submission key is required');return key;}
-export type FormWriter=(tx:Tx,input:{code:string;configVersion:number;idempotencyKey:string;summary:string;externalEmail:string;values:Record<string,unknown>;submitter:null},portal:{workspaceId:string;bind:(id:string)=>Promise<void>})=>Promise<void>;
-let formWriter:FormWriter;
-type FormCheck=(tx:Tx,form:Form)=>Promise<void>;
-let checkForm:FormCheck;
-export function bindFormWriter(writer:FormWriter,check:FormCheck){formWriter=writer;checkForm=check;}
 const digest=(data:unknown)=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
 export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unknown,v:Input) {
   return prisma.$transaction(async tx=>{
@@ -287,50 +326,56 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
     const org=await audience(tx,p,c,oid);
     const workspace=await tx.workspace.findUniqueOrThrow({where:{id:p.workspaceId},select:{visibility:true}});
     if(workspace.visibility!=='PRIVATE')throw new RegistryError(409,'Use a private workspace for support requests');
-    const b=(await approvedTypes(tx,p,oid)).find(t=>t.slug===v.typeSlug);
-    if(!b || b.approvedConfigVersion!==v.configVersion || b.revision!==v.bindingRevision)throw new RegistryError(409,'Request type changed. Refresh before submitting.');
     const vis=sharing(v.visibility || org.sharingDefault),values=v.values;
     if(oid==='me' && vis!=='OWN')invalid('Personal requests are private');
     if(typeof values!=='object' || !values || Array.isArray(values))invalid('Invalid request answers');
     const entries=Object.entries(values).sort(([a],[b])=>a.localeCompare(b));
-    const answers:{label:string;value:string}[]=[],mapped:Record<string,unknown>={};
+    const choiceKeys=Array.isArray(v.choices)?v.choices:[];
+    const submissionKey=digest([p.id,c.contactId,clientKey(key)]);
+    const requestHash=digest([oid,v.typeSlug,v.configVersion,v.bindingRevision,entries,vis,v.offeringId,choiceKeys]);
+    const existing=await tx.serviceRequest.findUnique({where:{submissionKey}});
+    if(existing){
+      if(existing.requestHash!==requestHash)throw new RegistryError(409,'Submission key used for different answers');
+      if(!await tx.serviceRequest.count({where:{...visible(p,c,oid),publicRef:existing.publicRef}})) throw miss();
+      return {ref:existing.publicRef,replay:true};
+    }
+    const b=(await approvedTypes(tx,p,oid)).find(t=>t.slug===v.typeSlug);
+    if(!b || b.approvedConfigVersion!==v.configVersion || b.revision!==v.bindingRevision)throw new RegistryError(409,'Request type changed. Refresh before submitting.');
+    const answers:{label:string;value:string;role?:string}[]=[],mapped:Record<string,unknown>={};
     let title='';
     for(const [id,raw] of entries){
-      const field=b.form.fields.find(f=>f.id===id);if(!field)invalid('Unapproved field');
-      let value:unknown=raw,display:string;
-      if(field.field.type==='SINGLE_SELECT' || field.field.type==='MULTI_SELECT'){
-        if(field.field.type==='MULTI_SELECT' && !Array.isArray(raw))invalid('Invalid selection');
-        const selected=(Array.isArray(raw)?raw:[raw]).map(k=>{const o=field.options.find(o=>o.id===k);if(!o)invalid('Invalid choice');return o;});
-        value=field.field.type==='SINGLE_SELECT'?selected[0]?.optionId:selected.map(o=>o.optionId);
-        display=selected.map(o=>o.option.label).join(', ');
+      const field=b.resolved.find(f=>f.fieldId===id);if(!field)invalid('Unapproved field');
+      const value=raw;
+      let display:string;
+      if(field.type==='SINGLE_SELECT'||field.type==='MULTI_SELECT'){
+        if(field.type==='MULTI_SELECT'?!Array.isArray(raw):typeof raw!=='string')invalid('Invalid selection');
+        const keys=Array.isArray(raw)?raw:[raw];
+        if(new Set(keys).size!==keys.length)invalid('Duplicate selection');
+        display=keys.map(k=>{
+          const o=field.options.find(o=>o.id===k&&field.optionIds.includes(o.id));
+          if(!o)invalid('Invalid choice');
+          return o.label;
+        }).join(', ');
       }else{
-        if(!['string','number','boolean'].includes(typeof raw) || String(raw).length>12000)invalid('Invalid answer');
-        if(field.field.type==='TOGGLE' && typeof raw!=='boolean')invalid('Choose yes or no');
-        display=String(raw);if(field.field.key==='SUMMARY')title=text(display,'summary',250);
+        if(field.type==='TOGGLE'?typeof raw!=='boolean':typeof raw!=='string'&&!(field.type==='NUMBER'&&typeof raw==='number')) invalid('Invalid answer');
+        display=String(raw);if(display.length>12000)invalid('Invalid answer');
+        if(field.key==='SUMMARY')title=text(display,'summary',250);
       }
-      mapped[field.fieldId]=value;answers.push({label:field.label || field.field.name,value:display});
+      mapped[field.fieldId]=value;answers.push({label:field.label,value:display,...(['SUMMARY','DESCRIPTION'].includes(field.key)?{role:field.key}:{})});
     }
     if(!title)invalid('Summary is required');
     const offering=v.offeringId?b.offerings.find(o=>o.id===v.offeringId):null;if(v.offeringId && !offering)invalid('Offering unavailable');
-    const choiceKeys=Array.isArray(v.choices)?v.choices:[];
     const choices=choiceKeys.map(k=>{const choice=offering?.choices.find(c=>c.key===k);if(!choice)invalid('Offering choice is unavailable');return choice;});
     if(new Set(choices.map(c=>c.kind)).size!==choices.length)invalid('Choose at most one component and version');
-    const idempotencyKey=digest([p.id,oid,c.contactId,b.formId,clientKey(key)]),requestHash=digest([b.revision,entries,vis,offering?.id,choiceKeys]);
-    const existing=await tx.activityFormSubmission.findUnique({where:{formId_idempotencyKey:{formId:b.formId,idempotencyKey}},include:{activity:{select:{serviceRequest:true}}}});
-    if(existing){const row=existing.activity.serviceRequest;if(!row || row.requestHash!==requestHash)throw new RegistryError(409,'Submission key used for different answers');return {ref:row.publicRef,replay:true};}
-    let ref='';
-    await formWriter(tx,{code:b.form.code,configVersion:b.approvedConfigVersion,idempotencyKey,summary:title,externalEmail:c.email,values:mapped,submitter:null},{workspaceId:p.workspaceId,bind:async activityId=>{
-      const row=await tx.serviceRequest.create({data:{activityId,organizationPortalId:oid==='me'?null:oid,requesterContactId:c.contactId,requestTypeId:b.id,sourceConfigVersion:b.approvedConfigVersion,requestHash,visibility:vis,publicSummary:title,offeringName:offering?.name,offeringId:offering?.id,offeringSelection:offering?{entity:offering.entityName,service:offering.serviceName,choices}:undefined,publicAnswers:answers}});
+    const {id:activityId}=await intake(tx,p.workspaceId,c.contactId,b,mapped,title);
+      const row=await tx.serviceRequest.create({data:{activityId,submissionKey,sourceRevision:b.revision,organizationPortalId:oid==='me'?null:oid,requesterContactId:c.contactId,requestTypeId:b.id,sourceConfigVersion:b.approvedConfigVersion,requestHash,visibility:vis,publicSummary:title,offeringName:offering?.name,offeringId:offering?.id,offeringSelection:offering?{entity:offering.entityName,service:offering.serviceName,choices}:undefined,publicAnswers:answers}});
       if(offering?.defaultAgentId && await isEligibleDeskUser(offering.defaultAgentId,p.workspaceId,'ASSIGNABLE_USER')){
         await tx.activity.update({where:{id:activityId},data:{assigneeId:offering.defaultAgentId}});
       }
       const native=await tx.activity.findUniqueOrThrow({where:{id:activityId},select:{priorityOption:{select:{key:true}}}});
       await beginClocks(tx,p.id,row.publicRef,native.priorityOption?.key || null,row.createdAt);
       await enqueue(tx,row.publicRef,'RECEIPT','CUSTOMER',c.contactId);
-      ref=row.publicRef;
-    }});
-    if(!ref)throw new RegistryError(409,'Request was not created');
-    return {ref,replay:false};
+    return {ref:row.publicRef,replay:false};
   });
 }
 export async function appendMessage(tx:Tx,ref:string,authorKind:string,authorId:string,mode:string,key:unknown,raw:unknown){

@@ -1,3 +1,5 @@
+import { changeCustomerName, changeCustomerPassword, customerProfile } from '../../identity/core/customer-self-service.js';
+import { avatar, replaceAvatar } from '../core/customer-avatar.js';
 import { registerAccount, recoverAccount, activateAccount, resetAccount } from '../../identity/http/auth-registration.routes.js';
 import { Router, type Request, type Response } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -47,7 +49,26 @@ helpCentreApi.get('/support', run(async (req, res) => {
 }));
 helpCentreApi.get('/session', run(async (req, res) => {
   const customer = await helpCentreSession(req);
-  res.json({ email: customer.email, csrf: customer.csrf });
+  res.set('Cache-Control','private, no-store').json({ email: customer.email, csrf: customer.csrf, ...await customerProfile(customer.contactId) });
+}));
+helpCentreApi.patch('/session/profile', run(async (req,res) => {
+  const customer = await helpCentreSession(req,true);
+  res.json(await changeCustomerName(customer.contactId,req.body?.fullName));
+}));
+helpCentreApi.post('/session/change-password', run(async (req,res) => {
+  const customer = await helpCentreSession(req,true);
+  throttle('help-change-password/' + customer.contactId, 8);
+  await changeCustomerPassword(customer.contactId,req.body || {});
+  res.sendStatus(204);
+}));
+helpCentreApi.get('/session/avatar',run(async (req,res) => {
+  const customer = await helpCentreSession(req);
+  res.set('Cache-Control','private, no-store').type('image/png').send(await avatar(customer.contactId));
+}));
+for (const method of ['put','delete'] as const) helpCentreApi[method]('/session/avatar',run(async (req,res) => {
+  const customer = await helpCentreSession(req,true);
+  await replaceAvatar(customer.contactId,req.body?.image,method === 'delete');
+  res.sendStatus(204);
 }));
 helpCentreApi.post('/session/password', run(async (req, res) => {
   throttle('help-password/' + (req.socket.remoteAddress || ''), 100);

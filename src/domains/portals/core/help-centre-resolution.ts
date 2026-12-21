@@ -29,6 +29,21 @@ export async function resolveHelpSpace(directory: HelpDirectory, slug: string): 
   if (!centre) return null;
   if (directory === 'DOCUMENTATION' && !centre.settings.documentationEnabled) return null;
   if (directory === 'SERVICE_DESK' && !centre.settings.supportEnabled) return null;
+  if(directory==='DOCUMENTATION' && centre.settings.supportEnabled) {
+    const alias=await prisma.portalSlugReservation.findUnique({
+      where:{directory_normalizedSlug:{directory,normalizedSlug:slug}},
+      select:{expiresAt:true,portal:{select:{id:true,name:true,type:true,workspaceId:true,desiredEnabled:true,archivedAt:true,
+        workspace:{select:{lifecycleStatus:true}}}}}
+    });
+    const desk=alias?.portal;
+    if(desk?.type==='SERVICE_DESK' && !alias?.expiresAt && desk.desiredEnabled && !desk.archivedAt && desk.workspace.lifecycleStatus==='ACTIVE'){
+      const origin=installationOrigin();
+      if(!origin)return null;
+      const basePath=helpSpacePath(directory,slug);
+      return {id:desk.id,name:desk.name,workspaceId:desk.workspaceId,type:directory,mode:'RESTRICTED',branding:{},
+        basePath,primaryHost:origin+basePath,preview:false,challengeHash:null};
+    }
+  }
   const [site] = await prisma.$queryRaw<Row[]>`
     SELECT p.id, p."workspaceId", p.type, CASE WHEN p.type='DOCUMENTATION' THEN
       CASE WHEN p."portalAccess"='PUBLIC' THEN 'PUBLIC'::"PortalMode" ELSE 'RESTRICTED'::"PortalMode" END

@@ -9,7 +9,7 @@ import {entitledServiceDesk} from './customer-entitlements.js';
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const article=/^\/docs\/([a-z0-9-]+)$/;
 const support=/^\/o\/([a-zA-Z0-9_-]+)(?:\/(requests|help|new)\/([a-zA-Z0-9_-]+))?$/;
-const helpDest=/^\/help(?:\/(?:docs(?:\/[a-z0-9-]+(?:\/articles\/[a-z0-9-]+)?)?|support(?:\/sign-in|\/[a-z0-9-]+(?:\/(?:requests\/[a-zA-Z0-9_-]+|o\/[a-zA-Z0-9_-]+(?:\/(?:requests|help|new)\/[a-zA-Z0-9_-]+)?)?))?))?$/;
+const helpDest=/^\/help(?:\/(?:account|docs(?:\/[a-z0-9-]+(?:\/articles\/[a-z0-9-]+)?)?|support(?:\/[a-z0-9-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|new\/[a-z0-9-]+|o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:help|new)\/[a-zA-Z0-9_-]+))?))?)?))?$/;
 const returnCookie={name:'__Secure-nogy-help-return',options:{secure:true,httpOnly:true,path:'/help',sameSite:'lax' as const}};
 
 function rawReturnCookie(req:Request){
@@ -84,7 +84,7 @@ export async function consumeHelpReturn(req:Request,customer:{email:string;conta
   if(!helpDest.test(row.destination))return '/help/support';
   const docs=/^\/help\/docs\/([a-z0-9-]+)(?:\/articles\/([a-z0-9-]+))?$/.exec(row.destination);
   if(docs){
-    const portal=await prisma.workspacePortal.findFirst({where:{slug:docs[1],type:'DOCUMENTATION',archivedAt:null,desiredEnabled:true,workspace:{lifecycleStatus:'ACTIVE'}}});
+    const portal=await prisma.workspacePortal.findFirst({where:{OR:[{slug:docs[1],type:'DOCUMENTATION'},{type:'SERVICE_DESK',slugReservations:{some:{directory:'DOCUMENTATION',normalizedSlug:docs[1],expiresAt:null}}}],archivedAt:null,desiredEnabled:true,workspace:{lifecycleStatus:'ACTIVE'}}});
     if(!portal || (portal.portalAccess!=='PUBLIC' && !await entitledServiceDesk(customer.contactId,portal.id,'DOCUMENTATION')))return '/help/docs';
     if(docs[2] && !(await liveArticles(prisma,portal.workspaceId,portal.id)).some(article=>article.paths.includes(docs[2])))return '/help/docs';
   }

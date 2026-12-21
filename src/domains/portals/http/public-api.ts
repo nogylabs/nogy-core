@@ -1,3 +1,4 @@
+import {resolveRequest} from '../core/support.js';
 import {registerAccount,recoverAccount,activateAccount,resetAccount} from '../../identity/http/auth-registration.routes.js';
 import {passwordSession,portalOrigin} from '../core/identity.js';
 import {createReturn,consumeReturn} from '../core/return-state.js';
@@ -89,11 +90,13 @@ for (const method of ['put','delete'] as const) publicApi[method]('/session/avat
   if(p.type!=='SERVICE_DESK')throw new RegistryError(404,'Profile unavailable');
   const s=await session(req,p,true);await replaceAvatar(s.contactId,req.body?.image,method==='delete');res.sendStatus(204);
 }));
+publicApi.get('/requests',action(async(req,res,p)=>{
+  if(p.type!=='SERVICE_DESK') throw new RegistryError(404,'Unavailable');
+  res.set('Cache-Control','private, no-store').json(await desk.customerRequests(p,await session(req,p),req.query));
+}));
 publicApi.get('/requests/:ref',action(async(req,res,p)=>{
   const customer=await session(req,p);
-  const row=await prisma.serviceRequest.findFirst({where:{publicRef:req.params.ref,requesterContactId:customer.contactId,requestType:{portalId:p.id}},select:{organizationPortalId:true,publicRef:true}});
-  if(!row)throw new RegistryError(404,'Request unavailable');
-  res.json({oid:row.organizationPortalId||'me',ref:row.publicRef});
+  res.json(await resolveRequest(p,customer,req.params.ref));
 }));
 publicApi.delete('/session',action(async(req,res,p)=>{
   if (p.basePath?.startsWith('/help')) {

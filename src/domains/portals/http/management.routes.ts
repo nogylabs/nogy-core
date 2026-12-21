@@ -74,7 +74,7 @@ workspacePortalsRouter.post('/documentation/visibility/:pageId',handle(async(req
 }));
 workspacePortalsRouter.get('/:pid/documentation/tree',handle(async(req,res)=>{
   const portal=await registry.read(req.params.wid,req.params.pid,req.user);
-  if(portal.type!=='DOCUMENTATION')throw new RegistryError(404,'Unavailable');
+  if(portal.type!=='DOCUMENTATION'&&portal.type!=='SERVICE_DESK')throw new RegistryError(404,'Unavailable');
   const rows=await liveArticles(prisma,req.params.wid,req.params.pid);
   res.json({articles:rows.map(({id,title,slug,parentId,pageId})=>({id,title,slug,parentId,pageId}))});
 }));
@@ -182,6 +182,9 @@ workspacePortalsRouter.post('/:pid/customers/:cid/message',handle(async(req,res)
   res.json(await customers.sendDeskCustomerMessage(req.params.wid,req.params.pid,req.user,req.params.cid,req.body || {}));
 }));
 
+workspacePortalsRouter.get('/:pid/desk/request-types',handle(async(req,res)=>{
+  res.json(await desk.requestSettings(req.params.wid,req.params.pid,req.user));
+}));
 workspacePortalsRouter.get('/:pid/desk',handle(async(req,res)=>{
   res.json(await desk.staffSettings(req.params.wid,req.params.pid,req.user));
 }));

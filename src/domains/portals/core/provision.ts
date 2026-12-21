@@ -80,6 +80,10 @@ export async function rememberDirectorySlug(
   portalId: string,
   workspaceId: string,
 ) {
+  if (directory==='SERVICE_DESK' && !await tx.portalSlugReservation.count({where:{directory:'DOCUMENTATION',portalId}})) {
+    const alias=await claimDirectorySlug(tx,'DOCUMENTATION',slugFromName(slug));
+    await rememberDirectorySlug(tx,'DOCUMENTATION',alias,portalId,workspaceId);
+  }
   await tx.portalSlugReservation.upsert({
     where: { directory_normalizedSlug: { directory, normalizedSlug: slug } },
     create: { directory, normalizedSlug: slug, portalId, workspaceId },

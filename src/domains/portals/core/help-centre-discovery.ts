@@ -9,7 +9,7 @@ import { helpCentreSession } from './help-centre-session.js';
 import type { Request } from 'express';
 
 const publicDocs = {
-  type: 'DOCUMENTATION' as const,
+
 
   desiredEnabled: true,
   archivedAt: null,
@@ -77,13 +77,16 @@ export async function publicHelpLogo() {
 async function visibleSpaces(req?: Request) {
   const customer = req && await helpCentreSession(req).catch(() => null);
   const candidates = await prisma.workspacePortal.findMany({
-    where: { ...publicDocs, ...(!customer && {portalAccess:'PUBLIC' as const}) },
+    where: { ...publicDocs, ...(!customer && {type:'DOCUMENTATION' as const,portalAccess:'PUBLIC' as const}) },
     orderBy: { name: 'asc' },
-    select: { slug: true, name: true, id: true, workspaceId: true, portalAccess: true },
+    select: { slug:true,name:true,id:true,workspaceId:true,portalAccess:true,type:true,documentationDescription:true,
+      slugReservations:{where:{directory:'DOCUMENTATION',expiresAt:null},select:{normalizedSlug:true}} },
   });
   const spaces = [];
   for (const space of candidates) {
-    if (space.portalAccess === 'PUBLIC' || (customer && await entitledServiceDesk(customer.contactId, space.id, 'DOCUMENTATION'))) spaces.push(space);
+    const slug=space.type==='DOCUMENTATION'?space.slug:space.slugReservations[0]?.normalizedSlug;
+    if (slug && ((space.type==='DOCUMENTATION' && space.portalAccess==='PUBLIC') ||
+      (customer && await entitledServiceDesk(customer.contactId,space.id,'DOCUMENTATION')))) spaces.push({...space,slug});
   }
   return spaces;
 }
@@ -95,7 +98,7 @@ export async function listPublicDocumentation(req?: Request) {
   const rows = [];
   for (const space of spaces) {
     const articles = await liveArticles(prisma, space.workspaceId, space.id);
-    rows.push({ slug: space.slug, name: space.name, articleCount: articles.length });
+    rows.push({ slug: space.slug, name: space.name, description:space.documentationDescription, articleCount: articles.length });
   }
   return { spaces: rows };
 }

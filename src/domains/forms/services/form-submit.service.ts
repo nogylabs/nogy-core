@@ -64,7 +64,7 @@ function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function asCustomField(type: string, fieldId: string, raw: unknown, allowed: Set<string>): ActivityCustomFieldInput {
+export function asCustomField(type: string, fieldId: string, raw: unknown, allowed: Set<string>): ActivityCustomFieldInput {
   if (type === 'TEXT') return { fieldId, stringValue: raw == null ? null : String(raw) };
   if (type === 'TEXTAREA') return { fieldId, textValue: raw == null ? null : String(raw) };
   if (type === 'NUMBER') {

@@ -44,6 +44,8 @@ erDiagram
   WORKSPACE_PORTAL ||--o{ PORTAL_ACCESS_REQUEST : reviews
   PORTAL_CONTACT ||--o{ PORTAL_ACCESS_REQUEST : requests
   WORKSPACE_PORTAL {
+    string documentationDescription
+    string supportDescription
     boolean requireCustomerApproval
     string portalAccess
     string publicKey "optional unique shortcut"
@@ -116,7 +118,11 @@ erDiagram
   CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_MEMBER : organization
   PORTAL_CONTACT ||--o{ ORGANIZATION_MEMBER : contact
   WORKSPACE_PORTAL ||--o{ PORTAL_REQUEST_TYPE : portal
-  ACTIVITY_FORM ||--o{ PORTAL_REQUEST_TYPE : form
+  ACTIVITY_FORM |o--o{ PORTAL_REQUEST_TYPE : legacy
+  WORKSPACE_PORTAL ||--o{ PORTAL_REQUEST_GROUP : owns
+  PORTAL_REQUEST_GROUP ||--o{ PORTAL_REQUEST_MEMBERSHIP : contains
+  PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_MEMBERSHIP : belongs
+  PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_REVISION : versions
   WORKSPACE_PORTAL ||--o{ PORTAL_OFFERING : portal
   PORTAL_REQUEST_TYPE ||--o{ PORTAL_OFFERING : requestType
   CATALOGUE_ENTITY ||--o{ PORTAL_OFFERING : entity
@@ -275,7 +281,31 @@ erDiagram
   }
   CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_CATALOGUE_LINK : links
   CATALOGUE_ENTITY ||--o{ ORGANIZATION_CATALOGUE_LINK : linked
+  PORTAL_REQUEST_GROUP {
+    string id
+    string portalId
+    string name
+    string icon
+    string description
+  }
+  PORTAL_REQUEST_MEMBERSHIP {
+    string groupId
+    string typeId
+  }
+  PORTAL_REQUEST_REVISION {
+    string typeId
+    int revision
+    json config
+    datetime createdAt
+  }
   PORTAL_REQUEST_TYPE {
+    string activityTypeId
+    string icon
+    string color
+    string description
+    json fields
+    string creatorId
+    string defaultAgentId
     int displayOrder
     stringArray customerTransitionIds
     string id
@@ -299,6 +329,8 @@ erDiagram
     boolean enabled
   }
   SERVICE_REQUEST {
+    int sourceRevision
+    string submissionKey
     string publicRef
     string activityId
     string organizationPortalId "optional for personal requests"

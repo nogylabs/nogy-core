@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { invalid, text } from './validation.js';
-import { liveArticles } from './publication.js';
+import { liveArticles } from './documentation-reader.js';
 import { isEligibleDeskUser } from './desk-staff.js';
 
 type Tx=Prisma.TransactionClient;
