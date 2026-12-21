@@ -164,13 +164,45 @@ export async function organizations(p: HostPortal, c: Customer, query: Input) {
     return { organizations: rows.slice(0, 20), next: rows.length > 20 ? rows[19].id : null };
   }, { isolationLevel: 'RepeatableRead' });
 }
-const requestInclude={requestType:{select:{statusMap:true}},activity:{select:{currentStatus:{select:{key:true}}}}};
+const requestInclude={
+  requestType:{select:{statusMap:true,displayName:true,icon:true,slug:true}},
+  activity:{select:{key:true,currentStatus:{select:{key:true,category:true,color:true}},reporter:{select:{fullName:true,email:true}}}},
+  requester:{select:{email:true,linkedUser:{select:{fullName:true,email:true}}}},
+};
 type Row=Prisma.ServiceRequestGetPayload<{include:typeof requestInclude}>;
 export function customerStatus(map:unknown,status:string){
   const label=(map as Record<string,unknown> | null)?.[status];
   return typeof label==='string' && publicStatuses.includes(label)?label:'In review';
 }
-const summary=(r:Pick<Row,"publicRef"|"publicSummary"|"requestType"|"activity"|"updatedAt"|"createdAt"|"visibility"|"offeringName">)=>({ref:r.publicRef,title:r.publicSummary,status:customerStatus(r.requestType.statusMap,r.activity.currentStatus.key),updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,offering:r.offeringName});
+type SummaryRow={
+  publicRef:string;publicSummary:string;updatedAt:Date;createdAt:Date;visibility:string;offeringName:string|null;
+  requestType:{statusMap:unknown};
+  activity:{key?:string;currentStatus:{key:string;category?:string;color?:string|null};reporter?:{fullName:string|null;email:string|null}|null};
+  requester?:{email:string;linkedUser?:{fullName:string|null;email:string|null}|null};
+};
+const reporterOf=(r:SummaryRow)=>({
+  name:(r.requester?.linkedUser?.fullName||r.activity.reporter?.fullName||'').trim() || r.requester?.email || '',
+  email:r.requester?.email || r.requester?.linkedUser?.email || r.activity.reporter?.email || '',
+});
+const summary=(r:SummaryRow)=>({
+  ref:r.publicRef,key:r.activity.key||r.publicRef,title:r.publicSummary,status:customerStatus(r.requestType.statusMap,r.activity.currentStatus.key),
+  statusCategory:r.activity.currentStatus.category,statusColor:r.activity.currentStatus.color,
+  updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,offering:r.offeringName,reporter:reporterOf(r),
+});
+function parseStatuses(value:unknown){
+  const raw=Array.isArray(value)?value:typeof value==='string'?value.split(','):[];
+  return [...new Set(raw.map(item=>typeof item==='string'?item.trim():'').filter(item=>publicStatuses.includes(item)))];
+}
+function listOrder(q:Input):Prisma.ServiceRequestOrderByWithRelationInput[]{
+  const dir=q.dir==='asc'?'asc':'desc';
+  const sort=typeof q.sort==='string'?q.sort:'updated';
+  if(sort==='request')return [{publicSummary:dir},{publicRef:'asc'}];
+  if(sort==='type')return [{requestType:{displayName:dir}},{publicRef:'asc'}];
+  if(sort==='status')return [{activity:{currentStatus:{key:dir}}},{publicRef:'asc'}];
+  if(sort==='reporter')return [{requester:{email:dir}},{publicRef:'asc'}];
+  if(sort==='created')return [{createdAt:dir},{publicRef:'asc'}];
+  return [{updatedAt:dir},{publicRef:'asc'}];
+}
 const visible=(p:HostPortal,c:Customer,oid:string | null) :Prisma.ServiceRequestWhereInput=>({
   requestType:{portalId:p.id},
   ...(oid==='me'?{organizationPortalId:null,requesterContactId:c.contactId,visibility:'OWN'}:
@@ -185,7 +217,7 @@ export async function customerRequests(p: HostPortal, c: Customer, q: Input) {
     };
     const types = await tx.portalRequestType.findMany({
       where:{portalId:p.id,requests:{some:accessible}},
-      select:{id:true,slug:true,displayName:true,statusMap:true}, orderBy:{displayName:'asc'},
+      select:{id:true,slug:true,displayName:true,statusMap:true,icon:true,color:true}, orderBy:{displayName:'asc'},
     });
     // Customer status labels are mapped per type. Unmapped workflow states use In review.
     const byStatus = (status:string): Prisma.ServiceRequestWhereInput => ({
@@ -202,26 +234,28 @@ export async function customerRequests(p: HostPortal, c: Customer, q: Input) {
       AND:[accessible],
       ...(q.scope==='mine'?{requesterContactId:c.contactId}:q.scope==='shared'?{visibility:'ORGANIZATION'}:{}),
       ...(typeof q.type==='string' && q.type?{requestType:{slug:q.type}}:{}),
-      ...(term?{OR:[{publicSummary:match},{publicRef:match}]}:{}),
+      ...(term?{OR:[{publicSummary:match},{publicRef:match},{activity:{key:match}}]}:{}),
     };
-    const where:Prisma.ServiceRequestWhereInput = typeof q.status==='string' && q.status
-      ? {AND:[filter,byStatus(q.status)]} : filter;
+    const labels=parseStatuses(q.status);
+    const where:Prisma.ServiceRequestWhereInput = labels.length
+      ? {AND:[filter,{OR:labels.map(byStatus)}]} : filter;
     const cursor=typeof q.cursor==='string'?q.cursor:'';
     if(cursor && (cursor.length>100 || !await tx.serviceRequest.findFirst({where:{...where,publicRef:cursor},select:{publicRef:true}}))) throw miss();
     const rows=await tx.serviceRequest.findMany({
       where, take:21, ...(cursor?{cursor:{publicRef:cursor},skip:1}:{}),
-      orderBy:[q.sort==='created'?{createdAt:'desc'}:{updatedAt:'desc'},{publicRef:'asc'}],
+      orderBy:listOrder(q),
       select:{publicRef:true, publicSummary:true,createdAt:true,updatedAt:true,visibility:true,offeringName:true,
-        activity:requestInclude.activity, requestType:{select:{displayName:true,statusMap:true}}},
+        activity:requestInclude.activity, requestType:{select:{displayName:true,statusMap:true,icon:true,slug:true}},
+        requester:requestInclude.requester},
     });
     const counts:Record<string,number>={};
     if(q.report==='1' && types.length) for(const label of publicStatuses){
       const count=await tx.serviceRequest.count({where:{AND:[filter,byStatus(label)]}});
       if(count)counts[label]=count;
     }
-    return {requests:rows.slice(0,20).map(r=>({...summary(r),type:r.requestType.displayName})),
+    return {requests:rows.slice(0,20).map(r=>({...summary(r),type:r.requestType.displayName,typeIcon:r.requestType.icon,typeSlug:r.requestType.slug})),
       next:rows.length>20?rows[19].publicRef:null, statuses:publicStatuses, counts,
-      types:types.map(t=>({slug:t.slug,name:t.displayName}))};
+      types:types.map(t=>({slug:t.slug,name:t.displayName,icon:t.icon,color:t.color}))};
   },{isolationLevel:'RepeatableRead'});
 }
 
@@ -256,7 +290,7 @@ export async function customerDesk(p:HostPortal,c:Customer,oid:string,q:Input) {
     const hasLogo=org.organizationId && await tx.customerOrganization.count({where:{id:org.organizationId,logoPng:{not:null}}});
     const rows=q.catalogue==="1"?[]:await tx.serviceRequest.findMany({where:{...visible(p,c,oid),...(q.scope==='mine'?{requesterContactId:c.contactId}:q.scope==='shared'&&oid!=='me'?{visibility:'ORGANIZATION'}:{})},include:requestInclude,orderBy:[q.sort==='created'?{createdAt:'desc'}:{updatedAt:'desc'},{publicRef:'asc'}]});
     const needle=typeof q.q==='string'?q.q.trim().toLowerCase().slice(0,160):'';
-    const matching=rows.map(summary).filter(r=>!needle || r.title.toLowerCase().includes(needle) || r.ref.toLowerCase().includes(needle));
+    const matching=rows.map(summary).filter(r=>!needle || r.title.toLowerCase().includes(needle) || r.ref.toLowerCase().includes(needle) || r.key.toLowerCase().includes(needle));
     const filtered=matching.filter(r=>!q.status || r.status===q.status);
     const start=q.cursor?filtered.findIndex(r=>r.ref===q.cursor)+1:0;if(q.cursor && !start)throw miss();
     const page=filtered.slice(start,start+20);
@@ -277,11 +311,12 @@ export async function helpArticle(p:HostPortal,c:Customer,oid:string,slug:string
   if(!doc)throw miss();return {title:doc.title,body:doc.safeText};
 }
 const transitionInclude={
-  activity:{select:{activityTypeId:true,currentStatusId:true,currentStatus:{select:{key:true}}}},
+  activity:{select:{activityTypeId:true,currentStatusId:true,key:true,currentStatus:{select:{key:true,category:true,color:true}},reporter:{select:{fullName:true,email:true}}}},
   requestType:{select:{
     displayName:true,enabled:true,portalId:true,approvedConfigVersion:true,customerTransitionIds:true,statusMap:true,
-    activityTypeId:true
-  }}
+    activityTypeId:true,icon:true,slug:true
+  }},
+  requester:{select:{email:true,linkedUser:{select:{fullName:true,email:true}}}},
 } satisfies Prisma.ServiceRequestInclude;
 type TransitionRow=Prisma.ServiceRequestGetPayload<{include:typeof transitionInclude}>;
 
@@ -314,8 +349,12 @@ export async function detail(p:HostPortal,c:Customer,oid:string,ref:string) {
     // The scoped request lookup checks membership, catalogue selection and portal
     // ownership in this snapshot. Do not repeat it to derive the displayed actions.
     await validSession(tx,p,c);
-    const row=await tx.serviceRequest.findFirst({where:{...visible(p,c,oid),publicRef:ref},include:{...transitionInclude,messages:{where:{audience:'PUBLIC'},select:{id:true,body:true,authorKind:true,createdAt:true},orderBy:[{createdAt:'asc'},{id:'asc'}]}}});
-    if(!row)throw miss();return {...summary(row),type:row.requestType.displayName,answers:row.publicAnswers,messages:row.messages,transitions:(await allowedEdges(tx,p,c,row)).map(r=>({id:r.edge.id,label:r.label}))};
+    const row=await tx.serviceRequest.findFirst({where:{...visible(p,c,oid),publicRef:ref},include:{...transitionInclude,messages:{where:{audience:'PUBLIC'},select:{id:true,body:true,authorKind:true,createdAt:true},orderBy:[{createdAt:'desc'},{id:'desc'}],take:6}}});
+    if(!row)throw miss();
+    const messages=row.messages.slice(0,5);
+    return {...summary(row),type:row.requestType.displayName,typeIcon:row.requestType.icon,typeSlug:row.requestType.slug,answers:row.publicAnswers,messages,
+      messagesNext:row.messages.length>5?messages[messages.length-1].id:null,
+      transitions:(await allowedEdges(tx,p,c,row)).map(r=>({id:r.edge.id,label:r.label}))};
   },{isolationLevel:'RepeatableRead'});
 }
 function clientKey(key:unknown){if(typeof key!=='string'||!/^[A-Za-z0-9-]{16,100}$/.test(key))invalid('A valid submission key is required');return key;}
@@ -359,6 +398,7 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
       }else{
         if(field.type==='TOGGLE'?typeof raw!=='boolean':typeof raw!=='string'&&!(field.type==='NUMBER'&&typeof raw==='number')) invalid('Invalid answer');
         display=String(raw);if(display.length>12000)invalid('Invalid answer');
+        if((field.type==='TEXTAREA'||field.key==='DESCRIPTION')&&/\{\{|!\[|<\/?[a-z]/i.test(display))invalid('Use basic formatting only. Images and HTML are not supported.');
         if(field.key==='SUMMARY')title=text(display,'summary',250);
       }
       mapped[field.fieldId]=value;answers.push({label:field.label,value:display,...(['SUMMARY','DESCRIPTION'].includes(field.key)?{role:field.key}:{})});
@@ -380,7 +420,7 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
 }
 export async function appendMessage(tx:Tx,ref:string,authorKind:string,authorId:string,mode:string,key:unknown,raw:unknown){
   const body=text(raw,'message',10000),client=clientKey(key);
-  if(/\{\{|!\[|<\/?[a-z]/i.test(body))invalid('Enter a plain-text message');
+  if(/\{\{|!\[|<\/?[a-z]/i.test(body))invalid('Use basic formatting only. Images and HTML are not supported.');
   const unique={requestRef:ref,authorKind,authorId,clientKey:client};
   const storedBody=mode==='INTERNAL'?digest(body):body;
   const old=await tx.portalMessage.findUnique({where:{requestRef_authorKind_authorId_clientKey:unique}});
@@ -396,6 +436,27 @@ export async function appendMessage(tx:Tx,ref:string,authorKind:string,authorId:
       if(agent)await enqueue(tx,ref,'REPLY:'+message.id,'AGENT',agent);
     }
   }
+}
+export async function authorizeCustomerRequest(p:HostPortal,c:Customer,oid:string,ref:string){
+  return prisma.$transaction(async tx=>{
+    await validSession(tx,p,c);
+    const row=await tx.serviceRequest.findFirst({where:{...visible(p,c,oid),publicRef:ref},select:{activityId:true,publicRef:true}});
+    if(!row)throw miss();
+    return row;
+  },{isolationLevel:'RepeatableRead'});
+}
+export async function customerMessages(p:HostPortal,c:Customer,oid:string,ref:string,q:Input){
+  await authorizeCustomerRequest(p,c,oid,ref);
+  const cursor=typeof q.cursor==='string'?q.cursor:'';
+  const anchor=cursor?await prisma.portalMessage.findFirst({where:{id:cursor,requestRef:ref,audience:'PUBLIC'},select:{id:true,createdAt:true}}):null;
+  if(cursor && !anchor) throw miss();
+  const rows=await prisma.portalMessage.findMany({
+    where:{requestRef:ref,audience:'PUBLIC',...(anchor?{OR:[{createdAt:{lt:anchor.createdAt}},{createdAt:anchor.createdAt,id:{lt:anchor.id}}]}:{})},
+    select:{id:true,body:true,authorKind:true,createdAt:true},
+    orderBy:[{createdAt:'desc'},{id:'desc'}],
+    take:11,
+  });
+  return {messages:rows.slice(0,10),next:rows.length>10?rows[9].id:null};
 }
 export function reply(p:HostPortal,c:Customer,oid:string,ref:string,key:unknown,message:unknown){
   return prisma.$transaction(async tx=>{

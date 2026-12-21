@@ -5,6 +5,7 @@ import {createReturn,consumeReturn} from '../core/return-state.js';
 import {logo,publicPortalBrand} from '../core/portal-brand.js';
 import {publicHelpLogo} from '../core/help-centre-discovery.js';
 import { avatar, replaceAvatar } from '../core/customer-avatar.js';
+import { addCustomerAttachment, listCustomerAttachments, readCustomerAttachment } from '../core/customer-attachments.js';
 import sharp from 'sharp';
 import * as desk from '../core/support.js';
 import { Router, type RequestHandler, type Request, type Response } from 'express';
@@ -156,6 +157,15 @@ publicApi.get('/orgs/:oid',action(async(req,res,p)=>res.json(await desk.customer
 publicApi.get('/orgs/:oid/logo',action(async(req,res,p)=>res.type('image/png').send(await desk.organizationLogo(p,await session(req,p),req.params.oid))));
 publicApi.get('/orgs/:oid/help/:slug',action(async(req,res,p)=>res.json(await desk.helpArticle(p,await session(req,p),req.params.oid,req.params.slug))));
 publicApi.get('/orgs/:oid/requests/:ref',action(async(req,res,p)=>res.json(await desk.detail(p,await session(req,p),req.params.oid,req.params.ref))));
+publicApi.get('/orgs/:oid/requests/:ref/messages',action(async(req,res,p)=>res.json(await desk.customerMessages(p,await session(req,p),req.params.oid,req.params.ref,req.query))));
+publicApi.get('/orgs/:oid/requests/:ref/attachments',action(async(req,res,p)=>res.json(await listCustomerAttachments(p,await session(req,p),req.params.oid,req.params.ref))));
+publicApi.post('/orgs/:oid/requests/:ref/attachments',action(async(req,res,p)=>{
+  res.status(201).json(await addCustomerAttachment(p,await session(req,p,true),req.params.oid,req.params.ref,req.body || {}));
+}));
+publicApi.get('/orgs/:oid/requests/:ref/attachments/:id',action(async(req,res,p)=>{
+  const file=await readCustomerAttachment(p,await session(req,p),req.params.oid,req.params.ref,req.params.id);
+  res.attachment(file.file.originalFileName).type(file.file.mimeType || 'application/octet-stream').send(file.bytes);
+}));
 publicApi.post('/orgs/:oid/requests',action(async(req,res,p)=>{
   const r=await desk.createRequest(p,await session(req,p,true),req.params.oid,req.get('Idempotency-Key'),req.body || {});
   const href=p.basePath?.startsWith('/help/support/') ? p.basePath+'/requests/'+r.ref : (p.basePath||'')+'/o/'+req.params.oid+'/requests/'+r.ref;

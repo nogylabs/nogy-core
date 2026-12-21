@@ -31,7 +31,8 @@ export function createPublicPortalApp() {
     resolveRequest(req,res).then(proceed => { if(proceed) next(); }).catch(next);
   });
   app.get(['/sitemap.xml','/robots.txt'],(req,res,next)=>{metadata(req.path,res.locals.portal,res).catch(next);});
-  app.put(['/api/public/portals/session/avatar','/api/help-centre/session/avatar'], express.json({ limit:'90kb' }));
+  app.put(['/api/public/portals/session/avatar','/api/help-centre/session/avatar'], express.json({ limit:'8mb' }));
+  app.post('/api/public/portals/orgs/:oid/requests/:ref/attachments', express.json({ limit:'22mb' }));
   app.use('/api/public/portals', express.json({ limit:'72kb' }), publicApi);
   app.use('/api/help-centre', express.json({ limit:'72kb' }), helpCentreApi);
   app.get(/^\/portal-assets\/assets\/[a-zA-Z0-9_.-]+\.(js|css)$/, (req,res,next) => {

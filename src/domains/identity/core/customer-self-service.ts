@@ -4,7 +4,7 @@ import { RegistryError, invalid } from '../../portals/core/validation.js';
 import { passwordError } from './password-policy.js';
 
 const eligible = {
-  globalRole: 'CUSTOMER' as const, lifecycleStatus: 'ACTIVE' as const, emailVerified: true, isAccountEnabled: true,
+  lifecycleStatus: 'ACTIVE' as const, emailVerified: true, isAccountEnabled: true,
   directoryAccounts: { none: { isActive: true, directory: { type: { not: 'INTERNAL' as const } } } },
 };
 function self(contactId: string) {

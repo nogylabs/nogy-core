@@ -5,6 +5,7 @@ import { getStorageAdapter, createStorageKeyForDomain } from '../../../platform/
 import { RegistryError, invalid } from './validation.js';
 
 const owner = (contactId: string) => ({ ownerType:'PORTAL_CONTACT' as const, ownerId:contactId, kind:'AVATAR' as const });
+const maxBytes = 5 * 1024 * 1024;
 export async function avatar(contactId:string) {
   const link = await prisma.storedFileLink.findFirst({where:{...owner(contactId),file:{deletedAt:null}},include:{file:true}});
   if (!link) throw new RegistryError(404,'No profile picture');
@@ -13,12 +14,15 @@ export async function avatar(contactId:string) {
 export async function replaceAvatar(contactId:string,input:unknown,remove=false) {
   let png:Buffer|undefined;
   if (!remove) {
-    if (typeof input!=='string' || input.length>88000 || !input.length) invalid('Choose a PNG or JPEG up to 64 KiB');
+    if (typeof input!=='string' || !input.length) invalid('Choose a PNG, JPEG, GIF or WebP up to 5 MB');
+    const raw=Buffer.from(input,'base64');
+    if (!raw.length || raw.length>maxBytes) invalid('Choose a PNG, JPEG, GIF or WebP up to 5 MB');
     try {
-      const img=sharp(Buffer.from(input,'base64'),{limitInputPixels:4_194_304,failOn:'warning'});
-      if (!['png','jpeg'].includes((await img.metadata()).format || '')) invalid('Choose a PNG or JPEG');
+      const img=sharp(raw,{limitInputPixels:16_777_216,failOn:'warning'});
+      const format=(await img.metadata()).format || '';
+      if (!['png','jpeg','gif','webp'].includes(format)) invalid('Choose a PNG, JPEG, GIF or WebP');
       png=await img.rotate().resize(192,192,{fit:'cover'}).png().toBuffer();
-    } catch { invalid('Choose a valid PNG or JPEG up to four megapixels'); }
+    } catch { invalid('Choose a valid profile picture'); }
   }
   const id=randomUUID(),storageKey=createStorageKeyForDomain('PORTAL_AVATAR',id),storage=getStorageAdapter();
   if (png) await storage.putObject(storageKey,png,'image/png');
