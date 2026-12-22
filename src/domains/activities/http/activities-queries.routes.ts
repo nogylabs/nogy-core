@@ -1,3 +1,5 @@
+import { activityDetailPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
+import { clockProjection } from '../../../shared/utils/service-time.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { SprintServiceError } from '../../boards/shared/sprints.service.js';
@@ -11,6 +13,7 @@ import { mapSchemeOptionsForActivityFields } from '../../priorities/priority-sch
 import { getActivitySprintFieldContext } from '../services/activity-sprint-field.service.js';
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 import { activityTextQWhereForWorkspace } from '../../search/services/activity-fts-engine.service.js';
+import { isEligibleDeskUser } from '../../portals/core/desk-staff.js';
 
 const router = Router();
 
@@ -535,6 +538,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         workspace: {
           select: {
             id: true,
+            slug: true,
             type: true,
             activityFlowSchemaId: true,
             screenSchemeId: true,
@@ -583,6 +587,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             id: true,
             key: true,
             summary: true,
+            workspace: { select: { slug: true } },
             workspaceId: true,
             updatedAt: true,
             spentDirectMinutes: true,
@@ -651,6 +656,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
           workspace: {
             select: {
               id: true,
+              slug: true,
               type: true,
               activityFlowSchemaId: true,
               screenSchemeId: true,
@@ -699,6 +705,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               key: true,
               summary: true,
+              workspace: { select: { slug: true } },
               workspaceId: true,
               updatedAt: true,
               spentDirectMinutes: true,
@@ -898,6 +905,33 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
 
     const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
 
+    const hasServiceRequest = await prisma.serviceRequest.findUnique({
+      where: { activityId: activity.id },
+      select: { publicRef: true },
+    });
+    const projectClock = clockProjection();
+    const slaClockByField = new Map<string, ReturnType<typeof projectClock> & {
+      number: number; goal: string; fieldKey: string; fieldName: string;
+    }>();
+    if (hasServiceRequest && await isEligibleDeskUser(actorId, workspaceId, 'VIEW_ACTIVITIES')) {
+      const clocks = await prisma.portalSlaCycle.findMany({
+        where: { requestRef: hasServiceRequest.publicRef },
+        include: { policy: { include: { field: { select: { id: true, key: true, name: true } } } } },
+        orderBy: [{ number: 'desc' }],
+      });
+      for (const clock of clocks) {
+        if (slaClockByField.has(clock.policy.fieldId)) continue;
+        const value = {
+          ...projectClock(clock),
+          number: clock.number,
+          goal: clock.goal,
+          fieldKey: clock.policy.field.key,
+          fieldName: clock.policy.field.name,
+        };
+        slaClockByField.set(clock.policy.fieldId, value);
+        existingFieldValues.set(clock.policy.fieldId, value);
+      }
+    }
     const fields = screenFields.map((field) => {
       const isPriority = field.fieldKey === 'PRIORITY' || field.fieldType === 'PRIORITY';
       let value = existingFieldValues.get(field.fieldId) || null;
@@ -918,6 +952,22 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         uiHint: field.uiHint,
       };
     });
+    for (const [fieldId, clock] of slaClockByField) {
+      if (fields.some((f) => f.fieldId === fieldId)) continue;
+      fields.push({
+        fieldId,
+        fieldName: clock.fieldName,
+        fieldKey: clock.fieldKey,
+        value: clock,
+        isEditable: false,
+        isSystem: true,
+        fieldType: 'SLA',
+        required: false,
+        options: undefined,
+        settings: undefined,
+        uiHint: undefined,
+      });
+    }
 
     const sprintFieldIdx = fields.findIndex(
       (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',
@@ -1018,9 +1068,10 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       const direct = child.spentDirectMinutes || 0;
       const rollup = child.spentChildrenMinutes || 0;
       const openStartedAt = child.workSessions?.[0]?.startedAt ?? null;
-      const { workSessions: _ws, ...rest } = child;
+      const { workSessions: _ws, workspace, ...rest } = child;
       return {
         ...rest,
+        canonicalPath: activityDetailPath(workspace.slug, child.key),
         spentMinutes: direct + rollup,
         spentDirectMinutes: direct,
         spentChildrenMinutes: rollup,
@@ -1042,8 +1093,15 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       console.warn('activity child capabilities failed', capErr);
     }
 
+    const serviceRequest = await prisma.serviceRequest.findUnique({where:{activityId:activity.id},select:{publicRef:true,requestType:{select:{portalId:true}},activity:{select:{workspaceId:true}}}});
+    const serviceDesk = serviceRequest && await isEligibleDeskUser(actorId, serviceRequest.activity.workspaceId, 'VIEW_ACTIVITIES') ? {
+      ref:serviceRequest.publicRef,portalId:serviceRequest.requestType.portalId,
+    } : undefined;
     const result = {
+      ...(serviceDesk ? {serviceDesk} : {}),
       id: activity.id,
+      canonicalPath: activityDetailPath(activity.workspace.slug, activity.key),
+      workspacePath: workspaceScreenPath(activity.workspace.slug),
       key: activity.key,
       workspaceId: activity.workspace.id,
       workspace: {

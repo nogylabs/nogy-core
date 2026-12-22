@@ -14,6 +14,13 @@ export async function seedScreens() {
   // Define screens directly based on the YAML file
   const screensData: ScreenDefinition[] = [
     {
+      name: "DEFAULT: Documentation Screen",
+      description: "Writing and review details",
+      fieldScheme: "DEFAULT: Documentation Field Scheme",
+      fields: ["Summary (Required)", "Description", "Reporter (Required)", "Parent", "Assignee", "Priority (Required)", "Labels", "Due Date", "Start Date"],
+      types: ["Document", "Sub-task", "Agent task"]
+    },
+    {
       name: "DEFAULT: Scrum Screen",
       description: "Optimised screen for software development stories and bugs",
       fieldScheme: "DEFAULT: Software Field Scheme",

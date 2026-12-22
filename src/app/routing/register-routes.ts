@@ -1,4 +1,20 @@
+import {staffRequestsRouter} from '../../domains/portals/http/staff-requests.query.routes.js';
+import { publicRedirect } from '../../domains/portals/http/public-redirect.routes.js';
+import { bindQueueAccess,workspaceQueueSource } from '../../domains/boards/shared/queue-configuration.js';
+import { bindWorkspaceQueue, requireAgent, bindCustomerWorkflow } from '../../domains/portals/core/support.js';
+import { workflowEdges, applyCustomerStatus } from '../../domains/activities/services/customer-workflow.js';
+import { bindIntake } from '../../domains/portals/core/request-intake.js';
+import { customerStatus } from '../../domains/portals/core/support.js';
+import { clockEvent } from '../../domains/portals/core/service-clock.js';
+import { asCustomField } from '../../domains/forms/services/form-submit.service.js';
+import { createActivityRecord } from '../../domains/activities/services/activity-create.service.js';
+import { getHighestRank } from '../../domains/activities/lib/rank.js';
+import { isDoneStatus } from '../../domains/activities/services/activity-events.service.js';
+import { resolveInitialActivityStatusForWorkspaceType } from '../../domains/activities/services/resolve-initial-activity-status.service.js';
+import { observeActivityStatus } from '../../domains/activities/services/activity-events.service.js';
 import { Express } from 'express';
+import { portalPolicyRouter, workspacePortalsRouter } from '../../domains/portals/http/management.routes.js';
+import { helpCentreStaffRouter } from '../../domains/portals/http/help-centre.routes.js';
 import authRouter from '../../domains/identity/http/auth.routes.js';
 import workspacesRouter from '../../domains/workspaces/http/workspaces.routes.js';
 import activitiesRouter from '../../domains/activities/http/activities.routes.js';
@@ -40,10 +56,24 @@ import formsPublicRouter from '../../domains/forms/http/forms-public.routes.js';
 import formsAdminRouter from '../../domains/forms/http/forms-admin.routes.js';
 import catalogueRouter from '../../domains/catalogue/http/catalogue.routes.js';
 import workspaceCatalogueRouter from '../../domains/catalogue/http/workspace-catalogue.routes.js';
+import routeResolutionRouter from '../../domains/routing/http/route-resolution.routes.js';
 import { getHealthPayload } from '../../platform/setup/setup-health.js';
 import { appVersion } from '../../platform/app-version.js';
 
 export function registerApiRoutes(app: Express): void {
+  bindQueueAccess(requireAgent);
+  bindWorkspaceQueue(workspaceQueueSource);
+  bindCustomerWorkflow({list:workflowEdges,apply:applyCustomerStatus});
+  bindIntake({asCustomField,createActivityRecord,getHighestRank,isDoneStatus,resolveInitialActivityStatusForWorkspaceType});
+  observeActivityStatus(async(tx,activityId,at,prior)=>{
+    const request=await tx.serviceRequest.findUnique({where:{activityId},include:{activity:{select:{currentStatus:{select:{key:true}}}},requestType:{select:{statusMap:true}}}});
+    if(!request)return;
+    const status=customerStatus(request.requestType.statusMap,request.activity.currentStatus.key);
+    const previous=customerStatus(request.requestType.statusMap,String((prior as {key?:string})?.key || ''));
+    if(['Resolved','Cancelled'].includes(previous) && !['Resolved','Cancelled'].includes(status))
+      await clockEvent(tx,request.publicRef,previous==='Cancelled'?'REOPEN_CANCELLED':'REOPEN',at);
+    await clockEvent(tx,request.publicRef,status==='Resolved'?'RESOLVED':status==='Cancelled'?'CANCELLED':status==='Waiting for you'?'WAITING':'ACTIVE',at);
+  });
   app.get('/api/health', async (_req, res) => {
     try {
       res.json(await getHealthPayload());
@@ -57,7 +87,13 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/home', homeRouter);
   app.use('/api/my-work', myWorkRouter);
+  app.use('/api/portal-redirect',publicRedirect);
+  app.use('/api/help-centre', helpCentreStaffRouter);
+  app.use('/api/admin/portals', portalPolicyRouter);
+  app.use('/api/portals/staff/requests', staffRequestsRouter);
+  app.use('/api/workspaces/:wid/portals', workspacePortalsRouter);
   app.use('/api/workspaces', workspaceCatalogueRouter);
+  app.use('/api/route-resolution', routeResolutionRouter);
   app.use('/api/workspaces', workspacesRouter);
   app.use('/api/wiki', wikiRouter);
   if (process.env.MCP_CORE_ROUTES_ENABLED === 'true') {

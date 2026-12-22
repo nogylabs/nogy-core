@@ -18,11 +18,14 @@ const toJsonInput = (value: unknown): Prisma.InputJsonValue | typeof Prisma.Json
   return value as Prisma.InputJsonValue;
 };
 
+let statusObserver: ((tx: Prisma.TransactionClient, activityId:string, at:Date, prior:unknown)=>Promise<void>) | undefined;
+export function observeActivityStatus(observer: NonNullable<typeof statusObserver>) { statusObserver=observer; }
+
 export const createActivityEvent = async (
   db: PrismaLike,
   input: CreateActivityEventInput
 ) => {
-  return db.activityEvent.create({
+  const row=await db.activityEvent.create({
     data: {
       activityId: input.activityId,
       entityType: 'activity',
@@ -34,6 +37,8 @@ export const createActivityEvent = async (
       meta: toJsonInput(input.meta),
     },
   });
+  if(input.type===ActivityEventType.STATUS_CHANGED) await statusObserver?.(db,input.activityId,row.createdAt,input.fromValue);
+  return row;
 };
 
 /** Bulk insert history rows (scheme remaps / large batches). */
@@ -60,6 +65,7 @@ export const createActivityEventsMany = async (
     });
     count += result.count;
   }
+  for(const input of inputs) if(input.type===ActivityEventType.STATUS_CHANGED) await statusObserver?.(db,input.activityId,new Date(),input.fromValue);
   return { count };
 };
 

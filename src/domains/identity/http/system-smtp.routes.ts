@@ -130,7 +130,7 @@ router.delete('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         replyToEmail: null,
         smtpUpdatedAt: null,
         smtpUpdatedByUserId: null,
-        selfRegistrationEnabled: false,
+        userSelfRegistrationEnabled: false, customerSelfRegistrationEnabled: false,
       },
     });
 

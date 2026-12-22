@@ -1,3 +1,4 @@
+import { activityDetailPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -240,12 +241,13 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       take: 3,
       orderBy: { updatedAt: 'desc' },
       select: {
+        id: true,
         key: true,
         summary: true,
         updatedAt: true,
         workspaceId: true,
         completedAt: true,
-        workspace: { select: { id: true, name: true } },
+        workspace: { select: { id: true, name: true, slug: true } },
         currentStatus: { select: { name: true, color: true, category: true } },
         assignee: {
           select: {
@@ -263,6 +265,7 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       return {
         id: w.id,
         name: w.name,
+        canonicalPath: workspaceScreenPath(w.slug),
         slug: w.slug,
         type: w.type,
         createdAt: w.createdAt,
@@ -305,6 +308,8 @@ router.get('/summary', authenticateToken, async (req: any, res) => {
       },
       topWorkspaces,
       recentActivities: recentActivities.map((a) => ({
+        canonicalPath: activityDetailPath(a.workspace.slug, a.key),
+        activityId: a.id,
         activityKey: a.key,
         title: a.summary,
         workspaceId: a.workspaceId,

@@ -1,4 +1,6 @@
 import express from 'express';
+import { startPortalIngress } from '../../domains/portals/http/portal-ingress.js';
+import { startCheckListener } from '../../domains/portals/http/check-listener.js';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { registerModules } from '../modules.js';
@@ -14,6 +16,7 @@ import { applySmtpEnvToInstanceIfEmpty } from '../../platform/email/apply-smtp-e
 import { ensureInstallBootstrapToken, hostedSetup } from '../../platform/setup/install-bootstrap-token-store.js';
 import { initJwtSecret, WeakJwtSecretError } from '../../platform/auth/jwt-secret.js';
 import { envNogy } from '../../platform/env/nogy-env.js';
+import { resolveCorsOrigin } from './cors-origin.js';
 
 dotenv.config();
 
@@ -111,11 +114,13 @@ export async function startServer(): Promise<void> {
   initializeStorage();
 
   app.use(express.json({ limit: expressJsonBodyLimitBytes() }));
-  app.use(cors({ origin: process.env.CORS_ORIGIN, credentials: true }));
+  app.use(cors({ origin: resolveCorsOrigin(process.env), credentials: true }));
 
   registerModules(app);
 
   await runStartupInitialization();
+  startCheckListener();
+  startPortalIngress();
 
   const { createHttpServerWithApp, attachWhiteboardWebSocket } = await import(
     '../../domains/whiteboards/realtime/whiteboard-ws.handler.js'

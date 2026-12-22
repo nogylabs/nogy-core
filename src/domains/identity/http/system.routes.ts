@@ -322,7 +322,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
 
     // NGDEV-461-P8: ADMIN may create USER / ADMIN accounts, never SYSTEM_ADMIN.
     const actor = (req as any).user as { globalRole: string };
-    const requestedRole = globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
+    const requestedRole = globalRole === 'CUSTOMER' ? 'CUSTOMER' : globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
     if (!adminCreatableRoles(actor.globalRole).includes(requestedRole)) {
       return res.status(403).json({ success: false, message: 'Administrators cannot assign System Administrator role' });
     }
@@ -364,7 +364,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
         timezone: defaultTimezone,
         password: hashedPassword,
         emailVerified: password ? true : false,
-        globalRole: (globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any,
+        globalRole: (globalRole === 'CUSTOMER' ? 'CUSTOMER' : globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER') as any,
         origin: 'ADMIN_CREATED',
         lifecycleStatus: 'ACTIVE',
       },
@@ -541,7 +541,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
     }
     if (globalRole) {
       updateData.globalRole =
-        globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
+        globalRole === 'CUSTOMER' ? 'CUSTOMER' : globalRole === 'SYSTEM_ADMIN' ? 'SYSTEM_ADMIN' : globalRole === 'ADMIN' ? 'ADMIN' : 'USER';
     }
     if (emailVerified !== undefined) updateData.emailVerified = emailVerified;
     if (origin !== undefined) updateData.origin = origin;

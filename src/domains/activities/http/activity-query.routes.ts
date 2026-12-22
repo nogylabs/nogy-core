@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -318,6 +319,7 @@ router.get('/query', authenticateToken, async (req, res) => {
     return res.json({
       items: enrichedItems.map((a) => ({
         ...a,
+        canonicalPath: activityDetailPath(a.workspace.slug, a.key),
         updatedAt: a.updatedAt.toISOString(),
       })),
       nextCursor,

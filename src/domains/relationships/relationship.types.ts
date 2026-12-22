@@ -1,6 +1,7 @@
 import type { RelationshipEndpointType, RelationshipType } from '@prisma/client';
 
 export type RelationshipTargetDto = {
+  canonicalPath?: string;
   id: string;
   type: RelationshipEndpointType;
   key?: string;
@@ -44,6 +45,7 @@ export type CategorizedActivityRelationshipsDto = {
 };
 
 export type BacklinkItemDto = {
+  canonicalPath?: string;
   id: string;
   type: RelationshipEndpointType;
   key?: string;

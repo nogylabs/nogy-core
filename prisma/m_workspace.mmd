@@ -22,11 +22,14 @@ erDiagram
   USER ||--o{ WORKSPACE_RELEASE : "release driver (optional)"
 
   %% Detailed: WORKSPACE
+  %% Service Management uses SERVICE_DESK. Documentation uses DOCUMENTATION.
   WORKSPACE {
+    string organisationScope "LEGACY or SELECTED; ALL converts to SELECTED"
     string id
     string name
     string slug
-    %% PORTFOLIO | PROGRAM | DEVELOPMENT | SERVICE_DESK | CUSTOM | OPS | BIZ_DEV | MARKETING
+    string routeCode
+    %% PORTFOLIO | PROGRAM | DEVELOPMENT | SERVICE_DESK | DOCUMENTATION | CUSTOM | OPS | BIZ_DEV | MARKETING
     string type
     %% FK -> WORKSPACE.id (nullable)
     string parentId
@@ -164,3 +167,16 @@ erDiagram
     datetime createdAt
     datetime updatedAt
   }
+
+  %% see m_portals.mmd
+  WORKSPACE ||--o| WORKSPACE_PORTAL : hosts
+
+  %% Portal domain references
+  WORKSPACE ||--o{ CUSTOMER_ORGANIZATION : workspace
+
+  WORKSPACE_ORGANISATION {
+    string workspaceId FK
+    string organizationId FK
+  }
+  WORKSPACE ||--o{ WORKSPACE_ORGANISATION : scopes
+  CUSTOMER_ORGANIZATION ||--o{ WORKSPACE_ORGANISATION : selected

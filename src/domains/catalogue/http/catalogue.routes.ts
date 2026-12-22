@@ -1,3 +1,4 @@
+import organisations from './organisations.routes.js';
 import { Router } from 'express';
 import catalogueEntitiesRouter from './catalogue-entities.routes.js';
 import catalogueRelationsRouter from './catalogue-relations.routes.js';
@@ -9,6 +10,7 @@ import catalogueStarterRouter from './catalogue-starter.routes.js';
 
 const router = Router();
 
+router.use('/organisations',organisations);
 router.use(catalogueStarterRouter);
 router.use(catalogueGraphRouter);
 router.use(catalogueVersionsRouter);

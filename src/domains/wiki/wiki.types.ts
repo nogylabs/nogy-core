@@ -1,4 +1,5 @@
 export type WikiTreeNodeDto = {
+  canonicalPath?: string;
   id: string;
   title: string;
   slug: string;
@@ -9,6 +10,7 @@ export type WikiTreeNodeDto = {
 };
 
 export type WikiPageDto = {
+  canonicalPath?: string;
   id: string;
   wikiSpaceId: string;
   workspaceId: string;

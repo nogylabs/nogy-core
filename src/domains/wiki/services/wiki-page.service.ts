@@ -1,3 +1,4 @@
+import { wikiPagePath } from '../../../platform/routing/canonical-path.js';
 import { randomUUID } from 'crypto';
 import {
   StoredFileOwnerType,
@@ -6,6 +7,7 @@ import {
   WikiPagePublishedSource,
 } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { WIKI_MAX_MARKDOWN_BYTES, WIKI_MAX_TITLE_LENGTH } from '../wiki.constants.js';
 import { normalizeWikiMarkdown } from '../wiki-normalize-markdown.js';
 import { allocateUniquePageSlug } from '../wiki-slug.js';
@@ -91,6 +93,7 @@ const pageSelect = {
   id: true,
   wikiSpaceId: true,
   parentPageId: true,
+  routeCode: true,
   title: true,
   slug: true,
   contentMarkdown: true,
@@ -100,7 +103,7 @@ const pageSelect = {
   updatedAt: true,
   createdBy: { select: { id: true, email: true, fullName: true } },
   updatedBy: { select: { id: true, email: true, fullName: true } },
-  wikiSpace: { select: { workspaceId: true } },
+  wikiSpace: { select: { workspaceId: true, workspace: { select: { slug: true } } } },
   archivedAt: true,
 } as const;
 
@@ -108,6 +111,7 @@ function toPageDto(row: {
   id: string;
   wikiSpaceId: string;
   parentPageId: string | null;
+  routeCode: string;
   title: string;
   slug: string;
   contentMarkdown: string;
@@ -117,7 +121,7 @@ function toPageDto(row: {
   updatedAt: Date;
   createdBy: { id: string; email: string | null; fullName: string | null };
   updatedBy: { id: string; email: string | null; fullName: string | null };
-  wikiSpace: { workspaceId: string };
+  wikiSpace: { workspaceId: string; workspace: { slug: string } };
   archivedAt?: Date | null;
 }): WikiPageDto {
   return {
@@ -125,6 +129,7 @@ function toPageDto(row: {
     wikiSpaceId: row.wikiSpaceId,
     workspaceId: row.wikiSpace.workspaceId,
     parentPageId: row.parentPageId,
+    canonicalPath: wikiPagePath(row.wikiSpace.workspace.slug, row.title, row.routeCode),
     title: row.title,
     slug: row.slug,
     contentMarkdown: row.contentMarkdown,
@@ -179,6 +184,8 @@ export async function getWikiTreeForWorkspace(workspaceId: string): Promise<Wiki
     select: {
       id: true,
       parentPageId: true,
+      wikiSpace: { select: { workspace: { select: { slug: true } } } },
+      routeCode: true,
       title: true,
       slug: true,
       sortOrder: true,
@@ -186,7 +193,10 @@ export async function getWikiTreeForWorkspace(workspaceId: string): Promise<Wiki
       updatedAt: true,
     },
   });
-  return buildWikiTree(pages);
+  return buildWikiTree(pages.map((row) => ({
+    ...row,
+    canonicalPath: wikiPagePath(row.wikiSpace.workspace.slug, row.title, row.routeCode),
+  })));
 }
 
 export async function getWikiPageById(pageId: string): Promise<WikiPageDto | null> {
@@ -316,8 +326,11 @@ export async function createWikiPage(params: {
   const sortOrder = (maxSort._max.sortOrder ?? -1) + 1;
 
   const created = await prisma.$transaction(async (tx) => {
+    const routed = await allocateRoutedIdentity(tx.wikiPage);
     const row = await tx.wikiPage.create({
       data: {
+        id: routed.id,
+        routeCode: routed.routeCode,
         wikiSpaceId: space.id,
         parentPageId,
         title,

@@ -19,6 +19,13 @@ export async function seedScreenSchemes() {
   // Define screen schemes directly based on the YAML file
   const screenSchemesData: ScreenSchemeDefinition[] = [
     {
+      name: "DEFAULT: Documentation Screen Scheme",
+      description: "Documentation activities",
+      fieldScheme: "DEFAULT: Documentation Field Scheme",
+      typeScheme: "DEFAULT: Documentation Type Scheme",
+      mappings: ["DOCUMENT", "SUB_TASK", "AGENT_TASK"].map(activityTypeKey => ({activityTypeKey,screenName:"DEFAULT: Documentation Screen"}))
+    },
+    {
       name: "DEFAULT: Development Screen Scheme",
       description: "Screen scheme for development teams",
       fieldScheme: "DEFAULT: Software Field Scheme",

@@ -31,7 +31,7 @@ router.get('/', authenticateToken, requireAdminReadOnlyOrSystemAdmin, async (req
         logoData: true,
         logoMimeType: true,
         logoFileName: true,
-        selfRegistrationEnabled: true,
+        userSelfRegistrationEnabled: true, customerSelfRegistrationEnabled: true,
         allowLoggedInUserDevelopmentWorkspaceCreate: true,
         accessRequestExpirationDays: true,
         allowAccountDeletion: true,
@@ -209,14 +209,15 @@ router.get('/registration', async (req, res) => {
     const settings = await prisma.instanceSettings.findUnique({
       where: { id: 'INSTANCE' },
       select: {
-        selfRegistrationEnabled: true,
+        userSelfRegistrationEnabled: true, customerSelfRegistrationEnabled: true,
         accessRequestExpirationDays: true,
       },
     });
 
     res.json({
       success: true,
-      selfRegistrationEnabled: settings?.selfRegistrationEnabled ?? false,
+      customerSelfRegistrationEnabled: settings?.customerSelfRegistrationEnabled ?? false,
+      userSelfRegistrationEnabled: settings?.userSelfRegistrationEnabled ?? false,
       accessRequestExpirationDays: settings?.accessRequestExpirationDays ?? 30,
     });
   } catch (error) {
@@ -274,23 +275,17 @@ router.patch('/general', authenticateToken, requireSystemAdmin, async (req, res)
 // Update registration settings (System Admin only)
 router.patch('/registration', authenticateToken, requireSystemAdmin, async (req, res) => {
   try {
-    const { selfRegistrationEnabled, accessRequestExpirationDays } = req.body;
-
-    const updateData: any = {};
-    
-    if (typeof selfRegistrationEnabled === 'boolean') {
-      if (selfRegistrationEnabled) {
-        const current = await prisma.instanceSettings.findUnique({
-          where: { id: 'INSTANCE' },
-          select: { smtpEnabled: true },
-        });
-        if (!isSmtpDeliveryActive(current)) {
-          return res.status(400).json({ success: false, message: SELF_REG_REQUIRES_SMTP_MESSAGE });
-        }
-      }
-      updateData.selfRegistrationEnabled = selfRegistrationEnabled;
+    const {accessRequestExpirationDays}=req.body;
+    const updateData: Record<string,boolean|number> = {};
+    for(const field of ['userSelfRegistrationEnabled','customerSelfRegistrationEnabled']){
+      if(req.body[field]===undefined)continue;
+      if(typeof req.body[field]!=='boolean')return res.status(400).json({message:'Use a registration switch.'});
+      updateData[field]=req.body[field];
     }
-    
+    if(updateData.userSelfRegistrationEnabled || updateData.customerSelfRegistrationEnabled){
+      const current=await prisma.instanceSettings.findUnique({where:{id:'INSTANCE'},select:{smtpEnabled:true}});
+      if(!isSmtpDeliveryActive(current))return res.status(400).json({success:false,message:SELF_REG_REQUIRES_SMTP_MESSAGE});
+    }
     if (accessRequestExpirationDays !== undefined) {
       const days = parseInt(accessRequestExpirationDays);
       if (days < 1 || days > 365) {

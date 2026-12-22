@@ -1,6 +1,7 @@
 /** NG-734-P17 — branch / ancestor navigation DTOs (lazy wiki hierarchy). */
 
 export type WikiNavBranchItemDto = {
+  canonicalPath?: string;
   id: string;
   parentId: string | null;
   title: string;
@@ -18,6 +19,7 @@ export type WikiNavBranchResponseDto = {
 };
 
 export type WikiNavAncestorItemDto = {
+  canonicalPath?: string;
   id: string;
   parentId: string | null;
   title: string;

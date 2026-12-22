@@ -89,11 +89,12 @@ function toListItem(params: {
     originalFileName: string;
     mimeType: string;
     sizeBytes: number;
-    uploadedByUser: { id: string; fullName: string | null; email: string | null };
+    uploadedByUser: { id: string; fullName: string | null; email: string | null } | null;
   };
   linkCreatedAt: Date;
   hasPreview: boolean;
 }): WikiAttachmentListItem {
+  if (!params.file.uploadedByUser) throw new Error('Attachment has no internal uploader');
   return {
     attachmentId: params.file.id,
     fileName: params.file.originalFileName,

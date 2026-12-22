@@ -1,6 +1,8 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 /** Shared activity projection for sprint/backlog lists (NG-501). */
 export const SPRINT_ACTIVITY_LIST_SELECT = {
   id: true,
+  workspace: { select: { slug: true } },
   key: true,
   summary: true,
   rank: true,
@@ -72,6 +74,7 @@ export const SPRINT_ACTIVITY_LIST_SELECT = {
 
 export type SprintActivityListRow = {
   id: string;
+  workspace: { slug: string };
   key: string;
   summary: string;
   rank: string | null;
@@ -136,6 +139,7 @@ export function activityToSprintDto(
 ) {
   return {
     id: row.id,
+    canonicalPath: activityDetailPath(row.workspace.slug, row.key),
     key: row.key,
     summary: row.summary,
     rank: row.rank,

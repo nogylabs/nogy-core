@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
@@ -72,6 +73,7 @@ const ROOT_LIST_MAX = 100;
 const FLAT_LIST_MAX = 5000;
 
 const ACTIVITY_LIST_SELECT = {
+  workspace: { select: { slug: true } },
   id: true,
   key: true,
   summary: true,
@@ -156,6 +158,7 @@ function mapRowsWithLevel(
 ): any[] {
   return rows.map((a: any) => ({
     ...a,
+    canonicalPath: activityDetailPath(a.workspace.slug, a.key),
     parentId: a.parentId ?? null,
     activityTypeLevel: typeIdToLevel.get(a.activityType?.id) ?? null,
     ...(treeHasChildrenFromCount ? { treeHasChildren: treeHasChildrenFromCount(a) } : {}),
@@ -321,6 +324,7 @@ router.get('/:id/activities/:activityId/children', async (req: any, res) => {
       const withLevel = rows.map((a) => ({
         ...a,
         parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
+        canonicalPath: activityDetailPath(a.workspace.slug, a.key),
         activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
         treeHasChildren: hasChildInRollup(a.id),
         rollupSourceWorkspaceId: a.workspaceId,
@@ -496,6 +500,7 @@ router.get('/:id/activities', async (req: any, res) => {
         }
         const withLevel = rows.map((a) => ({
           ...a,
+          canonicalPath: activityDetailPath(a.workspace.slug, a.key),
           parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
           activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
           treeHasChildren: hasChildInRollupTree(a.id),
@@ -532,6 +537,7 @@ router.get('/:id/activities', async (req: any, res) => {
       }
       const withLevel = rows.map((a) => ({
         ...a,
+        canonicalPath: activityDetailPath(a.workspace.slug, a.key),
         parentId: a.parentId && federatedIds.has(a.parentId) ? a.parentId : null,
         activityTypeLevel: schemeLevelByWs.get(a.workspaceId)?.get(a.activityType.id) ?? null,
         rollupSourceWorkspaceId: a.workspaceId,

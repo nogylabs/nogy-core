@@ -341,6 +341,13 @@ export async function executeWorkspacePurge(
     });
     pushStep(steps, 'audit', 'Write purge audit event', 'completed', 'Done');
 
+    // Preserve hostname reservations while clearing the former workspace's proof.
+    await tx.portalDomain.updateMany({
+      where: { portal: { workspaceId } },
+      data: { primary: false, state: 'DISABLED', detachedAt: new Date(), challengeHash: null,
+        proofValidUntil: null, routingState: 'PENDING', tlsState: 'PENDING',
+        challengeGeneration: { increment: 1 }, revision: { increment: 1 } },
+    });
     await tx.workspace.delete({ where: { id: workspaceId } });
     pushStep(steps, 'workspace', 'Remove workspace record', 'completed', 'Workspace permanently deleted');
   });

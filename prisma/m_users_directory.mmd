@@ -27,7 +27,7 @@ erDiagram
     datetime archivedAt
     datetime anonymizedAt
     %% USER | ADMIN | SYSTEM_ADMIN
-    string globalRole
+    string globalRole "CUSTOMER, USER, ADMIN or SYSTEM_ADMIN"
     datetime createdAt
     datetime updatedAt
   }
@@ -149,3 +149,6 @@ erDiagram
     string targetId
     datetime createdAt
   }
+
+  %% Portal domain references
+  USER |o--o| PORTAL_CONTACT : linkedUser

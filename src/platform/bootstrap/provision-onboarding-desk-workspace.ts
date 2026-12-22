@@ -1,4 +1,5 @@
 import prisma from '../persistence/prisma.js';
+import { allocateRoutedIdentity } from '../routing/route-code.js';
 import { purgeOrphanGlobalsForWorkspaceKey } from '../../domains/workspaces/services/workspace-cloned-catalog-cleanup.js';
 import { cloneActivityTypeScheme } from '../../domains/workspaces/cloning/clone-type-scheme.js';
 import { cloneFieldScheme } from '../../domains/workspaces/cloning/clone-field-scheme.js';
@@ -72,19 +73,19 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
     await purgeOrphanGlobalsForWorkspaceKey(tx, WORKSPACE_KEY);
   });
 
-  const activityTypeSchemeId = await cloneActivityTypeScheme(SOURCE_TYPE_SCHEME, WORKSPACE_KEY);
+  const activityTypeSchemeId = await cloneActivityTypeScheme(prisma, SOURCE_TYPE_SCHEME, WORKSPACE_KEY);
   await prisma.activityTypeScheme.update({
     where: { id: activityTypeSchemeId },
     data: { name: TARGET_TYPE_SCHEME },
   });
 
-  const fieldSchemeId = await cloneFieldScheme(SOURCE_FIELD_SCHEME, WORKSPACE_KEY);
+  const fieldSchemeId = await cloneFieldScheme(prisma, SOURCE_FIELD_SCHEME, WORKSPACE_KEY);
   await prisma.fieldScheme.update({
     where: { id: fieldSchemeId },
     data: { name: TARGET_FIELD_SCHEME },
   });
 
-  const screenMap = await cloneScreens(SOURCE_SCREEN_SCHEME, WORKSPACE_KEY);
+  const screenMap = await cloneScreens(prisma, SOURCE_SCREEN_SCHEME, WORKSPACE_KEY);
   for (const newScreenId of screenMap.values()) {
     await prisma.screen.update({
       where: { id: newScreenId },
@@ -92,7 +93,7 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
     });
   }
 
-  const screenSchemeId = await cloneScreenScheme(
+  const screenSchemeId = await cloneScreenScheme(prisma,
     SOURCE_SCREEN_SCHEME,
     WORKSPACE_KEY,
     activityTypeSchemeId,
@@ -104,7 +105,7 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
     data: { name: TARGET_SCREEN_SCHEME },
   });
 
-  const onboardingFlowId = await clonePublishedActivityFlowWithName(SOURCE_FLOW_NAME, TARGET_FLOW_NAME);
+  const onboardingFlowId = await clonePublishedActivityFlowWithName(prisma, SOURCE_FLOW_NAME, TARGET_FLOW_NAME);
 
   const flowSchema = await prisma.activityFlowSchema.create({
     data: {
@@ -129,8 +130,11 @@ export async function ensureOnboardingDeskWorkspace(preferredOwnerUserId?: strin
     });
   }
 
+  const routedWorkspace = await allocateRoutedIdentity(prisma.workspace);
   const workspace = await prisma.workspace.create({
     data: {
+      id: routedWorkspace.id,
+      routeCode: routedWorkspace.routeCode,
       name: WORKSPACE_NAME,
       slug: WORKSPACE_KEY,
       type: 'CUSTOM',

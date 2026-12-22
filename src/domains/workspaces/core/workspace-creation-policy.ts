@@ -12,6 +12,8 @@ const ADMIN_ALLOWED_TYPES = [
   'DEVELOPMENT',
   'CUSTOM',
   'OPS',
+  'SERVICE_DESK',
+  'DOCUMENTATION',
   'BIZ_DEV',
   'MARKETING',
 ] as const;
@@ -22,6 +24,8 @@ export const PORTFOLIO_CHILD_CREATE_TYPES = [
   'DEVELOPMENT',
   'CUSTOM',
   'OPS',
+  'SERVICE_DESK',
+  'DOCUMENTATION',
   'BIZ_DEV',
   'MARKETING',
 ] as const;

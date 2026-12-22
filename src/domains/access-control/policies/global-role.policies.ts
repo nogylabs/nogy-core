@@ -66,10 +66,10 @@ export function canAdminManageUser(params: {
   return { ok: true };
 }
 
-export type AdminUserRole = 'USER' | 'ADMIN' | 'SYSTEM_ADMIN';
+export type AdminUserRole = 'USER' | 'ADMIN' | 'SYSTEM_ADMIN' | 'CUSTOMER';
 
-const ALL_ROLES: AdminUserRole[] = ['USER', 'ADMIN', 'SYSTEM_ADMIN'];
-const ADMIN_ASSIGNABLE: AdminUserRole[] = ['USER', 'ADMIN'];
+const ALL_ROLES: AdminUserRole[] = ['USER', 'ADMIN', 'SYSTEM_ADMIN', 'CUSTOMER'];
+const ADMIN_ASSIGNABLE: AdminUserRole[] = ['USER', 'ADMIN', 'CUSTOMER'];
 
 /** Roles an actor may create or assign. ADMIN never gets SYSTEM_ADMIN. */
 export function adminCreatableRoles(actorRole?: GlobalRole): AdminUserRole[] {

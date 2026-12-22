@@ -6,6 +6,7 @@ import { emitActivityCreated } from '../../notifications/activity-notification-e
 import { resolveInitialActivityStatusForWorkspaceType } from '../../activities/services/resolve-initial-activity-status.service.js';
 import { buildActivityExcerpt } from '../../search/services/search-document.service.js';
 import { allocateNextActivityKey } from '../../activities/services/activity-key-allocation.service.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 
 export type OnboardingDeskActivityTypeKey = 'TASK' | 'SUB_TASK';
 
@@ -98,8 +99,11 @@ export async function createOnboardingDeskTask(params: CreateOnboardingDeskTaskP
 
   const created = await prisma.$transaction(async (tx) => {
     const activityKey = await allocateNextActivityKey(tx, workspace.slug, workspaceId);
+    const routed = await allocateRoutedIdentity(tx.activity);
     const row = await tx.activity.create({
       data: {
+        id: routed.id,
+        routeCode: routed.routeCode,
         key: activityKey,
         workspaceId,
         activityTypeId: activityType.id,

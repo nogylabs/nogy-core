@@ -1,3 +1,4 @@
+import { wikiPagePath } from '../../../platform/routing/canonical-path.js';
 /**
  * NG-605-P2: Wiki FTS Engine — single canonical entrypoint for wiki text search.
  *
@@ -10,6 +11,7 @@ import { queryWikiPagesWithFts, queryWikiPagesGlobalWithFts } from './activity-f
 import { trimSnippetAroundMatch } from '../shared/build-search-snippet.js';
 
 export type WikiSearchResultItem = {
+  canonicalPath: string;
   pageId: string;
   title: string;
   slug: string;
@@ -28,6 +30,8 @@ function mapWikiGlobalRow(
   p: {
     id: string;
     title: string;
+    workspaceSlug: string;
+    routeCode: string;
     slug: string;
     contentMarkdown: string;
     searchExcerptPlain: string;
@@ -41,6 +45,7 @@ function mapWikiGlobalRow(
   return {
     pageId: p.id,
     title: p.title,
+    canonicalPath: wikiPagePath(p.workspaceSlug, p.title, p.routeCode),
     slug: p.slug,
     snippet: trimSnippetAroundMatch(plain, q),
     titleMatch: p.title.toLowerCase().includes(qLower),
@@ -65,6 +70,7 @@ export async function searchWikiPagesInWorkspace(params: {
   return rows.map((p) => ({
     pageId: p.id,
     title: p.title,
+    canonicalPath: wikiPagePath(p.workspaceSlug, p.title, p.routeCode),
     slug: p.slug,
     snippet: trimSnippetAroundMatch(
       p.searchExcerptPlain || stripWikiMarkdownForSnippet(p.contentMarkdown),

@@ -1,5 +1,11 @@
+import { workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
+class ReservedWorkspaceKey extends Error {}
+import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
+import { provisionWorkspacePortal } from '../../portals/core/provision.js';
+import { RegistryError } from '../../portals/core/validation.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { getWorkspaceTemplate } from '../../../platform/config/workspace-templates.js';
 import { cloneWorkspaceSchemes } from '../../../domains/workspaces/cloning/clone-workspace-schemes.js';
 import { seedDefaultSpaceKanbanBoard } from '../../boards/shared/board-default-kanban-columns.js';
@@ -161,6 +167,7 @@ router.get('/', async (req: any, res) => {
       const { memberships, activityTypeScheme, screenScheme, activityFlowSchema, ...w } = row;
       return {
         ...w,
+        canonicalPath: workspaceScreenPath(w.slug),
         _count: {
           ...w._count,
           wikiPages: wikiPagesByWs.get(w.id) ?? 0,
@@ -193,11 +200,11 @@ router.get('/', async (req: any, res) => {
 router.get('/parent-candidates', async (req: any, res) => {
   try {
     const type = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : 'DEVELOPMENT';
-    const portfolioParentTypes = new Set(['DEVELOPMENT', 'OPS', 'BIZ_DEV', 'MARKETING']);
+    const portfolioParentTypes = new Set(['DEVELOPMENT', 'OPS', 'BIZ_DEV', 'MARKETING', 'SERVICE_DESK', 'DOCUMENTATION']);
     if (!portfolioParentTypes.has(type) && type !== 'CUSTOM') {
       return res.status(400).json({
         success: false,
-        message: 'Supported types: DEVELOPMENT, OPS, BIZ_DEV, MARKETING, CUSTOM',
+        message: 'Supported types: DEVELOPMENT, OPS, BIZ_DEV, MARKETING, CUSTOM, SERVICE_DESK, DOCUMENTATION',
       });
     }
     const userId = req.user.userId as string;
@@ -226,7 +233,6 @@ router.get('/creation-policy', async (req: any, res) => {
 
 // Create new workspace
 router.post('/', async (req: any, res) => {
-  let createdWorkspaceId: string | null = null;
   try {
     const userId = req.user.userId;
     const globalRole = req.user.globalRole;
@@ -343,7 +349,7 @@ router.post('/', async (req: any, res) => {
     if (mayChooseOwner) {
       if (ownerId) {
         const ownerRow = await prisma.user.findUnique({
-          where: { id: ownerId },
+          where: { id: ownerId,globalRole:{not:'CUSTOMER'} },
           select: { id: true, lifecycleStatus: true },
         });
         if (!ownerRow || ownerRow.lifecycleStatus !== 'ACTIVE') {
@@ -361,14 +367,24 @@ router.post('/', async (req: any, res) => {
     const ownerUserId = await resolveOwnerUserId(effectiveOwnerId);
 
     const visibilityEnum =
-      visibility === 'PRIVATE' ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
+      (visibility === 'PRIVATE' || (visibility == null && workspaceType === 'SERVICE_DESK')) ? ('PRIVATE' as const) : visibility === 'OPEN' ? ('OPEN' as const) : undefined;
 
     // Create workspace + activity key counter (NG-734-P9)
-    const workspace = await prisma.$transaction(async (tx) => {
+    const {workspace,template,clonedSchemes} = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "PortalPolicy" WHERE id = 'INSTANCE' FOR UPDATE`;
+          const publicKey = key.toLowerCase();
+          const reservation = await tx.portalKeyReservation.findUnique({where:{publicKey}});
+          if ((reservation && reservation.workspaceId !== undefined) ||
+            await tx.workspacePortal.findFirst({where:{publicKey,},select:{id:true}}))
+            throw new ReservedWorkspaceKey();
+      const routedWorkspace = await allocateRoutedIdentity(tx.workspace);
       const created = await tx.workspace.create({
         data: {
+          id: routedWorkspace.id,
+          routeCode: routedWorkspace.routeCode,
           name,
           slug: key,
+          organisationScope:(workspaceType==='SERVICE_DESK'||workspaceType==='DOCUMENTATION')?'SELECTED':'LEGACY',
           type: workspaceType,
           parentId: parentId || null,
           rootId,
@@ -380,56 +396,66 @@ router.post('/', async (req: any, res) => {
         },
       });
       await createWorkspaceActivityCounter(tx, created.id);
-      return created;
-    });
-    createdWorkspaceId = workspace.id;
+      if(workspaceType==='SERVICE_DESK'){
+        const routedQueue = await allocateRoutedIdentity(tx.board);
+        await tx.board.create({data:{id:routedQueue.id,routeCode:routedQueue.routeCode,name:'Queue',type:'QUEUE',workspaceId:created.id,ownerUserId,
+          configuration:{filter:'All',sort:'Newest',columns:['Organisation','Status','SLAs'],requestTypeIds:[],dataSource:{version:1,mode:'ALL'}}}});
+      }
+      const workspace = created;
 
-    await prisma.workspaceMembership.upsert({
-      where: {
-        workspaceId_userId: { workspaceId: workspace.id, userId: ownerUserId },
-      },
-      create: {
-        workspaceId: workspace.id,
-        userId: ownerUserId,
-        role: 'MANAGER',
-      },
-      update: { role: 'MANAGER' },
-    });
-
-    await ensureDefaultMatrixForWorkspace(workspace.id);
-
-    // Check if this workspace type has a template
-    const template = getWorkspaceTemplate(workspaceType, portfolioTemplateValue);
-    let clonedSchemes = null;
-
-    if (template) {
-      console.log(
-        `🔄 Workspace type ${workspaceType}${portfolioTemplateValue ? ` (${portfolioTemplateValue})` : ''} has a template, starting cloning...`,
-      );
-      clonedSchemes = await cloneWorkspaceSchemes(
-        workspace.id,
-        workspaceType,
-        key,
-        portfolioTemplateValue,
-      );
-
-      // Update workspace with cloned scheme IDs
-      await prisma.workspace.update({
-        where: { id: workspace.id },
-        data: {
-          activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
-          screenSchemeId: clonedSchemes.screenSchemeId,
-          activityFlowSchemaId: clonedSchemes.flowSchemaId,
+      await tx.workspaceMembership.upsert({
+        where: {
+          workspaceId_userId: { workspaceId: workspace.id, userId: ownerUserId },
         },
+        create: {
+          workspaceId: workspace.id,
+          userId: ownerUserId,
+          role: 'MANAGER',
+        },
+        update: { role: 'MANAGER' },
       });
 
-      console.log(`✅ Workspace ${key} configured with cloned schemes`);
-    } else {
-      console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
-    }
+      await ensureDefaultMatrixForWorkspace(workspace.id, tx);
+
+      // Check if this workspace type has a template
+      const template = getWorkspaceTemplate(workspaceType, portfolioTemplateValue);
+      let clonedSchemes = null;
+
+      if (template) {
+        console.log(
+          `🔄 Workspace type ${workspaceType}${portfolioTemplateValue ? ` (${portfolioTemplateValue})` : ''} has a template, starting cloning...`,
+        );
+        clonedSchemes = await cloneWorkspaceSchemes(
+          tx,
+          workspace.id,
+          workspaceType,
+          key,
+          portfolioTemplateValue,
+        );
+
+        // Update workspace with cloned scheme IDs
+        await tx.workspace.update({
+          where: { id: workspace.id },
+          data: {
+            activityTypeSchemeId: clonedSchemes.activityTypeSchemeId,
+            screenSchemeId: clonedSchemes.screenSchemeId,
+            activityFlowSchemaId: clonedSchemes.flowSchemaId,
+          },
+        });
+
+        if (workspaceType === 'SERVICE_DESK') await provisionServiceGoals(tx,workspace.id);
+        await provisionWorkspacePortal(tx, { id: workspace.id, name: workspace.name, type: workspace.type, slug: workspace.slug, organisationScope: workspace.organisationScope }, ownerUserId);
+        console.log(`✅ Workspace ${key} configured with cloned schemes`);
+      } else {
+        console.log(`ℹ️  Workspace type ${workspaceType} has no template, user must configure manually`);
+        await provisionWorkspacePortal(tx, { id: workspace.id, name: workspace.name, type: workspace.type, slug: workspace.slug, organisationScope: workspace.organisationScope }, ownerUserId);
+      }
+
+      return { workspace, template, clonedSchemes };
+    }, { timeout: 30000 });
 
     try {
-      await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug, ownerUserId);
+      if(workspaceType!=='SERVICE_DESK' && workspaceType!=='DOCUMENTATION') await seedDefaultSpaceKanbanBoard(workspace.id, workspace.slug, ownerUserId);
     } catch (seedErr) {
       console.error('⚠️  Default Kanban board seed failed (workspace still created):', seedErr);
     }
@@ -437,6 +463,8 @@ router.post('/', async (req: any, res) => {
     if (
       (workspaceType === 'DEVELOPMENT' ||
         workspaceType === 'OPS' ||
+        workspaceType === 'SERVICE_DESK' ||
+        workspaceType === 'DOCUMENTATION' ||
         workspaceType === 'BIZ_DEV' ||
         workspaceType === 'MARKETING') &&
       parentId
@@ -452,10 +480,12 @@ router.post('/', async (req: any, res) => {
       success: true,
       message: 'Workspace created',
       workspace: {
+        canonicalPath: workspaceScreenPath(workspace.slug),
         id: workspace.id,
         name: workspace.name,
         slug: workspace.slug,
         type: workspace.type,
+        visibility: workspace.visibility,
         portfolioTemplate: workspace.portfolioTemplate,
         path: workspace.path,
       },
@@ -463,17 +493,10 @@ router.post('/', async (req: any, res) => {
       schemesCloned: clonedSchemes !== null,
     });
   } catch (error) {
+    if(error instanceof ReservedWorkspaceKey) return res.status(409).json({success:false,message:'Workspace key is reserved'});
+    if(error instanceof RegistryError) return res.status(error.status).json({success:false,code:'WORKSPACE_CREATE_FAILED',message:error.message});
     console.error('Create workspace error:', error);
-    // If we created the workspace but failed to attach schemes, delete the partial workspace.
-    // This prevents "201 Created" responses that contain null scheme references.
-    try {
-      if (createdWorkspaceId) {
-        await prisma.workspace.delete({ where: { id: createdWorkspaceId } });
-      }
-    } catch (cleanupErr) {
-      console.error('⚠️  Failed to cleanup partial workspace after error:', cleanupErr);
-    }
-    res.status(500).json({ success: false, message: 'Workspace create failed (template catalogue clone)' });
+    res.status(500).json({ success: false, code: 'WORKSPACE_CREATE_FAILED', message: 'Workspace creation failed. No workspace or schemes were saved. Please try again.' });
   }
 });
 
@@ -602,6 +625,7 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
       const { memberships, ...w } = row;
       return {
         ...w,
+        canonicalPath: workspaceScreenPath(w.slug),
         _count: {
           ...w._count,
           wikiPages: wikiPagesByWs.get(w.id) ?? 0,
@@ -664,6 +688,7 @@ router.get('/:id', async (req: any, res) => {
     const { memberships, ...rest } = workspace;
     res.json({
       ...rest,
+      canonicalPath: workspaceScreenPath(rest.slug),
       owner: memberships[0]?.user ?? null,
     });
   } catch (error) {
@@ -882,10 +907,30 @@ router.patch('/:id', async (req: any, res) => {
     try {
       if (Object.keys(updateData).length > 0) {
         workspace = await prisma.$transaction(async (tx) => {
+          if(slugChanging || updateData.lifecycleStatus) {
+            await tx.$queryRaw`SELECT id FROM "PortalPolicy" WHERE id = 'INSTANCE' FOR UPDATE`;
+          const publicKey = finalSlug.toLowerCase();
+          const reservation = await tx.portalKeyReservation.findUnique({where:{publicKey}});
+          if ((reservation && reservation.workspaceId !== id) ||
+            await tx.workspacePortal.findFirst({where:{publicKey,workspaceId:{not:id}},select:{id:true}}))
+            throw new ReservedWorkspaceKey();
+          }
           const updated = await tx.workspace.update({
             where: { id },
             data: updateData,
           });
+          if (updated.lifecycleStatus === 'ARCHIVED' && prevLifecycle === 'ACTIVE') {
+            await tx.portalDomain.updateMany({
+              where: { portal: { workspaceId: id }, detachedAt: null },
+              data: { primary: false, state: 'DISABLED', detachedAt: new Date(), challengeHash: null,
+                proofValidUntil: null, routingState: 'PENDING', tlsState: 'PENDING',
+                challengeGeneration: { increment: 1 }, revision: { increment: 1 } },
+            });
+            await tx.workspacePortal.updateMany({
+              where: { workspaceId: id, archivedAt: null },
+              data: { archivedAt: new Date(), desiredEnabled: false, revision: { increment: 1 } },
+            });
+          }
           if (slugChanging) {
             activityKeysRewritten = await rewriteActivityKeysForSlugChange(
               tx,
@@ -899,6 +944,7 @@ router.patch('/:id', async (req: any, res) => {
         });
       }
     } catch (err) {
+      if(err instanceof ReservedWorkspaceKey) return res.status(409).json({success:false,message:'Workspace key is reserved'});
       if (err instanceof ActivityKeyAllocationError) {
         return res.status(err.statusCode).json({ success: false, message: err.message });
       }
@@ -908,6 +954,8 @@ router.patch('/:id', async (req: any, res) => {
     if (
       (existing.type === 'DEVELOPMENT' ||
         existing.type === 'OPS' ||
+        existing.type === 'SERVICE_DESK' ||
+        existing.type === 'DOCUMENTATION' ||
         existing.type === 'BIZ_DEV' ||
         existing.type === 'MARKETING' ||
         existing.type === 'CUSTOM') &&

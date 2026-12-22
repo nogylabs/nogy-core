@@ -70,6 +70,7 @@ erDiagram
 
     %% URL cosmetic only
     string slug
+    string routeCode
 
     string title
 
@@ -243,3 +244,6 @@ erDiagram
   WORKSPACE {}
 
   USER {}
+
+  %% Portal domain references
+  WIKI_PAGE ||--o{ PORTAL_PUBLICATION : page

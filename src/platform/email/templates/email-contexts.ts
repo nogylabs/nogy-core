@@ -34,6 +34,12 @@ export type AccessRequestDecisionEmailContext = {
   instanceUrl: string;
 };
 
+export type CustomerDeskMessageContext = {
+  subject: string;
+  message: string;
+  deskName: string;
+};
+
 export type BoardSharedEmailContext = {
   sharerEmail: string;
   boardName: string;

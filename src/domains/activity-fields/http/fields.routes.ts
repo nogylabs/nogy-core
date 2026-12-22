@@ -18,6 +18,7 @@ const VALID_UI_HINTS: Record<string, string[]> = {
   USER_SINGLE: ['USER_PICKER', 'DROPDOWN'],
   USER_MULTI: ['USER_PICKER', 'TAGS'],
   URL: ['INPUT', 'LINK_PREVIEW'],
+  SLA: ['INPUT'],
 };
 
 function validateTypeHintCombination(type: string, uiHint: string): boolean {
@@ -67,7 +68,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
         uiHint,
         settings: settings || {},
         isSystem: false,
-        isEditable: true,
+        isEditable: type !== 'SLA',
       },
       include: {
         options: true,

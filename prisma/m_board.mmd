@@ -17,9 +17,11 @@ erDiagram
     string id
   }
 
+  %% QUEUE configuration includes a service portal, filter, sort and visible columns.
   BOARD {
     string id
     string name
+    string routeCode
     %% KANBAN | SCRUM | PI_PLANNING | ROADMAP | REPORT | …
     string type
     %% FK -> WORKSPACE.id

@@ -7,6 +7,8 @@ export const PORTFOLIO_ROLLUP_CHILD_TYPES: WorkspaceType[] = [
   'DEVELOPMENT',
   'CUSTOM',
   'OPS',
+  'SERVICE_DESK',
+  'DOCUMENTATION',
   'BIZ_DEV',
   'MARKETING',
 ];

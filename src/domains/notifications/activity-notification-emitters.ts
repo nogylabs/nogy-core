@@ -124,7 +124,7 @@ export async function emitActivityCommented(
 export async function emitActivityStatusChange(
   tx: Prisma.TransactionClient,
   input: ActivitySnapshot & {
-    actorUserId: string;
+    actorUserId: string | null;
     fromStatusName: string;
     toStatusName: string;
   },
@@ -150,7 +150,7 @@ export async function emitActivityStatusChange(
 
 export async function emitActivityCompleted(
   tx: Prisma.TransactionClient,
-  input: ActivitySnapshot & { actorUserId: string },
+  input: ActivitySnapshot & { actorUserId: string | null },
 ) {
   await emitPlatformActivityCompleted(tx, {
     activityId: input.activityId,

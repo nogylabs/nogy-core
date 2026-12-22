@@ -4,6 +4,7 @@ import {
 } from './portfolio-templates.js';
 
 export enum WorkspaceType {
+  DOCUMENTATION = 'DOCUMENTATION',
   PORTFOLIO = 'PORTFOLIO',
   PROGRAM = 'PROGRAM',
   DEVELOPMENT = 'DEVELOPMENT',
@@ -22,6 +23,12 @@ export interface WorkspaceTemplate {
 }
 
 export const WORKSPACE_TEMPLATES: Record<string, WorkspaceTemplate | null> = {
+  [WorkspaceType.DOCUMENTATION]: {
+    activityTypeScheme: 'DEFAULT: Documentation Type Scheme',
+    fieldScheme: 'DEFAULT: Documentation Field Scheme',
+    screenScheme: 'DEFAULT: Documentation Screen Scheme',
+    flowSchema: 'DEFAULT: Documentation Flow Scheme',
+  },
   [WorkspaceType.PROGRAM]: {
     activityTypeScheme: 'DEFAULT: Program Type Scheme',
     fieldScheme: 'DEFAULT: Program Type Scheme',

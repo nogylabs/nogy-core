@@ -70,6 +70,8 @@ export function allowedParentTypesForChild(childType: string): WorkspaceType[] |
   switch (childType) {
     case 'DEVELOPMENT':
     case 'OPS':
+    case 'SERVICE_DESK':
+    case 'DOCUMENTATION':
     case 'BIZ_DEV':
     case 'MARKETING':
       // NG-775 — parent optional at create; when set, PORTFOLIO only (like DEVELOPMENT)

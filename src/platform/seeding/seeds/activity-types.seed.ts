@@ -1,7 +1,7 @@
 import prisma from '../../persistence/prisma.js';
 
 /** Bumped when the shipped default catalog changes (v0.13.2 = 32; NG-775 +PARTNER = 33). */
-export const ACTIVITY_TYPES_CATALOG_VERSION = 3;
+export const ACTIVITY_TYPES_CATALOG_VERSION = 4;
 
 type ActivityTypeSeed = {
   key: string;
@@ -90,6 +90,13 @@ const defaultActivityTypes: ActivityTypeSeed[] = [
     description: 'Verified or suspected software defect requiring investigation, correction and validation.',
     icon: 'Bug',
     color: '#EF4444',
+  },
+  {
+    key: 'DOCUMENT',
+    name: 'Document',
+    description: 'Plan, write and review documentation',
+    icon: 'FileText',
+    color: '#2563eb',
   },
   {
     key: 'SUB_TASK',

@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -13,13 +14,14 @@ import {
 const router = Router();
 
 const activitySelect = {
+  id: true,
   key: true,
   summary: true,
   updatedAt: true,
   completedAt: true,
   workspaceId: true,
   reporterId: true,
-  workspace: { select: { id: true, name: true } },
+  workspace: { select: { id: true, name: true, slug: true } },
   currentStatus: { select: { key: true, name: true, category: true } },
   assignee: { select: { id: true, email: true, fullName: true } },
   reporter: { select: { id: true, email: true, fullName: true } },
@@ -65,6 +67,8 @@ router.get('/activities', authenticateToken, async (req: any, res) => {
 
     res.json(
       rows.map((a) => ({
+        canonicalPath: activityDetailPath(a.workspace.slug, a.key),
+        activityId: a.id,
         activityKey: a.key,
         title: a.summary,
         workspaceId: a.workspaceId,

@@ -89,6 +89,9 @@ export function assertValidStorageKey(key: string): void {
   if (WIKI_ATTACHMENT_KEY.test(key)) return;
   if (WIKI_ATTACHMENT_KEY_LEGACY.test(key)) return;
   if (CHALLENGE_STEP_IMAGE_KEY.test(key)) return;
+  if (/^portals\/avatars\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9-]{36}$/i.test(key)) return;
+  if (/^portals\/logos\/[a-f0-9-]{36}\.png$/i.test(key)) return;
+  if (/^system\/help-centre\/logos\/[a-f0-9-]{36}\.png$/i.test(key)) return;
   if (FORM_LOGO_KEY.test(key)) return;
   throw new Error('Invalid storage key format');
 }

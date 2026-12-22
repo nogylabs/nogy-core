@@ -1,4 +1,5 @@
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import {
   defaultKanbanConfigurationForNewBoard,
   mergeKanbanBoardConfiguration,
@@ -162,8 +163,11 @@ export async function seedDefaultSpaceKanbanBoard(
   });
   if (existing) return;
 
+  const routed = await allocateRoutedIdentity(prisma.board);
   const board = await prisma.board.create({
     data: {
+      id: routed.id,
+      routeCode: routed.routeCode,
       name,
       type: 'KANBAN',
       workspaceId,
@@ -200,8 +204,11 @@ export async function seedOnboardingDeskSpaceKanbanBoard(
     return;
   }
 
+  const routedBoard = await allocateRoutedIdentity(prisma.board);
   const board = await prisma.board.create({
     data: {
+      id: routedBoard.id,
+      routeCode: routedBoard.routeCode,
       name,
       type: 'KANBAN',
       workspaceId,

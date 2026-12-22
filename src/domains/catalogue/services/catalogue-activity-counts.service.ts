@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import prisma from '../../../platform/persistence/prisma.js';
 
 /**
@@ -20,6 +21,7 @@ export type CatalogueActivitySummary = {
     id: string;
     key: string;
     summary: string;
+    canonicalPath: string;
     statusKey: string;
     statusCategory: string;
     workspaceId: string;
@@ -40,6 +42,7 @@ const FIELD_KEY_BY_KIND: Record<CatalogueActivitySummary['entityKind'], string> 
 };
 
 type ActivityLite = {
+  workspace: { slug: string };
   id: string;
   key: string;
   summary: string;
@@ -88,6 +91,7 @@ async function collectMatchedActivities(params: {
           id: true,
           key: true,
           summary: true,
+          workspace: { select: { slug: true } },
           workspaceId: true,
           updatedAt: true,
           currentStatus: { select: { key: true, category: true } },
@@ -123,6 +127,7 @@ function summarizeActivities(matched: ActivityLite[]): {
     .slice(0, 40)
     .map((a) => ({
       id: a.id,
+      canonicalPath: activityDetailPath(a.workspace.slug, a.key),
       key: a.key,
       summary: a.summary,
       statusKey: a.currentStatus?.key || '',

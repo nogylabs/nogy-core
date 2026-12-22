@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  portalContact PortalContact?
   id                          String                      @id @default(uuid())
   email                       String?
   password                    String?
@@ -79,6 +80,7 @@ model User {
   activityFormsUpdated         ActivityForm[]              @relation("ActivityFormUpdatedBy")
   /// NG-759-P15 / NGF-045 — hybrid catalogue ownership + editor grants
   catalogueEntitiesOwned   CatalogueEntity[]  @relation("CatalogueEntityOwner")
+  customerOrganizationsOwned CustomerOrganization[] @relation("CustomerOrganizationOwner")
   catalogueEntitiesCreated CatalogueEntity[]  @relation("CatalogueEntityCreatedBy")
   productVersionsCreated   ProductVersion[]   @relation("ProductVersionCreatedBy")
   catalogueEditors         CatalogueEditor[]
@@ -203,6 +205,7 @@ model Favorite {
 }
 
 model InstanceSettings {
+  customerSelfRegistrationEnabled Boolean @default(false)
   id                                          String    @id @default("INSTANCE")
   /// NG-077: true when first-run setup (DB, seeds, first admin) finished
   setupCompleted                              Boolean   @default(false)
@@ -243,7 +246,7 @@ model InstanceSettings {
   appearanceCustomPrimaryFg                   String?
   /// comfortable | compact (nullable = comfortable)
   appearanceDensity                           String?
-  selfRegistrationEnabled                     Boolean   @default(false)
+  userSelfRegistrationEnabled                     Boolean   @default(false)
   /// NGB-046: when true, normal USERs may create DEVELOPMENT workspaces from Home (admins unaffected)
   allowLoggedInUserDevelopmentWorkspaceCreate Boolean   @default(true)
   accessRequestExpirationDays                 Int       @default(30)
@@ -298,9 +301,16 @@ model UserDirectoryAccount {
 }
 
 model Workspace {
+  organisationScope String @default("LEGACY")
+  organisationLinks WorkspaceOrganisation[]
+  customerOrganizations CustomerOrganization[]
+  portals                    WorkspacePortal[]
+  portalSlugReservations     PortalSlugReservation[]
   id                         String                      @id @default(uuid())
   name                       String
   slug                       String                      @unique
+  /// Stable URL identity. Shortest free suffix of the id hex, unique per table.
+  routeCode                  String                      @unique
   type                       WorkspaceType
   parentId                   String?
   rootId                     String?
@@ -469,6 +479,8 @@ model WorkspaceRelease {
 model Board {
   id                   String                     @id @default(uuid())
   name                 String
+  /// Stable URL identity. Display slug follows the current name.
+  routeCode            String                     @unique
   type                 String
   workspaceId          String
   archived             Boolean                    @default(false)
@@ -807,8 +819,11 @@ model ActivityFlowAssignment {
 }
 
 model Activity {
+  serviceRequest ServiceRequest?
   id                          String                             @id @default(uuid())
   key                         String                             @unique
+  /// Stable URL identity. Survives activity-key rewrites.
+  routeCode                   String                             @unique
   workspaceId                 String
   activityTypeId              String
   currentStatusId             String
@@ -910,6 +925,7 @@ model ActivityFormCode {
 }
 
 model ActivityForm {
+  portalTypes PortalRequestType[]
   id                       String                             @id @default(uuid())
   code                     String                             @unique
   workspaceId              String
@@ -1205,6 +1221,7 @@ model ActivityEvent {
 }
 
 model FieldDefinition {
+  slaPolicies PortalSlaPolicy[]
   id                 String               @id @default(uuid())
   key                String               @unique
   name               String
@@ -1457,11 +1474,11 @@ model StoredFile {
   sizeBytes        Int
   storageKey       String           @unique
   checksumSha256   String?
-  uploadedByUserId String
+  uploadedByUserId String?
   deletedAt        DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
-  uploadedByUser   User             @relation("StoredFileUploader", fields: [uploadedByUserId], references: [id])
+  uploadedByUser   User?            @relation("StoredFileUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
   links            StoredFileLink[]
 
   @@index([uploadedByUserId])
@@ -1469,6 +1486,7 @@ model StoredFile {
 }
 
 model StoredFileLink {
+  portalAssets PortalReleaseAsset[]
   id        String              @id @default(uuid())
   fileId    String
   ownerType StoredFileOwnerType
@@ -1584,6 +1602,7 @@ enum UserLifecycleStatus {
 }
 
 enum GlobalRole {
+  CUSTOMER
   USER
   ADMIN
   SYSTEM_ADMIN
@@ -1594,6 +1613,7 @@ enum WorkspaceType {
   PROGRAM
   DEVELOPMENT
   SERVICE_DESK
+  DOCUMENTATION
   CUSTOM
   /// NG-775 — entry-level operations template (requests, incidents, problems, tasks)
   OPS
@@ -1703,6 +1723,7 @@ enum ActivityFormStatus {
 }
 
 enum FieldType {
+  SLA
   TEXT
   TEXTAREA
   MARKDOWN
@@ -1752,6 +1773,9 @@ enum ActivityEventType {
 }
 
 enum StoredFileOwnerType {
+  PORTAL_CONTACT
+  PORTAL
+  HELP_CENTRE
   ACTIVITY
   USER
   WORKSPACE
@@ -1892,10 +1916,13 @@ model WikiSpace {
 }
 
 model WikiPage {
+  portalPublications PortalPublication[]
   id                 String    @id @default(uuid())
   wikiSpaceId        String
   parentPageId       String?
   slug               String
+  /// Stable URL identity. WikiPage.slug stays the publishing slug.
+  routeCode          String    @unique
   title              String
   contentMarkdown    String    @default("")
   /// NG-605-P1: plain-text excerpt (max 800) for Postgres FTS expression index
@@ -2025,6 +2052,8 @@ model WikiPageEditHandoffRequest {
 model Whiteboard {
   id               String    @id @default(uuid())
   workspaceId      String
+  /// Stable URL identity. Display slug follows the current title.
+  routeCode        String    @unique
   title            String
   description      String?
   documentJson     Json
@@ -2247,6 +2276,7 @@ model CatalogueEntity {
   relationsTo    CatalogueRelationship[] @relation("CatalogueRelTarget")
   workspaces     CatalogueWorkspace[]
   editors        CatalogueEditor[]
+  organisationLinks OrganizationCatalogueLink[]
 
   @@unique([type, nameNormalized])
   @@index([type, archivedAt])
@@ -2324,4 +2354,601 @@ model ProductVersion {
   @@unique([productEntityId, nameNormalized])
   @@index([productEntityId, status])
   @@index([archivedAt])
+}
+
+enum PortalType {
+  DOCUMENTATION
+  SERVICE_DESK
+}
+
+enum PortalMode {
+  RESTRICTED
+  PUBLIC
+  CUSTOMER
+}
+
+enum HelpCentrePortalAccess {
+  PUBLIC
+  OPEN
+  RESTRICTED
+}
+
+model PortalPolicy {
+  id                String   @id @default("INSTANCE")
+  enabled           Boolean  @default(false)
+  ingressMode       String   @default("EXTERNAL")
+  dnsTarget         String?
+  permittedSuffixes String[] @default([])
+  reservedHosts     String[] @default([])
+  /// Exact FQDNs managers may attach (Q796.11). Empty = no selectable custom hosts until admin adds some.
+  approvedHostnames String[] @default([])
+  maxPortals        Int      @default(10)
+  maxDomains        Int      @default(10)
+  proofTtlSeconds   Int      @default(86400)
+  revision          Int      @default(1)
+  /// Installation Help Centre branding, modules and directory defaults.
+  helpCentre        Json     @default("{}")
+}
+
+/// Former portal public keys reserved for safe reading redirects (Q796.4).
+model PortalKeyReservation {
+  id          String   @id @default(uuid())
+  publicKey   String   @unique
+  portalId    String?
+  workspaceId String?
+  reservedAt  DateTime @default(now())
+  expiresAt   DateTime?
+}
+
+/// Directory-scoped current and former portal slugs (G2).
+model PortalSlugReservation {
+  id             String      @id @default(uuid())
+  directory      PortalType
+  normalizedSlug String
+  portalId       String?
+  workspaceId    String?
+  reservedAt     DateTime    @default(now())
+  expiresAt      DateTime?
+  portal         WorkspacePortal? @relation(fields: [portalId], references: [id], onDelete: SetNull)
+  workspace      Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@unique([directory, normalizedSlug])
+  @@index([portalId])
+}
+
+model PortalAuthReturnState {
+  hash String @id
+  portalId String
+  host String
+  emailHash String
+  destination String
+  expiresAt DateTime
+  portal WorkspacePortal @relation(fields:[portalId],references:[id],onDelete:Cascade)
+  @@index([expiresAt])
+}
+
+model PortalAccessRequest {
+  portalId String
+  contactId String
+  status String @default("PENDING")
+  requestedAt DateTime @default(now())
+  decidedAt DateTime?
+  decidedBy String?
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@id([portalId,contactId])
+  @@index([portalId,status,requestedAt])
+}
+
+model WorkspacePortal {
+  documentationDescription String @default("")
+  supportDescription String @default("")
+  requestGroups PortalRequestGroup[]
+  requireCustomerApproval Boolean @default(false)
+  portalAccess HelpCentrePortalAccess @default(OPEN)
+  accessRequests PortalAccessRequest[]
+  returnStates PortalAuthReturnState[]
+  slugReservations PortalSlugReservation[]
+  publicKey String? @unique
+  organizationLinks OrganizationPortal[]
+  requestTypes PortalRequestType[]
+  slaPolicies PortalSlaPolicy[]
+  slaRules PortalSlaRule[]
+  publications PortalPublication[]
+  grants PortalGrant[]
+  id             String        @id @default(uuid())
+  workspaceId    String        @unique
+  workspace      Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  type           PortalType
+  name           String
+  slug           String
+  mode           PortalMode
+  desiredEnabled Boolean       @default(false)
+  branding       Json          @default("{}")
+  revision       Int           @default(1)
+  publishedEpoch Int           @default(0)
+  archivedAt     DateTime?
+  domains        PortalDomain[]
+
+  @@unique([type, slug])
+}
+
+model PortalDomain {
+  checks              PortalCheck[]
+  challengeExpiresAt  DateTime?
+  lastRetryAt         DateTime?
+  id                  String           @id @default(uuid())
+  portalId            String?
+  portal              WorkspacePortal? @relation(fields: [portalId], references: [id], onDelete: SetNull)
+  hostnameAscii       String           @unique
+  primary             Boolean          @default(false)
+  state               String           @default("PENDING")
+  challengeHash       String?
+  challengeGeneration Int              @default(1)
+  proofValidUntil     DateTime?
+  routingState        String           @default("PENDING")
+  tlsState            String           @default("PENDING")
+  checkedAt           DateTime?
+  revision            Int              @default(1)
+  detachedAt          DateTime?
+
+  @@index([portalId])
+}
+
+model PortalCheck {
+  id           String       @id @default(uuid())
+  domainId     String
+  domain       PortalDomain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  generation   Int
+  kind         String
+  dueAt        DateTime     @default(now())
+  leaseUntil   DateTime?
+  leaseToken   String?
+  attempts     Int          @default(0)
+  lastError    String?
+
+  @@unique([domainId, generation, kind])
+  @@index([dueAt, leaseUntil])
+}
+
+model PortalContact {
+  accessRequests PortalAccessRequest[]
+  memberships OrganizationMember[]
+  requests ServiceRequest[]
+  id String @id @default(uuid())
+  email String @unique
+  verifiedAt DateTime?
+  disabledAt DateTime?
+  linkedUserId String? @unique
+  revision Int @default(1)
+  linkedUser User? @relation(fields: [linkedUserId], references: [id], onDelete: Restrict)
+  grants PortalGrant[]
+  helpCentreSessions HelpCentreCustomerSession[]
+  helpCentreChallenge HelpCentreCustomerChallenge?
+}
+
+model PortalGrant {
+  chartView String @default("COUNTS")
+  emailNotifications Boolean @default(false)
+  id String @id @default(uuid())
+  portalId String
+  contactId String
+  kind String
+  version Int @default(1)
+  revokedAt DateTime?
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  challenge PortalChallenge?
+  sessions PortalSession[]
+  @@unique([portalId, contactId, kind])
+}
+
+model PortalChallenge {
+  id String @id @default(uuid())
+  grantId String @unique
+  grantVersion Int
+  hash String @unique
+  host String
+  expiresAt DateTime
+  usedAt DateTime?
+  mailCipher String?
+  sendAfter DateTime @default(now())
+  attempts Int @default(0)
+  grant PortalGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  @@index([sendAfter])
+}
+
+model PortalSession {
+  hash String @id
+  grantId String
+  host String
+  grantVersion Int
+  expiresAt DateTime
+  idleUntil DateTime
+  revokedAt DateTime?
+  grant PortalGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  @@index([grantId, expiresAt])
+}
+
+model HelpCentreCustomerSession {
+  hash String @id
+  contactId String
+  host String
+  expiresAt DateTime
+  idleUntil DateTime
+  revokedAt DateTime?
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  @@index([contactId, expiresAt])
+}
+
+model HelpCentreCustomerChallenge {
+  id String @id @default(uuid())
+  contactId String @unique
+  hash String @unique
+  host String
+  expiresAt DateTime
+  usedAt DateTime?
+  mailCipher String?
+  sendAfter DateTime @default(now())
+  attempts Int @default(0)
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  @@index([sendAfter])
+}
+
+model HelpCentreAuthReturnState {
+  hash String @id
+  host String
+  emailHash String
+  destination String
+  browserHash String @default("")
+  expiresAt DateTime
+  @@index([expiresAt])
+}
+
+model HelpCentreStaffExchange {
+  hash String @id
+  userId String
+  contactId String
+  host String
+  expiresAt DateTime
+  usedAt DateTime?
+  @@index([expiresAt])
+}
+
+model PortalPublication {
+  paths PortalPublicationPath[]
+  id String @id @default(uuid())
+  portalId String
+  pageId String
+  slug String
+  currentGeneration Int?
+  publishedAt DateTime?
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  page WikiPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  releases PortalRelease[]
+  @@unique([portalId, pageId])
+  @@unique([portalId, slug])
+}
+
+model PortalPublicationPath {
+  portalId String
+  slug String
+  publicationId String
+  publication PortalPublication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+  @@id([portalId, slug])
+  @@index([publicationId])
+}
+
+model PortalRelease {
+  siblingOrder Int @default(0)
+  rollbackGeneration Int?
+  id String @id @default(uuid())
+  publicationId String
+  generation Int
+  versionNumber Int
+  title String
+  safeText String @db.Text
+  approvedAssetCount Int
+  parentId String?
+  releasedBy String
+  releasedAt DateTime @default(now())
+  indexable Boolean @default(false)
+  publication PortalPublication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+  assets PortalReleaseAsset[]
+  @@unique([publicationId, generation])
+}
+
+model PortalReleaseAsset {
+  id String @id @default(uuid())
+  releaseId String
+  linkId String
+  checksum String
+  name String
+  release PortalRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+  link StoredFileLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  @@unique([releaseId, linkId])
+}
+
+model CustomerOrganization {
+  catalogueKey String? @unique
+  workspaces WorkspaceOrganisation[]
+  logoPng Bytes?
+  id String @id @default(uuid())
+  workspaceId String?
+  name String
+  normalizedName String
+  description String @default("")
+  ownerUserId String?
+  disabledAt DateTime?
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  owner User? @relation("CustomerOrganizationOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  portals OrganizationPortal[]
+  members OrganizationMember[]
+  catalogueLinks OrganizationCatalogueLink[]
+  @@unique([workspaceId, normalizedName])
+  @@index([ownerUserId])
+}
+
+model OrganizationCatalogueLink {
+  organizationId String
+  entityId String
+  createdAt DateTime @default(now())
+  organization CustomerOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  entity CatalogueEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  @@id([organizationId, entityId])
+  @@index([entityId])
+}
+
+model WorkspaceOrganisation {
+  workspaceId String
+  organizationId String
+  workspace Workspace @relation(fields:[workspaceId],references:[id],onDelete:Cascade)
+  organization CustomerOrganization @relation(fields:[organizationId],references:[id],onDelete:Cascade)
+  @@id([workspaceId,organizationId])
+  @@index([organizationId])
+}
+
+model OrganizationPortal {
+  id String @id @default(uuid())
+  portalId String
+  organizationId String
+  brandName String
+  sharingDefault String @default("OWN")
+  enabled Boolean @default(true)
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  organization CustomerOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requests ServiceRequest[]
+  @@unique([portalId, organizationId])
+}
+
+model OrganizationMember {
+  organizationId String
+  contactId String
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  organization CustomerOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contact PortalContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  @@id([organizationId, contactId])
+  @@index([contactId, revokedAt])
+}
+
+model PortalRequestGroup {
+  id String @id @default(uuid())
+  portalId String
+  name String
+  description String @default("")
+  icon String
+  portal WorkspacePortal @relation(fields:[portalId], references:[id], onDelete:Cascade)
+  links PortalRequestMembership[]
+  @@unique([portalId,name])
+}
+
+model PortalRequestMembership {
+  typeId String
+  groupId String
+  requestType PortalRequestType @relation(fields:[typeId],references:[id],onDelete:Cascade)
+  group PortalRequestGroup @relation(fields:[groupId],references:[id],onDelete:Cascade)
+  @@id([typeId,groupId])
+  @@index([groupId])
+}
+
+model PortalRequestRevision {
+  typeId String
+  revision Int
+  config Json
+  createdAt DateTime @default(now())
+  requestType PortalRequestType @relation(fields:[typeId],references:[id],onDelete:Cascade)
+  @@id([typeId,revision])
+}
+
+model PortalRequestType {
+  groups PortalRequestMembership[]
+  revisions PortalRequestRevision[]
+  icon String @default("LifeBuoy")
+  color String @default("#111827")
+  description String @default("")
+  activityTypeId String?
+  fields Json @default("[]")
+  creatorId String?
+  defaultAgentId String?
+  displayOrder Int @default(0)
+  customerTransitionIds String[] @default([])
+  id String @id @default(uuid())
+  portalId String
+  formId String?
+  approvedConfigVersion Int
+  revision Int @default(1)
+  slug String
+  displayName String
+  category String
+  statusMap Json
+  enabled Boolean @default(true)
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  form ActivityForm? @relation(fields: [formId], references: [id], onDelete: Restrict)
+  requests ServiceRequest[]
+  originalRequests ServiceRequest[] @relation("ServiceRequestOriginalType")
+  @@unique([portalId, slug])
+}
+
+model ServiceRequest {
+  sourceRevision Int?
+  submissionKey String? @unique
+  deliveries PortalDelivery[]
+  publicRef String @id @default(uuid())
+  activityId String @unique
+  organizationPortalId String?
+  requesterContactId String
+  requestTypeId String
+  originalRequestTypeId String?
+  originalSourceRevision Int?
+  sourceConfigVersion Int
+  requestHash String
+  visibility String
+  publicSummary String
+  offeringName String?
+  offeringSelection Json?
+  publicAnswers Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  audience OrganizationPortal? @relation(fields: [organizationPortalId], references: [id], onDelete: Restrict)
+  requester PortalContact @relation(fields: [requesterContactId], references: [id], onDelete: Restrict)
+  requestType PortalRequestType @relation(fields: [requestTypeId], references: [id], onDelete: Restrict)
+  originalRequestType PortalRequestType? @relation("ServiceRequestOriginalType", fields: [originalRequestTypeId], references: [id], onDelete: SetNull)
+  messages PortalMessage[]
+  clocks PortalSlaCycle[]
+  reclassifications ServiceRequestReclassification[]
+  @@index([organizationPortalId, visibility, updatedAt, publicRef])
+  @@index([organizationPortalId, requesterContactId, updatedAt, publicRef])
+  @@index([originalRequestTypeId])
+}
+
+model ServiceRequestReclassification {
+  id String @id @default(uuid())
+  requestRef String
+  operationId String
+  actorId String
+  fromRequestTypeId String
+  toRequestTypeId String
+  fromActivityTypeId String?
+  toActivityTypeId String?
+  fromStatusId String?
+  toStatusId String?
+  outcome String
+  payload Json?
+  createdAt DateTime @default(now())
+  request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
+  @@unique([requestRef, operationId])
+  @@index([operationId])
+}
+
+model PortalSlaRule {
+  id String @id @default(uuid())
+  portalId String
+  order Int
+  name String
+  enabled Boolean @default(true)
+  requestTypeIds Json @default("[]")
+  priorityKeys Json @default("[]")
+  organizationPortalIds Json @default("[]")
+  responseMinutes Int?
+  resolutionMinutes Int?
+  business Boolean @default(false)
+  revision Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  @@index([portalId, order])
+}
+
+model PortalMessage {
+  id String @id @default(uuid())
+  requestRef String
+  audience String
+  authorKind String
+  authorId String
+  body String @db.Text
+  clientKey String
+  createdAt DateTime @default(now())
+  request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
+  @@unique([requestRef,authorKind,authorId,clientKey])
+  @@index([requestRef,audience,createdAt])
+}
+
+model PortalSlaPolicy {
+  history PortalSlaRevision[]
+  id String @id @default(uuid())
+  portalId String
+  fieldId String
+  goal String
+  minutes Int
+  business Boolean
+  targets Json
+  active Boolean @default(true)
+  revision Int @default(1)
+  field FieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Restrict)
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  cycles PortalSlaCycle[]
+  @@unique([portalId,fieldId])
+}
+
+model PortalSlaCycle {
+  nextWakeAt DateTime?
+  @@index([nextWakeAt])
+  id String @id @default(uuid())
+  requestRef String
+  policyId String
+  number Int @default(1)
+  goal String
+  snapshot Json
+  startedAt DateTime
+  remainingSeconds Int
+  runningFrom DateTime?
+  dueAt DateTime?
+  endedAt DateTime?
+  breachedAt DateTime?
+  state String
+  request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
+  policy PortalSlaPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  notices PortalSlaNotice[]
+  @@unique([requestRef,policyId,number])
+  @@index([state,dueAt])
+}
+
+model PortalSlaNotice {
+  id String @id @default(uuid())
+  cycleId String
+  recipientId String
+  kind String
+  createdAt DateTime @default(now())
+  deliveredAt DateTime?
+  cycle PortalSlaCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  @@unique([cycleId,recipientId,kind])
+}
+
+model PortalDelivery {
+  id String @id @default(uuid())
+  requestRef String
+  event String
+  recipientKind String
+  recipientId String
+  dueAt DateTime @default(now())
+  state String @default("PENDING")
+  attempts Int @default(0)
+  providerId String?
+  request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
+  @@unique([requestRef,event,recipientKind,recipientId])
+  @@index([state,dueAt])
+}
+
+model PortalSlaRevision {
+  id String @id @default(uuid())
+  policyId String
+  version Int
+  settings Json
+  actorId String
+  createdAt DateTime @default(now())
+  policy PortalSlaPolicy @relation(fields:[policyId],references:[id],onDelete:Cascade)
+  @@unique([policyId,version])
 }

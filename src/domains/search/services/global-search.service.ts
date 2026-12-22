@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { runActivitySearchQuery } from './run-activity-search-query.service.js';
@@ -9,6 +10,7 @@ export const GLOBAL_SEARCH_WIKI_LIMIT = 5;
 
 export type GlobalSearchActivityHit = {
   id: string;
+  canonicalPath: string;
   key: string;
   summary: string;
   snippet: string | null;
@@ -102,6 +104,7 @@ export async function runGlobalSearch(params: {
 
   const activities: GlobalSearchActivityHit[] = items.map((a) => ({
     id: a.id,
+    canonicalPath: activityDetailPath(a.workspace.slug, a.key),
     key: a.key,
     summary: a.summary,
     snippet: excerptById.get(a.id) ?? null,

@@ -1,3 +1,4 @@
+import { whiteboardPath } from '../../../platform/routing/canonical-path.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { countDocumentElements } from '../../whiteboards/services/whiteboard-document.schema.js';
@@ -10,6 +11,7 @@ import {
 
 export type WhiteboardSearchFeedItem = {
   id: string;
+  canonicalPath: string;
   title: string;
   description: string | null;
   elementCount: number;
@@ -79,6 +81,7 @@ export async function runWhiteboardSearchQuery(args: {
       take: args.pageSize + 1,
       select: {
         id: true,
+        routeCode: true,
         title: true,
         description: true,
         documentJson: true,
@@ -105,6 +108,7 @@ export async function runWhiteboardSearchQuery(args: {
     nextCursor,
     items: page.map((row) => ({
       id: row.id,
+      canonicalPath: whiteboardPath(row.workspace.slug, row.title, row.routeCode),
       title: row.title,
       description: row.description,
       elementCount: countDocumentElements(row.documentJson),

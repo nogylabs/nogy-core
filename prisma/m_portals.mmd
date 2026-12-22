@@ -1,0 +1,401 @@
+erDiagram
+  WORKSPACE ||--o| WORKSPACE_PORTAL : hosts
+  WORKSPACE_PORTAL ||--o{ PORTAL_SLUG_RESERVATION : reserves
+  WORKSPACE_PORTAL |o--o{ PORTAL_DOMAIN : reserves
+  PORTAL_POLICY {
+    string id
+    boolean enabled
+    string ingressMode
+    string dnsTarget
+    stringArray permittedSuffixes
+    stringArray reservedHosts
+    stringArray approvedHostnames
+    int maxPortals
+    int maxDomains
+    int proofTtlSeconds
+    int revision
+    json helpCentre
+  }
+  PORTAL_KEY_RESERVATION {
+    string id
+    string publicKey
+    string portalId
+    string workspaceId
+    datetime reservedAt
+    datetime expiresAt
+  }
+  PORTAL_SLUG_RESERVATION {
+    string id
+    string directory
+    string normalizedSlug
+    string portalId
+    string workspaceId
+    datetime reservedAt
+    datetime expiresAt
+  }
+  PORTAL_ACCESS_REQUEST {
+    string portalId PK
+    string contactId PK
+    string status
+    datetime requestedAt
+    datetime decidedAt
+    string decidedBy
+  }
+  WORKSPACE_PORTAL ||--o{ PORTAL_ACCESS_REQUEST : reviews
+  PORTAL_CONTACT ||--o{ PORTAL_ACCESS_REQUEST : requests
+  WORKSPACE_PORTAL {
+    string documentationDescription
+    string supportDescription
+    boolean requireCustomerApproval
+    string portalAccess
+    string publicKey "optional unique shortcut"
+    string id
+    string workspaceId "unique"
+    string type
+    string name
+    string slug "unique per directory"
+    string mode
+    boolean desiredEnabled
+    json branding
+    int revision
+    int publishedEpoch
+    datetime archivedAt
+  }
+  PORTAL_DOMAIN {
+    datetime challengeExpiresAt
+    datetime lastRetryAt
+    string id
+    string portalId
+    string hostnameAscii
+    boolean primary
+    string state
+    string challengeHash
+    int challengeGeneration
+    datetime proofValidUntil
+    string routingState
+    string tlsState
+    datetime checkedAt
+    int revision
+    datetime detachedAt
+  }
+
+  PORTAL_DOMAIN ||--o{ PORTAL_CHECK : schedules
+  PORTAL_CHECK {
+    string id
+    string domainId
+    int generation
+    string kind
+    datetime dueAt
+    datetime leaseUntil
+    string leaseToken
+    int attempts
+    string lastError
+  }
+
+  %% Local portal identity, publications, service requests and service levels
+  USER |o--o| PORTAL_CONTACT : linkedUser
+  WORKSPACE_PORTAL ||--o{ PORTAL_GRANT : portal
+  PORTAL_CONTACT ||--o{ PORTAL_GRANT : contact
+  PORTAL_GRANT ||--o{ PORTAL_CHALLENGE : grant
+  PORTAL_GRANT ||--o{ PORTAL_SESSION : grant
+  PORTAL_CONTACT ||--o{ HELP_CENTRE_CUSTOMER_SESSION : contact
+  PORTAL_CONTACT ||--o| HELP_CENTRE_CUSTOMER_CHALLENGE : contact
+  WORKSPACE_PORTAL ||--o{ PORTAL_PUBLICATION : portal
+  WIKI_PAGE ||--o{ PORTAL_PUBLICATION : page
+  PORTAL_PUBLICATION ||--o{ PORTAL_PUBLICATION_PATH : reserves
+  PORTAL_PUBLICATION_PATH {
+    string portalId
+    string slug
+    string publicationId
+  }
+  PORTAL_PUBLICATION ||--o{ PORTAL_RELEASE : publication
+  PORTAL_RELEASE ||--o{ PORTAL_RELEASE_ASSET : release
+  STORED_FILE_LINK ||--o{ PORTAL_RELEASE_ASSET : link
+  WORKSPACE ||--o{ CUSTOMER_ORGANIZATION : workspace
+  USER ||--o{ CUSTOMER_ORGANIZATION : owns
+  WORKSPACE_PORTAL ||--o{ ORGANIZATION_PORTAL : portal
+  CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_PORTAL : organization
+  CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_MEMBER : organization
+  PORTAL_CONTACT ||--o{ ORGANIZATION_MEMBER : contact
+  WORKSPACE_PORTAL ||--o{ PORTAL_REQUEST_TYPE : portal
+  ACTIVITY_FORM |o--o{ PORTAL_REQUEST_TYPE : legacy
+  WORKSPACE_PORTAL ||--o{ PORTAL_REQUEST_GROUP : owns
+  PORTAL_REQUEST_GROUP ||--o{ PORTAL_REQUEST_MEMBERSHIP : contains
+  PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_MEMBERSHIP : belongs
+  PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_REVISION : versions
+  ACTIVITY ||--o{ SERVICE_REQUEST : activity
+  ORGANIZATION_PORTAL |o--o{ SERVICE_REQUEST : audience
+  PORTAL_CONTACT ||--o{ SERVICE_REQUEST : requester
+  PORTAL_REQUEST_TYPE ||--o{ SERVICE_REQUEST : requestType
+  SERVICE_REQUEST ||--o{ PORTAL_MESSAGE : request
+  FIELD_DEFINITION ||--o{ PORTAL_SLA_POLICY : field
+  WORKSPACE_PORTAL ||--o{ PORTAL_SLA_POLICY : portal
+  SERVICE_REQUEST ||--o{ PORTAL_SLA_CYCLE : request
+  PORTAL_SLA_POLICY ||--o{ PORTAL_SLA_CYCLE : policy
+  PORTAL_SLA_CYCLE ||--o{ PORTAL_SLA_NOTICE : cycle
+  SERVICE_REQUEST ||--o{ PORTAL_DELIVERY : request
+  PORTAL_CONTACT {
+    string id
+    string email
+    datetime verifiedAt
+    datetime disabledAt
+    string linkedUserId
+    int revision
+  }
+  PORTAL_GRANT {
+    string chartView
+    boolean emailNotifications
+    string id
+    string portalId
+    string contactId
+    string kind
+    int version
+    datetime revokedAt
+  }
+  PORTAL_CHALLENGE {
+    string id
+    string grantId
+    int grantVersion
+    string hash
+    string host
+    datetime expiresAt
+    datetime usedAt
+    string mailCipher
+    datetime sendAfter
+    int attempts
+  }
+  PORTAL_SESSION {
+    string hash
+    string grantId
+    string host
+    int grantVersion
+    datetime expiresAt
+    datetime idleUntil
+    datetime revokedAt
+  }
+  HELP_CENTRE_CUSTOMER_SESSION {
+    string hash
+    string contactId
+    string host
+    datetime expiresAt
+    datetime idleUntil
+    datetime revokedAt
+  }
+  HELP_CENTRE_CUSTOMER_CHALLENGE {
+    string id
+    string contactId
+    string hash
+    string host
+    datetime expiresAt
+    datetime usedAt
+    string mailCipher
+    datetime sendAfter
+    int attempts
+  }
+  HELP_CENTRE_AUTH_RETURN_STATE {
+    string hash
+    string host
+    string emailHash
+    string destination
+    string browserHash
+    datetime expiresAt
+  }
+  HELP_CENTRE_STAFF_EXCHANGE {
+    string hash
+    string userId
+    string contactId
+    string host
+    datetime expiresAt
+    datetime usedAt
+  }
+  PORTAL_PUBLICATION {
+    string id
+    string portalId
+    string pageId
+    string slug
+    int currentGeneration
+    datetime publishedAt
+  }
+  WORKSPACE_PORTAL ||--o{ PORTAL_AUTH_RETURN_STATE : restores
+  PORTAL_AUTH_RETURN_STATE {
+    string hash PK
+    string portalId FK
+    string host
+    string emailHash
+    string destination
+    datetime expiresAt
+  }
+  PORTAL_RELEASE {
+    int siblingOrder
+    int rollbackGeneration "nullable"
+    string id
+    string publicationId
+    int generation
+    int versionNumber
+    string title
+    string safeText
+    int approvedAssetCount
+    string parentId
+    string releasedBy
+    datetime releasedAt
+    boolean indexable
+  }
+  PORTAL_RELEASE_ASSET {
+    string id
+    string releaseId
+    string linkId
+    string checksum
+    string name
+  }
+  CUSTOMER_ORGANIZATION {
+    string catalogueKey "unique catalogue identity"
+    string id
+    string workspaceId
+    string name
+    string normalizedName
+    string description
+    string ownerUserId "optional"
+    datetime disabledAt
+  }
+  ORGANIZATION_PORTAL {
+    string id
+    string portalId
+    string organizationId
+    string brandName
+    string sharingDefault
+    boolean enabled
+  }
+  ORGANIZATION_MEMBER {
+    string organizationId
+    string contactId
+    datetime revokedAt
+    datetime createdAt
+  }
+  ORGANIZATION_CATALOGUE_LINK {
+    string organizationId
+    string entityId
+    datetime createdAt
+  }
+  CUSTOMER_ORGANIZATION ||--o{ ORGANIZATION_CATALOGUE_LINK : links
+  CATALOGUE_ENTITY ||--o{ ORGANIZATION_CATALOGUE_LINK : linked
+  PORTAL_REQUEST_GROUP {
+    string id
+    string portalId
+    string name
+    string icon
+    string description
+  }
+  PORTAL_REQUEST_MEMBERSHIP {
+    string groupId
+    string typeId
+  }
+  PORTAL_REQUEST_REVISION {
+    string typeId
+    int revision
+    json config
+    datetime createdAt
+  }
+  PORTAL_REQUEST_TYPE {
+    string activityTypeId
+    string icon
+    string color
+    string description
+    json fields
+    string creatorId
+    string defaultAgentId
+    int displayOrder
+    stringArray customerTransitionIds
+    string id
+    string portalId
+    string formId
+    int approvedConfigVersion
+    int revision
+    string slug
+    string displayName
+    string category
+    json statusMap
+    boolean enabled
+  }
+  SERVICE_REQUEST {
+    int sourceRevision
+    string submissionKey
+    string publicRef
+    string activityId
+    string organizationPortalId "optional for personal requests"
+    string requesterContactId
+    string requestTypeId
+    int sourceConfigVersion
+    string requestHash
+    string visibility
+    string publicSummary
+    string offeringName "historical"
+    json offeringSelection "historical"
+    json publicAnswers
+    datetime createdAt
+    datetime updatedAt
+  }
+  PORTAL_MESSAGE {
+    string id
+    string requestRef
+    string audience
+    string authorKind
+    string authorId
+    string body
+    string clientKey
+    datetime createdAt
+  }
+  PORTAL_SLA_POLICY {
+    string id
+    string portalId
+    string fieldId
+    string goal
+    int minutes
+    boolean business
+    json targets
+    boolean active
+    int revision
+  }
+  PORTAL_SLA_CYCLE {
+    string id
+    string requestRef
+    string policyId
+    int number
+    string goal
+    json snapshot
+    datetime startedAt
+    int remainingSeconds
+    datetime runningFrom
+    datetime dueAt
+    datetime endedAt
+    datetime breachedAt
+    string state
+  }
+  PORTAL_SLA_NOTICE {
+    string id
+    string cycleId
+    string recipientId
+    string kind
+    datetime createdAt
+    datetime deliveredAt
+  }
+  PORTAL_DELIVERY {
+    string id
+    string requestRef
+    string event
+    string recipientKind
+    string recipientId
+    datetime dueAt
+    string state
+    int attempts
+    string providerId
+  }
+
+  PORTAL_SLA_POLICY ||--o{ PORTAL_SLA_REVISION : versions
+  SERVICE_REQUEST ||--o{ PORTAL_DELIVERY : notifies
+
+  WORKSPACE_ORGANISATION {
+    string workspaceId FK
+    string organizationId FK
+  }
+  WORKSPACE ||--o{ WORKSPACE_ORGANISATION : scopes
+  CUSTOMER_ORGANIZATION ||--o{ WORKSPACE_ORGANISATION : selected

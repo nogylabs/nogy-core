@@ -1,3 +1,4 @@
+import { workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
@@ -65,7 +66,7 @@ router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res)
       where: { activityTypeSchemeId: id },
     });
 
-    res.json({ total, workspaces });
+    res.json({ total, workspaces: workspaces.map((w) => ({ ...w, canonicalPath: workspaceScreenPath(w.slug) })) });
   } catch (error) {
     console.error('Get activity type scheme usage error:', error);
     res.status(500).json({ success: false, message: 'Internal server error' });

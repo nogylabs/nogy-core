@@ -1,5 +1,7 @@
+import { queueConfiguration } from '../shared/queue-configuration.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
+import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
 import { authenticateToken, requireWorkspaceAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { assertWorkspaceReadable } from '../../../platform/authz/workspace-authz.service.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
@@ -77,6 +79,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           archived: false,
         },
         include: {
+          workspace: { select: { slug: true } },
           columns: {
             orderBy: { orderIndex: 'asc' },
             include: columnIncludeMappings,
@@ -109,7 +112,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
     const board = await prisma.board.findUnique({
       where: { id },
       include: {
-        workspace: { select: { lifecycleStatus: true } },
+        workspace: { select: { slug: true, lifecycleStatus: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,
@@ -132,8 +135,10 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
       throw err;
     }
 
+    if (board.type==='QUEUE') await queueConfiguration(board.workspaceId,board.configuration,req.user.userId);
     res.json(boardToApiJson(board as BoardWithColumnsForApi));
   } catch (error: any) {
+    if (error instanceof BoardDataSourceError) return res.status(error.statusCode).json({error:error.message});
     console.error('Get board error:', error);
     res.status(500).json({ error: 'Failed to fetch board' });
   }
@@ -162,12 +167,16 @@ router.post(
         return res.status(404).json({ error: 'Board not found' });
       }
 
+      if (source.type==='QUEUE') await queueConfiguration(source.workspaceId,source.configuration,req.user.userId);
       const newName = `${source.name} (copy)`;
 
       const ownerUserId = req.user?.userId ?? null;
 
+      const routed = await allocateRoutedIdentity(prisma.board);
       const board = await prisma.board.create({
         data: {
+          id: routed.id,
+          routeCode: routed.routeCode,
           name: newName,
           type: source.type,
           workspaceId: source.workspaceId,
@@ -197,6 +206,7 @@ router.post(
       const boardWithColumns = await prisma.board.findUnique({
         where: { id: board.id },
         include: {
+          workspace: { select: { slug: true } },
           columns: {
             orderBy: { orderIndex: 'asc' },
             include: columnIncludeMappings,
@@ -206,6 +216,7 @@ router.post(
 
       res.status(201).json(boardToApiJson(boardWithColumns as BoardWithColumnsForApi));
     } catch (error: any) {
+      if (error instanceof BoardDataSourceError) return res.status(error.statusCode).json({error:error.message});
       console.error('Clone board error:', error);
       res.status(500).json({ error: 'Failed to clone board' });
     }
@@ -243,11 +254,14 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
     }
 
     const ownerUserId = req.user?.userId;
-    const baseConfig =
+    const baseConfig = type==='QUEUE' ? await queueConfiguration(workspaceId,{...req.body.configuration,dataSource},req.user.userId) :
       type === 'KANBAN' ? defaultKanbanConfigurationForNewBoard(false, dataSource) : mergeConfigurationWithDataSource({}, dataSource);
 
+    const routed = await allocateRoutedIdentity(prisma.board);
     const board = await prisma.board.create({
       data: {
+        id: routed.id,
+        routeCode: routed.routeCode,
         name,
         type,
         workspaceId,
@@ -267,6 +281,7 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
     const boardWithColumns = await prisma.board.findUnique({
       where: { id: board.id },
       include: {
+        workspace: { select: { slug: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,
@@ -300,6 +315,11 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
 
     const updateData: { name?: string; configuration?: ReturnType<typeof mergeKanbanBoardConfiguration> } = {};
     if (name) updateData.name = name;
+    if (board.type==='QUEUE') {
+      const queue=await queueConfiguration(board.workspaceId,{...(board.configuration as object),...configuration},(req as any).user.userId);
+      await prisma.board.update({where:{id},data:{...(name ? {name}:{}),configuration:queue}});
+      return res.json({...board,name:name || board.name,configuration:queue,columns:[]});
+    }
     if (configuration !== undefined && typeof configuration === 'object' && configuration !== null) {
       const patch = configuration as Partial<KanbanBoardConfiguration>;
       if (patch.dataSource !== undefined) {
@@ -322,6 +342,7 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
     const withColumns = await prisma.board.findUnique({
       where: { id },
       include: {
+        workspace: { select: { slug: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,

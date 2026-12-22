@@ -1,3 +1,4 @@
+import { wikiPagePath } from '../../../platform/routing/canonical-path.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { FTS_TEXT_CONFIG } from '../shared/search-fts-config.js';
@@ -12,6 +13,7 @@ import {
 
 export type WikiSearchFeedItem = {
   pageId: string;
+  canonicalPath: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -21,6 +23,7 @@ export type WikiSearchFeedItem = {
 
 type WikiFeedRow = {
   id: string;
+  routeCode: string;
   title: string;
   createdAt: Date;
   updatedAt: Date;
@@ -108,7 +111,7 @@ export async function runWikiSearchQuery(args: {
       WHERE ${countWhere}
     `,
     prisma.$queryRaw<WikiFeedRow[]>`
-      SELECT wp."id", wp."title", wp."createdAt", wp."updatedAt", wp."searchExcerptPlain",
+      SELECT wp."id", wp."title", wp."routeCode", wp."createdAt", wp."updatedAt", wp."searchExcerptPlain",
              ws."workspaceId", w."name" AS "workspaceName", w."slug" AS "workspaceSlug"
       FROM "WikiPage" wp
       INNER JOIN "WikiSpace" ws ON ws."id" = wp."wikiSpaceId"
@@ -136,6 +139,7 @@ export async function runWikiSearchQuery(args: {
     nextCursor,
     items: page.map((row) => ({
       pageId: row.id,
+      canonicalPath: wikiPagePath(row.workspaceSlug, row.title, row.routeCode),
       title: row.title,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),

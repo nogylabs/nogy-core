@@ -1,3 +1,4 @@
+import { passwordError } from '../core/password-policy.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { signSessionToken } from '../../../platform/auth/jwt-secret.js';
@@ -100,6 +101,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
+    if(userWithDirs.globalRole==='CUSTOMER')return res.status(403).json({success:false,customer:true,redirect:'/help/support/sign-in',message:'Continue in Support to sign in.'});
     const authGate = assertUserMayAuthenticate(userWithDirs.lifecycleStatus);
     if (!authGate.ok) {
       return res.status(401).json({ success: false, message: authGate.message });
@@ -616,21 +618,8 @@ router.post('/me/change-password', authenticateToken, async (req: any, res) => {
       return res.status(400).json({ success: false, message: 'Passwords do not match' });
     }
 
-    if (newPassword.length < 8) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long' });
-    }
-    if (!/[a-z]/.test(newPassword)) {
-      return res.status(400).json({ success: false, message: 'Password must contain at least one lowercase letter' });
-    }
-    if (!/[A-Z]/.test(newPassword)) {
-      return res.status(400).json({ success: false, message: 'Password must contain at least one uppercase letter' });
-    }
-    if (!/[0-9]/.test(newPassword)) {
-      return res.status(400).json({ success: false, message: 'Password must contain at least one number' });
-    }
-    if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(newPassword)) {
-      return res.status(400).json({ success: false, message: 'Password must contain at least one special character' });
-    }
+    const issue = passwordError(newPassword);
+    if (issue) return res.status(400).json({ success: false, message: issue });
 
     const { default: bcrypt } = await import('bcrypt');
 

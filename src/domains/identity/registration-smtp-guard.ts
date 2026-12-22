@@ -12,6 +12,6 @@ export const SELF_REG_REQUIRES_SMTP_MESSAGE =
 export async function disableSelfRegistration(): Promise<void> {
   await prisma.instanceSettings.update({
     where: { id: 'INSTANCE' },
-    data: { selfRegistrationEnabled: false },
+    data: { userSelfRegistrationEnabled: false, customerSelfRegistrationEnabled: false },
   });
 }

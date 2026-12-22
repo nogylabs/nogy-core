@@ -1,4 +1,3 @@
-import prisma from '../../../platform/persistence/prisma.js';
 import type { Prisma } from '@prisma/client';
 
 /**
@@ -6,6 +5,7 @@ import type { Prisma } from '@prisma/client';
  * Used by **NG-099** Onboarding Desk when only one flow must be copied (not an entire flow schema).
  */
 export async function clonePublishedActivityFlowWithName(
+  prisma: Prisma.TransactionClient,
   sourceFlowName: string,
   targetFlowName: string
 ): Promise<string> {
@@ -78,7 +78,7 @@ export async function clonePublishedActivityFlowWithName(
     const newToNodeId = v0NodeIdMap.get(transition.toNodeId);
     if (!newFromNodeId || !newToNodeId) {
       console.warn(`  ⚠️  NG-099 clone: v0 transition node mapping missing`);
-      continue;
+      throw new Error('Incomplete workspace template mapping');
     }
     await prisma.activityFlowTransitionVersion.create({
       data: {
@@ -124,7 +124,7 @@ export async function clonePublishedActivityFlowWithName(
     const newToNodeId = v1NodeIdMap.get(transition.toNodeId);
     if (!newFromNodeId || !newToNodeId) {
       console.warn(`  ⚠️  NG-099 clone: v1 transition node mapping missing`);
-      continue;
+      throw new Error('Incomplete workspace template mapping');
     }
     await prisma.activityFlowTransitionVersion.create({
       data: {
@@ -144,6 +144,7 @@ export async function clonePublishedActivityFlowWithName(
 }
 
 export async function cloneActivityFlows(
+  prisma: Prisma.TransactionClient,
   sourceFlowSchemaName: string,
   workspaceKey: string
 ): Promise<Map<string, string>> {
@@ -205,7 +206,8 @@ export async function cloneActivityFlows(
 
     flowMap.set(flowId, clonedFlow.id);
 
-    if (flow.versions && flow.versions.length > 0) {
+    if (!flow.versions?.length) throw new Error('Missing published template workflow');
+    {
       const sourceVersion = flow.versions[0];
       const clonedVersion = await prisma.activityFlowVersion.create({
         data: {
@@ -250,7 +252,7 @@ export async function cloneActivityFlows(
 
         if (!newFromNodeId || !newToNodeId) {
           console.warn(`  ⚠️  Node mapping not found for transition in v0`);
-          continue;
+          throw new Error('Incomplete workspace template mapping');
         }
 
         await prisma.activityFlowTransitionVersion.create({
@@ -298,7 +300,7 @@ export async function cloneActivityFlows(
 
         if (!newFromNodeId || !newToNodeId) {
           console.warn(`  ⚠️  Node mapping not found for transition in v1`);
-          continue;
+          throw new Error('Incomplete workspace template mapping');
         }
 
         await prisma.activityFlowTransitionVersion.create({
@@ -322,6 +324,7 @@ export async function cloneActivityFlows(
 }
 
 export async function cloneFlowSchema(
+  prisma: Prisma.TransactionClient,
   sourceSchemaName: string,
   workspaceKey: string,
   activityTypeSchemeId: string,
@@ -355,7 +358,7 @@ export async function cloneFlowSchema(
     const newFlowId = flowMap.get(assignment.flowId);
     if (!newFlowId) {
       console.warn(`  ⚠️  Flow ${assignment.flowId} not found in cloned flows map`);
-      continue;
+      throw new Error('Incomplete workspace template mapping');
     }
 
     await prisma.activityFlowAssignment.create({

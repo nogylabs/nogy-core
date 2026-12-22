@@ -12,6 +12,16 @@ type FlowSchemeDefinition = {
 
 const defaultFlowSchemes: FlowSchemeDefinition[] = [
   {
+    name: 'DEFAULT: Documentation Flow Scheme',
+    description: 'Writing and review workflows',
+    typeSchemeKey: 'DEFAULT: Documentation Type Scheme',
+    mappings: [
+      { activityTypeKey: 'DOCUMENT', flowName: 'DEFAULT: Task Workflow' },
+      { activityTypeKey: 'SUB_TASK', flowName: 'DEFAULT: Task Workflow' },
+      { activityTypeKey: 'AGENT_TASK', flowName: 'DEFAULT: MOBA Agent Task Workflow' },
+    ],
+  },
+  {
     name: 'DEFAULT: Development Flow Scheme',
     description: 'Development workflows for agile teams',
     typeSchemeKey: 'DEFAULT: Development Type Scheme',

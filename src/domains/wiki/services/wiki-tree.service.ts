@@ -9,6 +9,7 @@ export class WikiTreeCycleError extends Error {
 }
 
 type FlatPage = {
+  canonicalPath?: string;
   id: string;
   parentPageId: string | null;
   title: string;
@@ -57,6 +58,7 @@ export function buildWikiTree(flat: FlatPage[]): WikiTreeNodeDto[] {
     const children = byParent.get(parentId) ?? [];
     return children.map((p) => ({
       id: p.id,
+      canonicalPath: p.canonicalPath,
       title: p.title,
       slug: p.slug,
       sortOrder: p.sortOrder,

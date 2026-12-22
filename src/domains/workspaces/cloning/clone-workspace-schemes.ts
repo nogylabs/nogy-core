@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { getWorkspaceTemplate } from '../../../platform/config/workspace-templates.js';
 import { cloneActivityTypeScheme } from './clone-type-scheme.js';
 import { cloneFieldScheme } from './clone-field-scheme.js';
@@ -12,6 +13,7 @@ export interface ClonedSchemes {
 }
 
 export async function cloneWorkspaceSchemes(
+  prisma: Prisma.TransactionClient,
   workspaceId: string,
   workspaceType: string,
   workspaceKey: string,
@@ -25,19 +27,19 @@ export async function cloneWorkspaceSchemes(
 
   console.log(`🔄 Cloning schemes for workspace ${workspaceKey} (${workspaceType})...`);
 
-  const activityTypeSchemeId = await cloneActivityTypeScheme(
+  const activityTypeSchemeId = await cloneActivityTypeScheme(prisma,
     template.activityTypeScheme,
     workspaceKey
   );
 
-  const fieldSchemeId = await cloneFieldScheme(
+  const fieldSchemeId = await cloneFieldScheme(prisma,
     template.fieldScheme,
     workspaceKey
   );
 
-  const screenMap = await cloneScreens(template.screenScheme, workspaceKey);
+  const screenMap = await cloneScreens(prisma, template.screenScheme, workspaceKey);
 
-  const screenSchemeId = await cloneScreenScheme(
+  const screenSchemeId = await cloneScreenScheme(prisma,
     template.screenScheme,
     workspaceKey,
     activityTypeSchemeId,
@@ -45,9 +47,9 @@ export async function cloneWorkspaceSchemes(
     screenMap
   );
 
-  const flowMap = await cloneActivityFlows(template.flowSchema, workspaceKey);
+  const flowMap = await cloneActivityFlows(prisma, template.flowSchema, workspaceKey);
 
-  const flowSchemaId = await cloneFlowSchema(
+  const flowSchemaId = await cloneFlowSchema(prisma,
     template.flowSchema,
     workspaceKey,
     activityTypeSchemeId,
