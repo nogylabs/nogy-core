@@ -34,7 +34,7 @@ async function authorizedMail(id:string){
       contact:{verifiedAt:{not:null},disabledAt:null,OR:[{linkedUserId:null},{linkedUser:{isAccountEnabled:true,emailVerified:true,lifecycleStatus:'ACTIVE'}}],
         memberships:org?{some:{organizationId:org.organizationId,revokedAt:null}}:undefined}},select:{contact:{select:{email:true}}}});
     if(!g)return;
-    const href=p.basePath?.startsWith('/help') ? portalOrigin(p)+'/requests/'+r.publicRef : portalOrigin(p)+'/o/'+(org?.id||'me')+'/requests/'+r.publicRef;
+    const href=p.helpPrefix !== undefined ? portalOrigin(p)+'/requests/'+r.publicRef : portalOrigin(p)+'/o/'+(org?.id||'me')+'/requests/'+r.publicRef;
     return {to:g.contact.email,subject:'Update to your support request',text:'Open your request: '+href};
   }
   const user=await prisma.user.findFirst({where:{id:job.recipientId,isAccountEnabled:true,lifecycleStatus:'ACTIVE'}});

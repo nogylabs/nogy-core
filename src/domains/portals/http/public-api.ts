@@ -34,10 +34,10 @@ async function registrationEnabled(){
   return Boolean(s?.smtpEnabled&&s.customerSelfRegistrationEnabled);
 }
 publicApi.get('/info',action(async (req,res,p)=>{
-  if(p.basePath?.startsWith('/help/support')){
+  if((p.helpPrefix !== undefined && p.type === 'SERVICE_DESK')){
     try{await session(req,p);}catch{throw new RegistryError(404,'This page is unavailable.');}
   }
-  const supportEnabled=p.basePath?.startsWith('/help/docs/') && (await helpCentreAvailability())?.settings.supportEnabled;
+  const supportEnabled=(p.helpPrefix !== undefined && p.type === 'DOCUMENTATION') && (await helpCentreAvailability())?.settings.supportEnabled;
   if(p.type==='DOCUMENTATION' && p.mode!=='PUBLIC'){
     try{await session(req,p)}catch{
       return res.json({canRegister:false,name:'Documentation',type:p.type,mode:p.mode,branding:{},supportEnabled});
@@ -100,7 +100,7 @@ publicApi.get('/requests/:ref',action(async(req,res,p)=>{
   res.json(await resolveRequest(p,customer,req.params.ref));
 }));
 publicApi.delete('/session',action(async(req,res,p)=>{
-  if (p.basePath?.startsWith('/help')) {
+  if (p.helpPrefix !== undefined) {
     const { endHelpSession } = await import('../core/help-centre-session.js');
     await endHelpSession(req, res);
     return;
@@ -168,7 +168,7 @@ publicApi.get('/orgs/:oid/requests/:ref/attachments/:id',action(async(req,res,p)
 }));
 publicApi.post('/orgs/:oid/requests',action(async(req,res,p)=>{
   const r=await desk.createRequest(p,await session(req,p,true),req.params.oid,req.get('Idempotency-Key'),req.body || {});
-  const href=p.basePath?.startsWith('/help/support/') ? p.basePath+'/requests/'+r.ref : (p.basePath||'')+'/o/'+req.params.oid+'/requests/'+r.ref;
+  const href=(p.helpPrefix !== undefined && p.type === 'SERVICE_DESK') ? p.basePath+'/requests/'+r.ref : (p.basePath||'')+'/o/'+req.params.oid+'/requests/'+r.ref;
   res.status(r.replay?200:201).json({ref:r.ref,href});
 }));
 publicApi.post('/orgs/:oid/requests/:ref/transitions',action(async(req,res,p)=>{

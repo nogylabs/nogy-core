@@ -3,7 +3,8 @@ import prisma from '../../../platform/persistence/prisma.js';
 import { publicBrand } from './portal-brand.js';
 import { helpCentreHasLogo } from './help-centre-brand.js';
 import { policyId, transaction, type Actor } from './registry.js';
-import { body, flag, hostname, invalid, revision } from './validation.js';
+import { helpAddress } from './help-centre-address.js';
+import { body, flag, hostname, hostnameAllowed, invalid, revision } from './validation.js';
 
 const accents = ['system', 'light', 'standard', 'custom', 'slate', 'blue', 'teal', 'violet'];
 const documentationModules = ['welcome', 'articles'];
@@ -117,8 +118,23 @@ function parseHelpCentrePatch(raw: unknown, current: HelpCentreDocument): HelpCe
   return next;
 }
 
+function parseCustomDomain(value: unknown, address: ReturnType<typeof helpAddress>, reservedHosts: string[]) {
+  if (value === null || (typeof value === 'string' && !value.trim())) return null;
+  const host = hostname(typeof value === 'string' ? value.trim() : value);
+  if (host.endsWith('.localhost') || !hostnameAllowed(host, { reservedHosts, permittedSuffixes: [] })) {
+    invalid('This hostname is reserved. Choose a different hostname.');
+  }
+  if (!address.localPreview && host !== address.allowedCustomDomain) {
+    invalid(address.allowedCustomDomain
+      ? 'The permitted hostname is ' + address.allowedCustomDomain
+      : 'No public hostname is configured for this installation.');
+  }
+  return host;
+}
+
 export async function readHelpCentre() {
   const policy = await prisma.portalPolicy.findUniqueOrThrow({ where: { id: policyId } });
+  const { address: _address, ...domainSettings } = helpAddress(policy);
   const settings = normalizeHelpCentre(policy.helpCentre);
   const hasLogo = settings.logoMode === 'custom' && await helpCentreHasLogo();
   const inherited = await publicBrand({ accent: 'system' });
@@ -127,6 +143,7 @@ export async function readHelpCentre() {
     select: { logoData: true, applicationName: true },
   });
   return {
+    ...domainSettings,
     revision: policy.revision,
     enabled: policy.enabled,
     ingressMode: policy.ingressMode,
@@ -158,7 +175,7 @@ export async function readHelpCentre() {
 export async function patchHelpCentre(actor: Actor, match: string | undefined, raw: unknown) {
   const fields = body(raw, [
     'enabled', 'dnsTarget', 'permittedSuffixes', 'reservedHosts', 'approvedHostnames',
-    'maxPortals', 'maxDomains', 'proofTtlSeconds', 'ingressMode', 'settings',
+    'maxPortals', 'maxDomains', 'proofTtlSeconds', 'ingressMode', 'settings', 'customDomain',
   ]);
   const data: Prisma.PortalPolicyUpdateInput = {};
   if ('enabled' in fields) data.enabled = flag(fields.enabled, 'enabled');
@@ -181,6 +198,13 @@ export async function patchHelpCentre(actor: Actor, match: string | undefined, r
   }
   return transaction(async (tx, prev) => {
     revision(match, prev.revision);
+    const address = helpAddress(prev);
+    if ('customDomain' in fields && !address.localPreview && !address.customDomainEnabled) {
+      invalid('Custom domains are disabled on this installation.');
+    }
+    const customDomain = 'customDomain' in fields
+      ? parseCustomDomain(fields.customDomain, address, prev.reservedHosts)
+      : address.customDomain;
     const current = normalizeHelpCentre(prev.helpCentre);
     const settings = 'settings' in fields ? parseHelpCentrePatch(fields.settings, current) : current;
     if (settings.logoMode === 'custom' && !(await tx.storedFileLink.count({
@@ -190,7 +214,7 @@ export async function patchHelpCentre(actor: Actor, match: string | undefined, r
     }
     const next = await tx.portalPolicy.update({
       where: { id: policyId },
-      data: { ...data, helpCentre: settings, revision: { increment: 1 } },
+      data: { ...data, helpCentre: { ...settings, customDomain }, revision: { increment: 1 } },
     });
     if (next.dnsTarget !== prev.dnsTarget || next.ingressMode !== prev.ingressMode || (!next.enabled && prev.enabled)) {
       await tx.portalCheck.updateMany({ data: { leaseToken: null, leaseUntil: null, dueAt: new Date() } });

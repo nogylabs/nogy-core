@@ -1,3 +1,4 @@
+import { requestAddress } from '../core/help-centre-address.js';
 import { changeCustomerName, changeCustomerPassword, customerProfile } from '../../identity/core/customer-self-service.js';
 import { avatar, replaceAvatar } from '../core/customer-avatar.js';
 import { registerAccount, recoverAccount, activateAccount, resetAccount } from '../../identity/http/auth-registration.routes.js';
@@ -93,11 +94,14 @@ helpCentreApi.post('/session/staff-exchange', run(async (req, res) => {
 }));
 helpCentreApi.post('/session/return-state', run(async (req, res) => {
   requireHelpOrigin(req);
-  res.json({ state: await createHelpReturn(req, res, req.body?.email, req.body?.destination) });
+  const target = req.body?.destination;
+  const destination = requestAddress.getStore()?.prefix === '' && typeof target === 'string' ? '/help' + target : target;
+  res.json({ state: await createHelpReturn(req, res, req.body?.email, destination) });
 }));
 helpCentreApi.post('/session/return-state/consume', run(async (req, res) => {
   const customer = await helpCentreSession(req, true);
-  res.json({ path: await consumeHelpReturn(req, customer, req.body?.state) });
+  const path = await consumeHelpReturn(req, customer, req.body?.state);
+  res.json({ path: requestAddress.getStore()?.prefix === '' ? path.slice('/help'.length) || '/' : path });
 }));
 for (const [path, handler] of Object.entries({
   register: registerAccount,
@@ -111,7 +115,7 @@ for (const [path, handler] of Object.entries({
     if (!req.body || Object.values(req.body).some((value) => typeof value !== 'string')) throw new RegistryError(400, 'Invalid details');
     const origin = helpCentreHost();
     if (!origin) throw new RegistryError(503, 'Help Centre unavailable');
-    return handler(req, res, origin + '/help/support/sign-in');
+    return handler(req, res, origin + (requestAddress.getStore()?.prefix ?? '/help') + '/support/sign-in');
   }));
 }
 helpCentreApi.get('/info', run(async (_req, res) => {

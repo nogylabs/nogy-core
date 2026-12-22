@@ -10,12 +10,12 @@ import { resolveDeliveryAddress } from './path-resolution.js';
 import { resolveHelpDelivery } from './help-centre-resolution.js';
 import type { resolvePortalHost } from './host-resolution.js';
 
-export type HostPortal = NonNullable<Awaited<ReturnType<typeof resolvePortalHost>>> & { basePath?: string };
+export type HostPortal = NonNullable<Awaited<ReturnType<typeof resolvePortalHost>>> & { basePath?: string; helpPrefix?: '/help' | '' };
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const random = () => randomBytes(32).toString('base64url');
 export function portalCookie(p:HostPortal) {
-  if (p.basePath?.startsWith('/help')) {
-    return {name:'__Secure-nogy-help', options:{secure:true,httpOnly:true,path:'/help',sameSite:'lax' as const}};
+  if (p.helpPrefix !== undefined) {
+    return {name:p.helpPrefix ? '__Secure-nogy-help' : '__Host-nogy-help', options:{secure:true,httpOnly:true,path:p.helpPrefix || '/',sameSite:'lax' as const}};
   }
   return {name:p.basePath ? '__Secure-nogy-path' : '__Host-nogy-portal',
     options:{secure:true,httpOnly:true,path:p.basePath || '/',sameSite:'lax' as const}};
@@ -45,7 +45,7 @@ function open(s: string) {
   return Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString('utf8');
 }
 export function portalOrigin(p: HostPortal) {
-  if (p.basePath) return p.primaryHost;
+  if (p.basePath !== undefined) return p.primaryHost;
   return p.preview ? 'http://' + p.primaryHost + ':' + Number(process.env.NOGY_LOCAL_GATEWAY_PORT || 8080) : 'https://' + p.primaryHost;
 }
 const emailOf = (input: unknown) => typeof input === 'string' && input.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(input.trim()) ? input.trim().toLowerCase() : '';
@@ -86,7 +86,7 @@ export function throttle(value:string, limit:number) {
   if(++b.n>limit) throw new RegistryError(429,'Try again later');
 }
 export async function startSignIn(p:HostPortal,emailInput:unknown,state?:unknown) {
-  if (p.basePath?.startsWith('/help')) {
+  if (p.helpPrefix !== undefined) {
     const { startHelpSignIn } = await import('./help-centre-session.js');
     await startHelpSignIn(emailInput);
     return;
@@ -123,11 +123,6 @@ export async function deliverSignIns() {
   }
 }
 export function requireOrigin(req:Request,p:HostPortal) {
-  if (p.basePath?.startsWith('/help')) {
-    const origin = (process.env.PORTAL_PATH_ORIGIN || process.env.FRONTEND_URL || '');
-    if (!origin || req.get('origin') !== new URL(origin).origin) throw new RegistryError(403,'Origin not allowed');
-    return;
-  }
   if(req.get('origin')!==new URL(portalOrigin(p)).origin) throw new RegistryError(403,'Origin not allowed');
 }
 const rawCookie = (req:Request,p:HostPortal) => {
@@ -136,7 +131,7 @@ const rawCookie = (req:Request,p:HostPortal) => {
 };
 const csrfFor=(raw:string)=>createHmac('sha256',raw).update('portal-csrf-v1').digest('base64url');
 export async function exchange(req:Request,res:Response,p:HostPortal) {
-  if (p.basePath?.startsWith('/help')) {
+  if (p.helpPrefix !== undefined) {
     const { exchangeHelpToken } = await import('./help-centre-session.js');
     await exchangeHelpToken(req, res);
     return;
@@ -158,7 +153,7 @@ export async function exchange(req:Request,res:Response,p:HostPortal) {
   res.cookie(name,raw,{...options,maxAge:480*minute});
 }
 export async function session(req:Request,p:HostPortal,write=false) {
-  if (p.basePath?.startsWith('/help')) {
+  if (p.helpPrefix !== undefined) {
     const { helpSessionForPortal } = await import('./help-centre-session.js');
     return helpSessionForPortal(req, p, write);
   }
@@ -180,7 +175,7 @@ export async function session(req:Request,p:HostPortal,write=false) {
 
 // Credential checks are shared with the internal directory. Only a portal session is issued.
 export async function passwordSession(req:Request,res:Response,p:HostPortal) {
-  if (p.basePath?.startsWith('/help')) {
+  if (p.helpPrefix !== undefined) {
     const { passwordHelpSession } = await import('./help-centre-session.js');
     await passwordHelpSession(req, res);
     if (p.id !== 'help-centre' && p.type === 'SERVICE_DESK') {

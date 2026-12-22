@@ -10,14 +10,16 @@ const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const article=/^\/docs\/([a-z0-9-]+)$/;
 const support=/^\/o\/([a-zA-Z0-9_-]+)(?:\/(requests|help|new)\/([a-zA-Z0-9_-]+))?$/;
 const helpDest=/^\/help(?:\/(?:account|docs(?:\/[a-z0-9-]+(?:\/articles\/[a-z0-9-]+)?)?|support(?:\/[a-z0-9-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|new\/[a-z0-9-]+|o\/[a-zA-Z0-9_-]+(?:\/(?:requests(?:\/[a-zA-Z0-9_-]+)?|(?:help|new)\/[a-zA-Z0-9_-]+))?))?)?))?$/;
-const returnCookie={name:'__Secure-nogy-help-return',options:{secure:true,httpOnly:true,path:'/help',sameSite:'lax' as const}};
+import { helpCentreCookie } from './help-centre-session.js';
 
 function rawReturnCookie(req:Request){
+  const returnCookie = { name: helpCentreCookie().name + '-return' };
   return (req.headers.cookie || '').split(';').map(v=>v.trim()).find(v=>v.startsWith(returnCookie.name+'='))?.slice(returnCookie.name.length+1) || '';
 }
 function bindReturn(res:Response){
   const raw=randomBytes(32).toString('base64url');
-  res.cookie(returnCookie.name,raw,{...returnCookie.options,maxAge:15*60*1000});
+  const cookie = helpCentreCookie();
+  res.cookie(cookie.name + '-return',raw,{...cookie.options,maxAge:15*60*1000});
   return hash(raw);
 }
 function cookieMatches(req:Request,browserHash:string){

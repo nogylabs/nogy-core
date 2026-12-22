@@ -1,6 +1,7 @@
 import prisma from '../../../platform/persistence/prisma.js';
 import { resolvePortalHost } from './host-resolution.js';
-import { installationOrigin, portalKey, formerDirectorySlug } from './path-resolution.js';
+import { helpAddress, type HelpAddress } from './help-centre-address.js';
+import { portalKey, formerDirectorySlug } from './path-resolution.js';
 import { normalizeHelpCentre } from './help-centre-settings.js';
 import type { HostPortal } from './identity.js';
 
@@ -10,11 +11,11 @@ export async function helpCentreAvailability() {
   const policy = await prisma.portalPolicy.findUnique({ where: { id: 'INSTANCE' } });
   if (!policy?.enabled) return null;
   const settings = normalizeHelpCentre(policy.helpCentre);
-  return { policy, settings };
+  return { policy, settings, ...helpAddress(policy) };
 }
 
-export function helpSpacePath(directory: HelpDirectory, slug: string) {
-  return (directory === 'DOCUMENTATION' ? '/help/docs/' : '/help/support/') + slug;
+export function helpSpacePath(directory: HelpDirectory, slug: string, prefix: string) {
+  return prefix + (directory === 'DOCUMENTATION' ? '/docs/' : '/support/') + slug;
 }
 
 type Row = Pick<HostPortal, 'id' | 'workspaceId' | 'type' | 'mode' | 'name' | 'branding'> & {
@@ -23,10 +24,11 @@ type Row = Pick<HostPortal, 'id' | 'workspaceId' | 'type' | 'mode' | 'name' | 'b
   attached: boolean;
 };
 
-export async function resolveHelpSpace(directory: HelpDirectory, slug: string): Promise<HostPortal | { redirect: string } | null> {
+export async function resolveHelpSpace(directory: HelpDirectory, slug: string, snapshot?: Awaited<ReturnType<typeof helpCentreAvailability>>): Promise<HostPortal | { redirect: string } | null> {
   if (slug.length > 80 || !portalKey.test(slug)) return null;
-  const centre = await helpCentreAvailability();
-  if (!centre) return null;
+  const centre = snapshot ?? await helpCentreAvailability();
+  if (!centre?.address) return null;
+  const { origin, prefix } = centre.address;
   if (directory === 'DOCUMENTATION' && !centre.settings.documentationEnabled) return null;
   if (directory === 'SERVICE_DESK' && !centre.settings.supportEnabled) return null;
   if(directory==='DOCUMENTATION' && centre.settings.supportEnabled) {
@@ -37,11 +39,9 @@ export async function resolveHelpSpace(directory: HelpDirectory, slug: string): 
     });
     const desk=alias?.portal;
     if(desk?.type==='SERVICE_DESK' && !alias?.expiresAt && desk.desiredEnabled && !desk.archivedAt && desk.workspace.lifecycleStatus==='ACTIVE'){
-      const origin=installationOrigin();
-      if(!origin)return null;
-      const basePath=helpSpacePath(directory,slug);
+      const basePath=helpSpacePath(directory,slug,prefix);
       return {id:desk.id,name:desk.name,workspaceId:desk.workspaceId,type:directory,mode:'RESTRICTED',branding:{},
-        basePath,primaryHost:origin+basePath,preview:false,challengeHash:null};
+        helpPrefix:prefix,basePath,primaryHost:origin+basePath,preview:false,challengeHash:null};
     }
   }
   const [site] = await prisma.$queryRaw<Row[]>`
@@ -58,26 +58,25 @@ export async function resolveHelpSpace(directory: HelpDirectory, slug: string): 
      WHERE p.slug = ${slug} AND p.type = ${directory}::"PortalType" AND p."archivedAt" IS NULL AND p."desiredEnabled" `;
   if (!site) {
     const current = await formerDirectorySlug(directory, slug);
-    return current ? { redirect: helpSpacePath(directory, current) } : null;
+    return current ? { redirect: helpSpacePath(directory, current, prefix) } : null;
   }
-  const origin = installationOrigin();
-  if (!origin) return null;
-  const basePath = helpSpacePath(directory, site.slug);
-  return { ...site, basePath, primaryHost: origin + basePath, preview: false, challengeHash: null };
+  const basePath = helpSpacePath(directory, site.slug, prefix);
+  return { ...site, helpPrefix: prefix, basePath, primaryHost: origin + basePath, preview: false, challengeHash: null };
 }
 
 export async function resolveHelpDelivery(address: string) {
-  const origin = installationOrigin();
-  if (!origin || !address.startsWith(origin + '/help/')) return resolvePortalHost(address, 'serve');
-  const match = /^\/help\/(docs|support)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(address.slice(origin.length));
+  if (!address.includes('://')) return resolvePortalHost(address, 'serve');
+  const centre = await helpCentreAvailability();
+  if (!centre?.address) return null;
+  const base = centre.address.origin + centre.address.prefix;
+  if (!address.startsWith(base + '/')) return null;
+  const match = /^\/(docs|support)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/.exec(address.slice(base.length));
   if (!match) return null;
-  const resolved = await resolveHelpSpace(match[1] === 'docs' ? 'DOCUMENTATION' : 'SERVICE_DESK', match[2]);
+  const resolved = await resolveHelpSpace(match[1] === 'docs' ? 'DOCUMENTATION' : 'SERVICE_DESK', match[2], centre);
   return resolved && !('redirect' in resolved) ? resolved : null;
 }
 
-export function centrePortal(): HostPortal | null {
-  const origin = installationOrigin();
-  if (!origin) return null;
+export function centrePortal({origin, prefix}: HelpAddress): HostPortal {
   return {
     id: 'help-centre',
     workspaceId: 'help-centre',
@@ -85,8 +84,9 @@ export function centrePortal(): HostPortal | null {
     mode: 'PUBLIC',
     name: 'Help Centre',
     branding: {},
-    basePath: '/help',
-    primaryHost: origin + '/help',
+    helpPrefix: prefix,
+    basePath: prefix,
+    primaryHost: origin + prefix,
     preview: false,
     challengeHash: null,
   };

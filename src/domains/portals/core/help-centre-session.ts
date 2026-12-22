@@ -2,6 +2,8 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Request, Response } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { RegistryError } from './validation.js';
+import { requestAddress } from './help-centre-address.js';
+import { helpCentreAvailability } from './help-centre-resolution.js';
 import { installationOrigin } from './path-resolution.js';
 import type { HostPortal } from './identity.js';
 
@@ -11,11 +13,12 @@ const random = () => randomBytes(32).toString('base64url');
 const activeContact = { disabledAt: null, OR: [{ linkedUserId: null }, { linkedUser: { isAccountEnabled: true, emailVerified: true, lifecycleStatus: 'ACTIVE' as const } }] };
 
 export function helpCentreHost() {
-  return installationOrigin();
+  return requestAddress.getStore()?.origin ?? installationOrigin();
 }
 
 export function helpCentreCookie() {
-  return { name: '__Secure-nogy-help', options: { secure: true, httpOnly: true, path: '/help', sameSite: 'lax' as const } };
+  const hosted = requestAddress.getStore()?.prefix === '';
+  return { name: hosted ? '__Host-nogy-help' : '__Secure-nogy-help', options: { secure: true, httpOnly: true, path: hosted ? '/' : '/help', sameSite: 'lax' as const } };
 }
 
 const rawCookie = (req: Request) => {
@@ -96,7 +99,7 @@ export async function startHelpSignIn(emailInput: unknown, state?:unknown) {
     host,
     expiresAt: new Date(+now + 10 * minute),
     usedAt: null,
-    mailCipher: sealPortalMail(host + '/help/support/sign-in#' + token + (typeof state==='string' && /^[a-zA-Z0-9_-]{43}$/.test(state)?'.'+state:'')),
+    mailCipher: sealPortalMail(host + (requestAddress.getStore()?.prefix ?? '/help') + '/support/sign-in#' + token + (typeof state==='string' && /^[a-zA-Z0-9_-]{43}$/.test(state)?'.'+state:'')),
     attempts: 0,
     sendAfter: now,
   };
@@ -105,7 +108,7 @@ export async function startHelpSignIn(emailInput: unknown, state?:unknown) {
 
 export async function deliverHelpSignIns() {
   if (!process.env.PORTAL_MAIL_HOST || !process.env.PORTAL_MAIL_KEY_FILE) return;
-  const host = helpCentreHost();
+  const host = (await helpCentreAvailability())?.address?.origin;
   if (!host) return;
   const now = new Date();
   const rows = await prisma.helpCentreCustomerChallenge.findMany({
@@ -172,6 +175,7 @@ export async function passwordHelpSession(req: Request, res: Response) {
 }
 
 export async function createStaffExchange(userId: string) {
+  if ((await helpCentreAvailability())?.address?.prefix === '') throw new RegistryError(403, 'Use customer sign-in');
   const host = helpCentreHost();
   if (!host) throw new RegistryError(503, 'Help Centre unavailable');
   const user = await prisma.user.findFirst({
@@ -195,6 +199,7 @@ export async function createStaffExchange(userId: string) {
 }
 
 export async function consumeStaffExchange(req: Request, res: Response) {
+  if (requestAddress.getStore()?.prefix === '') throw new RegistryError(403, 'Use customer sign-in');
   requireHelpOrigin(req);
   const host = helpCentreHost();
   const code = req.body?.code;

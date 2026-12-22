@@ -110,8 +110,8 @@ export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undef
 async function validSession(tx:Tx,p:HostPortal,c:Customer) {
   const now=new Date();
   if(p.type!=='SERVICE_DESK')throw new RegistryError(401,'Sign in to continue');
-  if (p.basePath?.startsWith('/help')) {
-    const host = p.primaryHost.replace(p.basePath, '');
+  if (p.helpPrefix !== undefined) {
+    const host = new URL(p.primaryHost).origin;
     const sessionOk = await tx.helpCentreCustomerSession.count({where:{hash:c.hash,contactId:c.contactId,host,revokedAt:null,idleUntil:{gt:now},expiresAt:{gt:now}}});
     if (!sessionOk) throw new RegistryError(401,'Sign in to continue');
     const { entitledServiceDesk } = await import('./customer-entitlements.js');
