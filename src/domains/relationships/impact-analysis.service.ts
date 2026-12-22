@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../platform/routing/canonical-path.js';
 import prisma from '../../platform/persistence/prisma.js';
 
 const MAX_INDIRECT = 50;
@@ -69,8 +70,8 @@ export async function listImpactActivities(args: {
   userId: string;
   globalRole: string | undefined;
 }): Promise<{
-  direct: Array<{ id: string; key: string; title: string; workspaceName: string }>;
-  indirect: Array<{ id: string; key: string; title: string; workspaceName: string }>;
+  direct: Array<{ id: string; canonicalPath: string; key: string; title: string; workspaceName: string }>;
+  indirect: Array<{ id: string; canonicalPath: string; key: string; title: string; workspaceName: string }>;
 }> {
   const { listDiscoverableWorkspaceIds } = await import('../../platform/authz/workspace-authz.service.js');
   const readable = new Set(await listDiscoverableWorkspaceIds(args.userId, args.globalRole));
@@ -84,7 +85,7 @@ export async function listImpactActivities(args: {
     },
   });
 
-  const direct: Array<{ id: string; key: string; title: string; workspaceName: string }> = [];
+  const direct: Array<{ id: string; canonicalPath: string; key: string; title: string; workspaceName: string }> = [];
   const directIdSet = new Set<string>();
 
   for (const row of directRows) {
@@ -95,13 +96,14 @@ export async function listImpactActivities(args: {
         key: true,
         summary: true,
         archivedAt: true,
-        workspace: { select: { name: true, id: true } },
+        workspace: { select: { name: true, slug: true, id: true } },
       },
     });
     if (!act || act.archivedAt || !readable.has(act.workspace.id)) continue;
     directIdSet.add(act.id);
     direct.push({
       id: act.id,
+      canonicalPath: activityDetailPath(act.workspace.slug, act.key),
       key: act.key,
       title: act.summary,
       workspaceName: act.workspace.name,
@@ -110,7 +112,7 @@ export async function listImpactActivities(args: {
 
   const visited = new Set<string>([args.activityId]);
   const queue = [...directIdSet];
-  const indirect: Array<{ id: string; key: string; title: string; workspaceName: string }> = [];
+  const indirect: Array<{ id: string; canonicalPath: string; key: string; title: string; workspaceName: string }> = [];
 
   while (queue.length > 0 && indirect.length < MAX_INDIRECT) {
     const current = queue.shift()!;
@@ -135,12 +137,13 @@ export async function listImpactActivities(args: {
           key: true,
           summary: true,
           archivedAt: true,
-          workspace: { select: { name: true, id: true } },
+          workspace: { select: { name: true, slug: true, id: true } },
         },
       });
       if (!act || act.archivedAt || !readable.has(act.workspace.id)) continue;
       indirect.push({
         id: act.id,
+        canonicalPath: activityDetailPath(act.workspace.slug, act.key),
         key: act.key,
         title: act.summary,
         workspaceName: act.workspace.name,

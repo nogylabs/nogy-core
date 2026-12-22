@@ -1,3 +1,4 @@
+import { boardPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { isDefaultAssigneeFilterCurrentUser } from '../../boards/shared/kanban-board-configuration.js';
@@ -157,6 +158,7 @@ router.get('/:workspaceId/boards', async (req: any, res) => {
       select: {
         id: true,
         name: true,
+        routeCode: true,
         type: true,
         workspaceId: true,
         configuration: true,
@@ -206,6 +208,7 @@ router.get('/:workspaceId/boards', async (req: any, res) => {
     }
 
     const payload = boards.map((b) => ({
+      canonicalPath: boardPath(workspace.slug, b.name, b.routeCode),
       id: b.id,
       name: b.name,
       type: b.type,

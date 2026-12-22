@@ -92,6 +92,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         workspaceId: workspace.id,
         workspaceKey: workspace.slug,
         resourceId: null,
+        workspacePath: workspaceScreenPath(workspace.slug),
         canonicalPath: workspaceScreenPath(workspace.slug, suffix),
       });
     }
@@ -242,7 +243,8 @@ router.get('/', authenticateToken, async (req: any, res) => {
       workspaceId: workspace.id,
       workspaceKey: workspace.slug,
       resourceId,
-      canonicalPath: `/workspaces/${workspace.slug}${canonicalTail}`,
+      workspacePath: workspaceScreenPath(workspace.slug),
+      canonicalPath: workspaceScreenPath(workspace.slug, canonicalTail),
     });
   } catch (error) {
     console.error('Route resolution error:', error);

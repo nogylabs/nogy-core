@@ -1,3 +1,4 @@
+import { activityDetailPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { clockProjection } from '../../../shared/utils/service-time.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -537,6 +538,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         workspace: {
           select: {
             id: true,
+            slug: true,
             type: true,
             activityFlowSchemaId: true,
             screenSchemeId: true,
@@ -585,6 +587,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
             id: true,
             key: true,
             summary: true,
+            workspace: { select: { slug: true } },
             workspaceId: true,
             updatedAt: true,
             spentDirectMinutes: true,
@@ -653,6 +656,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
           workspace: {
             select: {
               id: true,
+              slug: true,
               type: true,
               activityFlowSchemaId: true,
               screenSchemeId: true,
@@ -701,6 +705,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               id: true,
               key: true,
               summary: true,
+              workspace: { select: { slug: true } },
               workspaceId: true,
               updatedAt: true,
               spentDirectMinutes: true,
@@ -1063,9 +1068,10 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       const direct = child.spentDirectMinutes || 0;
       const rollup = child.spentChildrenMinutes || 0;
       const openStartedAt = child.workSessions?.[0]?.startedAt ?? null;
-      const { workSessions: _ws, ...rest } = child;
+      const { workSessions: _ws, workspace, ...rest } = child;
       return {
         ...rest,
+        canonicalPath: activityDetailPath(workspace.slug, child.key),
         spentMinutes: direct + rollup,
         spentDirectMinutes: direct,
         spentChildrenMinutes: rollup,
@@ -1094,6 +1100,8 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
     const result = {
       ...(serviceDesk ? {serviceDesk} : {}),
       id: activity.id,
+      canonicalPath: activityDetailPath(activity.workspace.slug, activity.key),
+      workspacePath: workspaceScreenPath(activity.workspace.slug),
       key: activity.key,
       workspaceId: activity.workspace.id,
       workspace: {

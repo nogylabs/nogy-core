@@ -1,3 +1,4 @@
+import { activityDetailPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import { ActivityEventType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -255,6 +256,7 @@ router.post('/:id/clone', authenticateToken, requireActivityPermission('VIEW_ACT
       let nextRank = getHighestRank(existingRanks);
 
       const idMap = new Map<string, string>();
+      let rootPath: string | undefined;
 
       for (const item of toClone) {
         const isRoot = item.srcId === source.id;
@@ -294,6 +296,7 @@ router.post('/:id/clone', authenticateToken, requireActivityPermission('VIEW_ACT
         });
 
         idMap.set(item.srcId, createdRow.id);
+        if (item.srcId === source.id) rootPath = activityDetailPath(source.workspace.slug, newKey);
 
         await createActivityEvent(tx, {
           activityId: createdRow.id,
@@ -346,10 +349,10 @@ router.post('/:id/clone', authenticateToken, requireActivityPermission('VIEW_ACT
         }
       }
 
-      return { rootId: newRootId };
+      return { rootId: newRootId, rootPath };
     });
 
-    return res.json({ ok: true, id: created.rootId });
+    return res.json({ ok: true, id: created.rootId, canonicalPath: created.rootPath });
   } catch (error) {
     console.error('Clone activity error:', error);
     return res.status(500).json({ error: 'Failed to clone activity' });
@@ -1063,7 +1066,11 @@ router.post('/', authenticateToken, async (req, res) => {
     }
     res.status(201).json({
       success: true,
-      activity,
+      activity: {
+        ...activity,
+        canonicalPath: activityDetailPath(workspace.slug, activity.key),
+        workspacePath: workspaceScreenPath(workspace.slug),
+      },
     });
   } catch (error: any) {
     console.error('Create activity error:', error);

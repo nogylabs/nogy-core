@@ -1,3 +1,4 @@
+import { boardPath } from '../../../platform/routing/canonical-path.js';
 import type { Board, BoardColumn, BoardColumnStatusMapping } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { parseBoardCardExtraFields } from './board-card-extra-fields.js';
@@ -9,6 +10,7 @@ export type BoardColumnWithMappings = BoardColumn & {
 };
 
 export type BoardWithColumnsForApi = Board & {
+  workspace?: { slug: string };
   columns: BoardColumnWithMappings[];
 };
 
@@ -36,6 +38,7 @@ export function boardToApiJson(board: BoardWithColumnsForApi) {
   const cols = [...board.columns].sort((a, b) => a.orderIndex - b.orderIndex);
   return {
     id: board.id,
+    canonicalPath: board.workspace && boardPath(board.workspace.slug, board.name, board.routeCode),
     name: board.name,
     type: board.type,
     workspaceId: board.workspaceId,

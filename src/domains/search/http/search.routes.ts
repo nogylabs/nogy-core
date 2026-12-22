@@ -1,3 +1,4 @@
+import { activityDetailPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -142,7 +143,7 @@ router.get('/options', authenticateToken, async (req, res) => {
     const labels = labelRows.map((r) => r.label).filter(Boolean);
 
     return res.json({
-      workspaces,
+      workspaces: workspaces.map((w) => ({ ...w, canonicalPath: workspaceScreenPath(w.slug) })),
       users,
       types: typesSorted.slice(0, 20),
       statuses: statusesSorted.slice(0, 20),
@@ -302,6 +303,7 @@ router.get('/', authenticateToken, async (req, res) => {
     return res.json({
       items: enrichedItems.map((activity: any) => ({
         ...activity,
+        canonicalPath: activityDetailPath(activity.workspace.slug, activity.key),
         startDate: activity.startDate instanceof Date ? activity.startDate.toISOString() : activity.startDate ?? null,
         dueDate: activity.dueDate instanceof Date ? activity.dueDate.toISOString() : activity.dueDate ?? null,
         completedAt: activity.completedAt instanceof Date ? activity.completedAt.toISOString() : activity.completedAt ?? null,

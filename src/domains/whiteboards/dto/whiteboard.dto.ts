@@ -7,6 +7,7 @@ export type WhiteboardUserLiteDto = {
 };
 
 export type WhiteboardListItemDto = {
+  canonicalPath: string;
   id: string;
   workspaceId: string;
   title: string;

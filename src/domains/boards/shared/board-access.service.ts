@@ -1,3 +1,4 @@
+import { boardPath } from '../../../platform/routing/canonical-path.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import {
   can,
@@ -11,6 +12,7 @@ export type HubBoardCapabilities = {
 };
 
 export type HubBoardRow = {
+  canonicalPath: string;
   id: string;
   name: string;
   type: string;
@@ -141,6 +143,7 @@ export async function listAggregatedBoardsPage(
     if (!ws) continue;
     const canManageBoards = await resolveManage(b.workspaceId);
     items.push({
+      canonicalPath: boardPath(ws.slug, b.name, b.routeCode),
       id: b.id,
       name: b.name,
       type: b.type,

@@ -1,3 +1,4 @@
+import { workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 class ReservedWorkspaceKey extends Error {}
 import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
 import { provisionWorkspacePortal } from '../../portals/core/provision.js';
@@ -166,6 +167,7 @@ router.get('/', async (req: any, res) => {
       const { memberships, activityTypeScheme, screenScheme, activityFlowSchema, ...w } = row;
       return {
         ...w,
+        canonicalPath: workspaceScreenPath(w.slug),
         _count: {
           ...w._count,
           wikiPages: wikiPagesByWs.get(w.id) ?? 0,
@@ -478,6 +480,7 @@ router.post('/', async (req: any, res) => {
       success: true,
       message: 'Workspace created',
       workspace: {
+        canonicalPath: workspaceScreenPath(workspace.slug),
         id: workspace.id,
         name: workspace.name,
         slug: workspace.slug,
@@ -622,6 +625,7 @@ router.get('/:id/child-workspaces', async (req: any, res) => {
       const { memberships, ...w } = row;
       return {
         ...w,
+        canonicalPath: workspaceScreenPath(w.slug),
         _count: {
           ...w._count,
           wikiPages: wikiPagesByWs.get(w.id) ?? 0,
@@ -684,6 +688,7 @@ router.get('/:id', async (req: any, res) => {
     const { memberships, ...rest } = workspace;
     res.json({
       ...rest,
+      canonicalPath: workspaceScreenPath(rest.slug),
       owner: memberships[0]?.user ?? null,
     });
   } catch (error) {

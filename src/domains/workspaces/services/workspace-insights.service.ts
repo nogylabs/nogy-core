@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import {
   ActivityEventType,
   type ActivityStatusCategory,
@@ -105,7 +106,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
   const [workspace, instanceTz] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { id: true, name: true, lifecycleStatus: true },
+      select: { id: true, name: true, slug: true, lifecycleStatus: true },
     }),
     prisma.instanceSettings.findUnique({
       where: { id: 'INSTANCE' },
@@ -206,6 +207,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
   });
   const blockedExamples = blockedSorted.slice(0, 3).map((a) => ({
     id: a.id,
+    canonicalPath: activityDetailPath(workspace.slug, a.key),
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -220,6 +222,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
   );
   const agingExamples = agingSorted.slice(0, 3).map((a) => ({
     id: a.id,
+    canonicalPath: activityDetailPath(workspace.slug, a.key),
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -244,6 +247,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
   });
   const b3Examples = b3Sorted.slice(0, 3).map((a) => ({
     id: a.id,
+    canonicalPath: activityDetailPath(workspace.slug, a.key),
     key: a.key,
     summary: a.summary,
     dwellLabel: formatDurationLabel(dwellByActivity.get(a.id)?.dwellMs ?? null).label,
@@ -295,6 +299,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     .slice(0, 5)
     .map((a) => ({
       id: a.id,
+      canonicalPath: activityDetailPath(workspace.slug, a.key),
       key: a.key,
       summary: a.summary,
       statusName: a.currentStatus.name,
@@ -349,6 +354,7 @@ export async function getWorkspaceInsightsV1(workspaceId: string, now: Date = ne
     .slice(0, 5)
     .map((a) => ({
       id: a.id,
+      canonicalPath: activityDetailPath(workspace.slug, a.key),
       key: a.key,
       summary: a.summary,
       statusName: a.currentStatus.name,

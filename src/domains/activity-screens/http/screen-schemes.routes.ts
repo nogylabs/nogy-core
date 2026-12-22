@@ -1,3 +1,4 @@
+import { workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -46,7 +47,7 @@ router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res)
       where: { screenSchemeId: id },
     });
 
-    res.json({ total, workspaces });
+    res.json({ total, workspaces: workspaces.map((w) => ({ ...w, canonicalPath: workspaceScreenPath(w.slug) })) });
   } catch (error) {
     console.error('Get screen scheme usage error:', error);
     res.status(500).json({ error: 'Failed to load usage' });

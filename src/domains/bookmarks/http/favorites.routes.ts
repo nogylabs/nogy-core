@@ -1,3 +1,4 @@
+import { boardPath, whiteboardPath, workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { authenticateToken } from '../../../platform/auth/auth-middleware.js';
@@ -52,7 +53,7 @@ async function hydrateWorkspaceCards(workspaceIds: string[]) {
       _count: { select: { activities: true, memberships: true } },
     },
   });
-  return new Map(rows.map((w) => [w.id, w]));
+  return new Map(rows.map((w) => [w.id, { ...w, canonicalPath: workspaceScreenPath(w.slug) }]));
 }
 
 async function hydrateSavedFilterCards(savedFilterIds: string[], userId: string) {
@@ -102,6 +103,7 @@ async function hydrateBoardCards(boardIds: string[], discoverableWorkspaceIds: S
     where: { id: { in: boardIds }, archived: false },
     select: {
       id: true,
+      routeCode: true,
       name: true,
       type: true,
       workspaceId: true,
@@ -113,6 +115,7 @@ async function hydrateBoardCards(boardIds: string[], discoverableWorkspaceIds: S
   for (const b of rows) {
     if (!discoverableWorkspaceIds.has(b.workspaceId)) continue;
     map.set(b.id, {
+      canonicalPath: boardPath(b.workspace.slug, b.name, b.routeCode),
       id: b.id,
       name: b.name,
       type: b.type,
@@ -130,6 +133,7 @@ async function hydrateWhiteboardCards(whiteboardIds: string[], discoverableWorks
     where: { id: { in: whiteboardIds }, archivedAt: null },
     select: {
       id: true,
+      routeCode: true,
       title: true,
       description: true,
       workspaceId: true,
@@ -143,6 +147,7 @@ async function hydrateWhiteboardCards(whiteboardIds: string[], discoverableWorks
     if (!discoverableWorkspaceIds.has(wb.workspaceId)) continue;
     const nodes = Array.isArray((wb.documentJson as any)?.nodes) ? (wb.documentJson as any).nodes : [];
     map.set(wb.id, {
+      canonicalPath: whiteboardPath(wb.workspace.slug, wb.title, wb.routeCode),
       id: wb.id,
       title: wb.title,
       description: wb.description,

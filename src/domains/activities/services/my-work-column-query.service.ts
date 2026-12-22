@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../../platform/authz/workspace-authz.service.js';
 import { loadAvatarMetaByUserIds, nullableUserLite } from '../../identity/user-avatar-enrichment.service.js';
@@ -15,6 +16,7 @@ import {
 
 export type MyWorkColumnCard = {
   id: string;
+  canonicalPath?: string;
   activityKey: string;
   title: string;
   workspaceId: string;
@@ -165,7 +167,7 @@ const rowSelect = {
   completedAt: true,
   archivedAt: true,
   updatedAt: true,
-  workspace: { select: { id: true, name: true } },
+  workspace: { select: { id: true, name: true, slug: true } },
   currentStatus: { select: { key: true, name: true, category: true } },
   activityType: { select: { key: true, name: true, icon: true, color: true } },
   assignee: { select: { id: true, email: true, fullName: true } },
@@ -192,7 +194,7 @@ type Row = {
   completedAt: Date | null;
   archivedAt: Date | null;
   updatedAt: Date;
-  workspace: { id: string; name: string };
+  workspace: { id: string; name: string; slug: string };
   currentStatus: { key: string; name: string; category: string };
   activityType: { key: string; name: string; icon: string | null; color: string | null } | null;
   assignee: { id: string; email: string; fullName: string | null } | null;
@@ -440,6 +442,7 @@ export async function queryMyWorkColumn(args: {
 
   const items: MyWorkColumnCard[] = pageSlice.map(({ row, input }) => ({
     id: row.id,
+    canonicalPath: activityDetailPath(row.workspace.slug, row.key),
     activityKey: row.key,
     title: row.summary,
     workspaceId: row.workspaceId,

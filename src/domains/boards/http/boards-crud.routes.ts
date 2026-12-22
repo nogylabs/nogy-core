@@ -79,6 +79,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           archived: false,
         },
         include: {
+          workspace: { select: { slug: true } },
           columns: {
             orderBy: { orderIndex: 'asc' },
             include: columnIncludeMappings,
@@ -111,7 +112,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
     const board = await prisma.board.findUnique({
       where: { id },
       include: {
-        workspace: { select: { lifecycleStatus: true } },
+        workspace: { select: { slug: true, lifecycleStatus: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,
@@ -205,6 +206,7 @@ router.post(
       const boardWithColumns = await prisma.board.findUnique({
         where: { id: board.id },
         include: {
+          workspace: { select: { slug: true } },
           columns: {
             orderBy: { orderIndex: 'asc' },
             include: columnIncludeMappings,
@@ -279,6 +281,7 @@ router.post('/', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), async 
     const boardWithColumns = await prisma.board.findUnique({
       where: { id: board.id },
       include: {
+        workspace: { select: { slug: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,
@@ -339,6 +342,7 @@ router.patch('/:id', authenticateToken, requireWorkspaceAdminOrSystemAdmin(), as
     const withColumns = await prisma.board.findUnique({
       where: { id },
       include: {
+        workspace: { select: { slug: true } },
         columns: {
           orderBy: { orderIndex: 'asc' },
           include: columnIncludeMappings,

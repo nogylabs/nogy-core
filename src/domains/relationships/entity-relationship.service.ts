@@ -1,3 +1,4 @@
+import { activityDetailPath, wikiPagePath, whiteboardPath } from '../../platform/routing/canonical-path.js';
 import type { RelationshipEndpointType, RelationshipType, Prisma } from '@prisma/client';
 import { WikiPageEventType } from '@prisma/client';
 import prisma from '../../platform/persistence/prisma.js';
@@ -25,6 +26,7 @@ export class RelationshipValidationError extends Error {
 }
 
 type EndpointMeta = {
+  canonicalPath: string;
   workspaceId: string;
   workspaceName: string;
   archivedAt: Date | null;
@@ -48,12 +50,13 @@ async function loadEndpointMeta(
         summary: true,
         archivedAt: true,
         updatedAt: true,
-        workspace: { select: { id: true, name: true } },
+        workspace: { select: { id: true, slug: true, name: true } },
         activityType: { select: { icon: true, color: true, name: true } },
       },
     });
     if (!row) return null;
     return {
+      canonicalPath: activityDetailPath(row.workspace.slug, row.key),
       workspaceId: row.workspace.id,
       workspaceName: row.workspace.name,
       archivedAt: row.archivedAt,
@@ -69,14 +72,16 @@ async function loadEndpointMeta(
     const row = await prisma.wikiPage.findUnique({
       where: { id },
       select: {
+        routeCode: true,
         title: true,
         archivedAt: true,
         updatedAt: true,
-        wikiSpace: { select: { workspace: { select: { id: true, name: true } } } },
+        wikiSpace: { select: { workspace: { select: { id: true, slug: true, name: true } } } },
       },
     });
     if (!row) return null;
     return {
+      canonicalPath: wikiPagePath(row.wikiSpace.workspace.slug, row.title, row.routeCode),
       workspaceId: row.wikiSpace.workspace.id,
       workspaceName: row.wikiSpace.workspace.name,
       archivedAt: row.archivedAt,
@@ -87,14 +92,16 @@ async function loadEndpointMeta(
   const row = await prisma.whiteboard.findUnique({
     where: { id },
     select: {
+      routeCode: true,
       title: true,
       archivedAt: true,
       updatedAt: true,
-      workspace: { select: { id: true, name: true } },
+      workspace: { select: { id: true, slug: true, name: true } },
     },
   });
   if (!row) return null;
   return {
+    canonicalPath: whiteboardPath(row.workspace.slug, row.title, row.routeCode),
     workspaceId: row.workspace.id,
     workspaceName: row.workspace.name,
     archivedAt: row.archivedAt,
@@ -163,6 +170,7 @@ async function toTargetDto(
   return {
     id: row.targetId,
     type: row.targetType,
+    canonicalPath: meta.canonicalPath,
     key: meta.key,
     title: meta.title,
     workspaceId: meta.workspaceId,
@@ -303,6 +311,7 @@ export async function listBacklinksForTarget(args: {
     items.push({
       id: row.sourceId,
       type: 'ACTIVITY',
+      canonicalPath: meta.canonicalPath,
       key: meta.key,
       title: meta.title,
       workspaceId: meta.workspaceId,

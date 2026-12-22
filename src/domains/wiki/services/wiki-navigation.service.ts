@@ -1,3 +1,4 @@
+import { wikiPagePath } from '../../../platform/routing/canonical-path.js';
 import prisma from '../../../platform/persistence/prisma.js';
 import { getOrCreateDefaultWikiSpace } from './wiki-space.service.js';
 import { WikiValidationError } from './wiki-page.service.js';
@@ -17,6 +18,8 @@ import {
 type FlatNavRow = {
   id: string;
   parentPageId: string | null;
+  wikiSpace: { workspace: { slug: string } };
+  routeCode: string;
   title: string;
   slug: string;
   sortOrder: number;
@@ -27,6 +30,8 @@ type FlatNavRow = {
 const navSelect = {
   id: true,
   parentPageId: true,
+  wikiSpace: { select: { workspace: { select: { slug: true } } } },
+  routeCode: true,
   title: true,
   slug: true,
   sortOrder: true,
@@ -119,6 +124,7 @@ async function attachHasChildren(
   return rows.map((row) => ({
     id: row.id,
     parentId: row.parentPageId,
+    canonicalPath: wikiPagePath(row.wikiSpace.workspace.slug, row.title, row.routeCode),
     title: row.title,
     slug: row.slug,
     hasChildren: withKids.has(row.id),
@@ -321,6 +327,7 @@ export async function getWikiPageAncestors(pageId: string): Promise<WikiNavAnces
     where: { id: pageId, archivedAt: null },
     select: {
       id: true,
+      wikiSpace: { select: { workspace: { select: { slug: true } } } },
       parentPageId: true,
       wikiSpaceId: true,
     },
@@ -346,6 +353,7 @@ export async function getWikiPageAncestors(pageId: string): Promise<WikiNavAnces
       id: string;
       parentPageId: string | null;
       title: string;
+      routeCode: string;
       slug: string;
       sortOrder: number;
       wikiSpaceId: string;
@@ -356,6 +364,7 @@ export async function getWikiPageAncestors(pageId: string): Promise<WikiNavAnces
         id: true,
         parentPageId: true,
         title: true,
+        routeCode: true,
         slug: true,
         sortOrder: true,
         wikiSpaceId: true,
@@ -371,6 +380,7 @@ export async function getWikiPageAncestors(pageId: string): Promise<WikiNavAnces
       id: row.id,
       parentId: row.parentPageId,
       title: row.title,
+      canonicalPath: wikiPagePath(page.wikiSpace.workspace.slug, row.title, row.routeCode),
       slug: row.slug,
       sortOrder: row.sortOrder,
     });

@@ -162,6 +162,8 @@ export async function queryActivityIdsWithFtsInWorkspace(
 }
 
 export type WikiFtsResultItem = {
+  routeCode: string;
+  workspaceSlug: string;
   id: string;
   title: string;
   slug: string;
@@ -185,8 +187,11 @@ export async function queryWikiPagesWithFts(
 
   if (prefixQ) {
     return prisma.$queryRawUnsafe<WikiFtsResultItem[]>(
-      `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain"
+      `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain",
+              wp."routeCode", w."slug" AS "workspaceSlug"
        FROM "WikiPage" wp
+       INNER JOIN "WikiSpace" ws ON ws."id" = wp."wikiSpaceId"
+       INNER JOIN "Workspace" w ON w."id" = ws."workspaceId"
        WHERE wp."wikiSpaceId"::text = $1
          AND wp."archivedAt" IS NULL
          AND (
@@ -209,8 +214,11 @@ export async function queryWikiPagesWithFts(
   }
 
   return prisma.$queryRawUnsafe<WikiFtsResultItem[]>(
-    `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain"
+    `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain",
+            wp."routeCode", w."slug" AS "workspaceSlug"
      FROM "WikiPage" wp
+     INNER JOIN "WikiSpace" ws ON ws."id" = wp."wikiSpaceId"
+     INNER JOIN "Workspace" w ON w."id" = ws."workspaceId"
      WHERE wp."wikiSpaceId"::text = $1
        AND wp."archivedAt" IS NULL
        AND (
@@ -253,7 +261,7 @@ export async function queryWikiPagesGlobalWithFts(
   if (prefixQ) {
     return prisma.$queryRawUnsafe<WikiGlobalFtsResultItem[]>(
       `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain",
-              ws."workspaceId", w."name" AS "workspaceName"
+              wp."routeCode", w."slug" AS "workspaceSlug", ws."workspaceId", w."name" AS "workspaceName"
        FROM "WikiPage" wp
        INNER JOIN "WikiSpace" ws ON ws."id" = wp."wikiSpaceId"
        INNER JOIN "Workspace" w ON w."id" = ws."workspaceId"
@@ -281,7 +289,7 @@ export async function queryWikiPagesGlobalWithFts(
 
   return prisma.$queryRawUnsafe<WikiGlobalFtsResultItem[]>(
     `SELECT wp."id", wp."title", wp."slug", wp."contentMarkdown", wp."searchExcerptPlain",
-            ws."workspaceId", w."name" AS "workspaceName"
+            wp."routeCode", w."slug" AS "workspaceSlug", ws."workspaceId", w."name" AS "workspaceName"
      FROM "WikiPage" wp
      INNER JOIN "WikiSpace" ws ON ws."id" = wp."wikiSpaceId"
      INNER JOIN "Workspace" w ON w."id" = ws."workspaceId"

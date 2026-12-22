@@ -1,3 +1,4 @@
+import { activityDetailPath } from '../../../../platform/routing/canonical-path.js';
 import prisma from '../../../../platform/persistence/prisma.js';
 import { listDiscoverableWorkspaceIds } from '../../../../platform/authz/workspace-authz.service.js';
 import {
@@ -28,6 +29,7 @@ export type MyTimeActivityDay = {
 
 export type MyTimeActivityRow = {
   id: string;
+  canonicalPath: string;
   key: string;
   summary: string;
   workspaceId: string;
@@ -152,6 +154,7 @@ export async function queryMyTime(input: MyTimeQueryInput): Promise<MyTimeQueryR
     if (!act) {
       act = {
         id: row.activity.id,
+        canonicalPath: activityDetailPath(row.activity.workspace.slug, row.activity.key),
         key: row.activity.key,
         summary: row.activity.summary,
         workspaceId: row.activity.workspaceId,

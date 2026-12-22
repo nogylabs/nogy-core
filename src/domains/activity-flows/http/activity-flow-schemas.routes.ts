@@ -1,3 +1,4 @@
+import { workspaceScreenPath } from '../../../platform/routing/canonical-path.js';
 import { Router } from 'express';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 import { WorkspaceAuthzError } from '../../../platform/authz/workspace-authz.errors.js';
@@ -51,7 +52,7 @@ router.get('/:id/usage', authenticateToken, requireSystemAdmin, async (req, res)
       where: { activityFlowSchemaId: id },
     });
 
-    res.json({ total, workspaces });
+    res.json({ total, workspaces: workspaces.map((w) => ({ ...w, canonicalPath: workspaceScreenPath(w.slug) })) });
   } catch (error) {
     console.error('Get flow schema usage error:', error);
     res.status(500).json({ error: 'Failed to load usage' });

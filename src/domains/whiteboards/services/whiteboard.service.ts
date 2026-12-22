@@ -1,3 +1,4 @@
+import { whiteboardPath } from '../../../platform/routing/canonical-path.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { allocateRoutedIdentity } from '../../../platform/routing/route-code.js';
@@ -49,6 +50,8 @@ function mapUserLite(u: { id: string; email: string | null; fullName: string | n
 
 function toListItem(row: {
   id: string;
+  routeCode: string;
+  workspace: { slug: string };
   workspaceId: string;
   title: string;
   description: string | null;
@@ -62,6 +65,7 @@ function toListItem(row: {
 }): WhiteboardListItemDto {
   return {
     id: row.id,
+    canonicalPath: whiteboardPath(row.workspace.slug, row.title, row.routeCode),
     workspaceId: row.workspaceId,
     title: row.title,
     description: row.description,
@@ -96,6 +100,8 @@ function validateDescription(description: string | null | undefined): string | n
 const listSelect = {
   id: true,
   workspaceId: true,
+  routeCode: true,
+  workspace: { select: { slug: true } },
   title: true,
   description: true,
   documentJson: true,
