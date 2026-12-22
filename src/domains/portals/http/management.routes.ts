@@ -198,6 +198,11 @@ workspacePortalsRouter.post('/:pid/desk',handle(async(req,res)=>{
     res.json(await (await import('../core/sla-rules.js')).listSlaRules(req.params.wid,req.params.pid,req.user));
     return;
   }
+  if(action==='previewSlaRuleChange'){
+    const {previewSlaRuleChange}=await import('../core/sla-rules.js');
+    res.json(await previewSlaRuleChange(req.params.wid,req.params.pid,req.user,req.body));
+    return;
+  }
   if(action==='saveSlaRules'){
     const portal=await (await import('../core/sla-rules.js')).saveSlaRules(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {});
     const listed=await (await import('../core/sla-rules.js')).listSlaRules(req.params.wid,req.params.pid,req.user);

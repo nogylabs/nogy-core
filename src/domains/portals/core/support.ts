@@ -470,14 +470,9 @@ export async function agentQueue(wid:string,pid:string,actor:Actor,q:Input={}){
   return queueRows(queueScope(wid,pid),actor,q,typeof q.filter==='string'?q.filter:'All',{});
 }
 async function queueRows(scope:Prisma.ServiceRequestWhereInput,actor:Actor,q:Input,filter:string,extra:Record<string,Prisma.ServiceRequestWhereInput>){
-  const filters:Record<string,Prisma.ServiceRequestWhereInput>={All:{},...extra,Mine:{activity:{assigneeId:actor.userId}},Unassigned:{activity:{assigneeId:null}},
-    'At risk':{clocks:{some:{endedAt:null,state:'RUNNING',breachedAt:null,notices:{some:{kind:'WARNING'}}}}},Breached:{clocks:{some:{breachedAt:{not:null}}}}};
+  const filters=queueFilters(actor.userId,extra);
   if(!Object.hasOwnProperty.call(filters,filter))invalid('Unknown queue');
-  const term=typeof q.search==='string'?q.search.trim().slice(0,120):'';
-  if(term){
-    const match={contains:term,mode:'insensitive' as const};
-    scope={AND:[scope,{OR:[{publicSummary:match},{activity:{key:match}},{audience:{brandName:match}},{requestType:{displayName:match}},{requester:{email:match}}]}]};
-  }
+  scope=queueSearch(scope,q);
   const where={AND:[scope,filters[filter]]};
   const cursor=typeof q.cursor==='string'?q.cursor:undefined;
   if(cursor && !await prisma.serviceRequest.count({where:{...where,publicRef:cursor}}))throw miss();
@@ -567,6 +562,9 @@ export async function workspaceQueue(wid:string,actor:Actor,q:Input){
   const ids=portals.map(p=>p.id);
   const scope:Prisma.ServiceRequestWhereInput={activity:{AND:[{workspaceId:wid,archivedAt:null,deletedAt:null},config.activity]},
     requestType:{portalId:{in:ids}},...(config.typeIds.length?{requestTypeId:{in:config.typeIds}}:{})};
+  return queueRows(scope,actor,q,filter,await queueStatuses(ids));
+}
+export async function queueStatuses(ids:string[]){
   const bindings=await prisma.portalRequestType.findMany({where:{portalId:{in:ids}},select:{id:true,statusMap:true}});
   function withStatus(labels:string[]):Prisma.ServiceRequestWhereInput {
     return {OR:bindings.map(binding=>{
@@ -576,7 +574,7 @@ export async function workspaceQueue(wid:string,actor:Actor,q:Input){
       return {requestTypeId:binding.id,activity:{currentStatus:{key:fallback?{notIn:keys}:{in:keys}}}};
     })};
   }
-  return queueRows(scope,actor,q,filter,{Open:withStatus(['Open','In progress','Waiting for you','In review']),'Waiting for customer':withStatus(['Waiting for you'])});
+  return {Open:withStatus(['Open','In progress','Waiting for you','In review']),'Waiting for customer':withStatus(['Waiting for you'])};
 }
 export async function workspaceTypes(wid:string,actor:Actor){
   
@@ -585,3 +583,18 @@ export async function workspaceTypes(wid:string,actor:Actor){
   await requireAgent(wid,portals[0].id,actor);
   return prisma.portalRequestType.findMany({where:{portalId:{in:portals.map(p=>p.id)},enabled:true},select:{id:true,displayName:true,portal:{select:{name:true}}}});
 }
+
+export function queueFilters(userId:string,extra:Record<string,Prisma.ServiceRequestWhereInput>){
+  const filters:Record<string,Prisma.ServiceRequestWhereInput>={All:{},...extra,Mine:{activity:{assigneeId:userId}},Unassigned:{activity:{assigneeId:null}},
+    'At risk':{clocks:{some:{endedAt:null,state:'RUNNING',breachedAt:null,notices:{some:{kind:'WARNING'}}}}},Breached:{clocks:{some:{breachedAt:{not:null}}}}};
+  return filters;
+}
+export function queueSearch(scope:Prisma.ServiceRequestWhereInput,q:Input){
+  const term=typeof q.search==='string'?q.search.trim().slice(0,120):'';
+  if(term){
+    const match={contains:term,mode:'insensitive' as const};
+    scope={AND:[scope,{OR:[{publicSummary:match},{activity:{key:match}},{audience:{brandName:match}},{requestType:{displayName:match}},{requester:{email:match}}]}]};
+  }
+  return scope;
+}
+export const staffQueueSource:WorkspaceQueueScope=(...args)=>resolveQueue(...args);

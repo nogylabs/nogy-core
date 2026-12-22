@@ -1,3 +1,4 @@
+import {staffRequestsRouter} from '../../domains/portals/http/staff-requests.query.routes.js';
 import { publicRedirect } from '../../domains/portals/http/public-redirect.routes.js';
 import { bindQueueAccess,workspaceQueueSource } from '../../domains/boards/shared/queue-configuration.js';
 import { bindWorkspaceQueue, requireAgent, bindCustomerWorkflow } from '../../domains/portals/core/support.js';
@@ -89,6 +90,7 @@ export function registerApiRoutes(app: Express): void {
   app.use('/api/portal-redirect',publicRedirect);
   app.use('/api/help-centre', helpCentreStaffRouter);
   app.use('/api/admin/portals', portalPolicyRouter);
+  app.use('/api/portals/staff/requests', staffRequestsRouter);
   app.use('/api/workspaces/:wid/portals', workspacePortalsRouter);
   app.use('/api/workspaces', workspaceCatalogueRouter);
   app.use('/api/route-resolution', routeResolutionRouter);

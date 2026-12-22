@@ -4,7 +4,7 @@ import { type Calendar, formatter, toMinute, iso } from '../../../shared/utils/s
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { change, read, type Actor } from './registry.js';
-import { invalid, text, RegistryError } from './validation.js';
+import { body as checkedBody, invalid, text, RegistryError } from './validation.js';
 
 type Tx = Prisma.TransactionClient;
 type Input = Record<string, unknown>;
@@ -180,10 +180,7 @@ export async function listSlaRules(wid: string, pid: string, actor: Actor) {
   }};
 }
 
-export function saveSlaRules(wid: string, pid: string, actor: Actor, match: string | undefined, body: Input) {
-  return change(wid, pid, actor, match, 'PORTAL_SLA_RULE', async (tx, p) => {
-    if (p.type !== 'SERVICE_DESK') invalid('Choose a service desk');
-    const rows = body.rules;
+async function validateRules(tx:Tx,wid:string,pid:string,rows:unknown){
     if (!Array.isArray(rows)) invalid('Provide rules');
     const normalized = rows.map((raw, index) => {
       if (!raw || typeof raw !== 'object') invalid('Invalid rule');
@@ -216,6 +213,13 @@ export function saveSlaRules(wid: string, pid: string, actor: Actor, match: stri
     }
     if (!fallback) invalid('Keep a desk default as the last rule');
     if (normalized.some(r=>r.business && r.enabled)) await calendar(tx);
+    return {normalized,keepIds,options};
+}
+
+export function saveSlaRules(wid: string, pid: string, actor: Actor, match: string | undefined, body: Input) {
+  return change(wid, pid, actor, match, 'PORTAL_SLA_RULE', async (tx, p) => {
+    if (p.type !== 'SERVICE_DESK') invalid('Choose a service desk');
+    const {normalized,keepIds}=await validateRules(tx,wid,pid,body.rules);
     await tx.portalSlaRule.deleteMany({
       where: { portalId: pid, ...(keepIds.length ? { id: { notIn: keepIds } } : {}) },
     });
@@ -262,4 +266,64 @@ export async function testSlaRules(wid: string, pid: string, actor: Actor, body:
   verifyChoices({requestTypeIds:[ctx.requestTypeId], priorityKeys:ctx.priorityKey?[ctx.priorityKey]:[],
     organizationPortalIds:ctx.organizationPortalId?[ctx.organizationPortalId]:[]}, await choices(prisma,wid,pid));
   return { matched: await matchSlaTargets(prisma, pid, ctx) };
+}
+
+const editable=['name',...conditionKeys,'responseMinutes','resolutionMinutes','business'];
+export function proposeRuleChange(current:TargetRule[],input:Input){
+  const operation=input.operation;
+  if(!['create','edit','enable','disable'].includes(String(operation)))invalid('Unsupported SLA operation');
+  const changes=operation==='create'||operation==='edit';
+  checkedBody(input,['action','operation','cases',...(operation==='create'?[]:['ruleId']),...(changes?editable:[])]);
+  const patch=Object.fromEntries(editable.filter(k=>k in input).map(k=>[k,input[k]]));
+  if(changes&&!Object.keys(patch).length)invalid('Specify a rule change');
+  if('business' in patch&&typeof patch.business!=='boolean')invalid('Invalid business hours flag');
+  for(const k of conditionKeys)if(k in patch&&!Array.isArray(patch[k]))invalid('Invalid condition list');
+  const draft:Input[]=current.map(r=>({...r}));
+  if(!draft.length||conditionKeys.some(k=>ids(draft[draft.length-1][k]).length))invalid('Configure a desk default first');
+  let index=draft.length-1;
+  if(operation==='create'){
+    if(!conditionKeys.some(k=>ids(patch[k]).length))invalid('New rules require a condition');
+    draft.splice(index,0,{...patch,enabled:true});
+  }else{
+    const id=text(input.ruleId,'rule ID');
+    index=current.findIndex(r=>r.id===id);
+    if(index<0)invalid('Choose a saved rule with a stable ID');
+    draft[index]={...draft[index],...(operation==='edit'?patch:{enabled:operation==='enable'})};
+  }
+  return {draft,index};
+}
+
+export function compareTargets(current:TargetRule[],candidate:TargetRule[],index:number,ctx:SlaMatchContext){
+  const before=selectTargets(current,ctx),after=selectTargets(candidate,ctx);
+  const rule=candidate[index];
+  const shadowedBy:Record<string,string>={};
+  for(const goal of ['response','resolution'] as const){
+    const winner=after[goal];
+    if(rule.enabled&&ruleMatches(rule,ctx)&&rule[goal==='response'?'responseMinutes':'resolutionMinutes']!=null&&winner&&
+      candidate.slice(0,index).some(r=>r.id===winner.ruleId))shadowedBy[goal]=winner.ruleName;
+  }
+  const both=(x:typeof before)=>({response:x.response??null,resolution:x.resolution??null});
+  return {inputs:ctx,before:both(before),after:both(after),shadowedBy};
+}
+
+export async function previewSlaRuleChange(wid:string,pid:string,actor:Actor,input:Input){
+  await read(wid,pid,actor);
+  const {revision}=await requireDesk(wid,pid);
+  if(!Array.isArray(input.cases)||input.cases.length<1||input.cases.length>10)invalid('Supply 1–10 sample cases');
+  const current=await deskRules(prisma,pid);
+  const {draft,index}=proposeRuleChange(current,input);
+  const {normalized:rules,options}=await validateRules(prisma,wid,pid,draft);
+  const candidate=rules.map((r,i)=>({...r,id:r.id||'proposed-'+i,revision:(Number(draft[i].revision)||0)+1}));
+  const cases=input.cases.map(raw=>{
+    const sample=checkedBody(raw,['requestTypeId','priorityKey','organizationPortalId']);
+    const ctx={
+      requestTypeId:text(sample.requestTypeId,'request type'),
+      priorityKey:sample.priorityKey==null?null:text(sample.priorityKey,'priority'),
+      organizationPortalId:sample.organizationPortalId==null||sample.organizationPortalId===NO_ORGANISATION?null:text(sample.organizationPortalId,'organisation')
+    };
+    verifyChoices({requestTypeIds:[ctx.requestTypeId],priorityKeys:ctx.priorityKey?[ctx.priorityKey]:[],
+      organizationPortalIds:ctx.organizationPortalId?[ctx.organizationPortalId]:[]},options);
+    return compareTargets(current,candidate,index,ctx);
+  });
+  return {baseRevision:revision,change:{operation:input.operation,index,previous:input.operation==='create'?null:current[index],proposed:rules[index]},rules,cases};
 }

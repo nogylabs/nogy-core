@@ -52,3 +52,27 @@ test('first enabled match per field, scoped conditions and disabled fallback',()
   assert.deepEqual(selectTargets([rule],{...ctx,organizationPortalId:'b'}),{});
   assert.deepEqual(selectTargets([rule],{...ctx,requestTypeId:'access'}),{});
 });
+
+import {compareTargets,proposeRuleChange} from './sla-rules.js';
+test('preview preserves order, reports earlier winners and keeps controls unchanged',()=>{
+  const base={id:'default',name:'Fallback',business:false,revision:2,enabled:true,responseMinutes:40,
+    resolutionMinutes:120,requestTypeIds:[],priorityKeys:[] as string[],organizationPortalIds:[]};
+  const first={...base,id:'first',name:'Priority',priorityKeys:['high'],responseMinutes:5,resolutionMinutes:null};
+  const current=[first,base];
+  const create={operation:'create',requestTypeIds:['t'],name:'Type',responseMinutes:10,resolutionMinutes:70};
+  const {draft,index}=proposeRuleChange(current,create);
+  assert.deepEqual(draft.map(r=>r.id),['first',undefined,'default']);
+  const candidate=[first,{...base,...create,id:'new'},base];
+  const sample={requestTypeId:'t',priorityKey:'high',organizationPortalId:null};
+  const result=compareTargets(current,candidate,index,sample);
+  assert.deepEqual(result.shadowedBy,{response:'Priority'});
+  assert.equal(result.after.resolution?.minutes,70);
+  assert.equal(result.before.resolution?.minutes,120);
+  const control=compareTargets(current,candidate,index,{...sample,requestTypeId:'other'});
+  assert.deepEqual(control.before,control.after);
+  for(const operation of ['enable','disable'])assert.equal(proposeRuleChange(current,{operation,ruleId:'first'}).draft[0].enabled,operation==='enable');
+  assert.equal(proposeRuleChange(current,{operation:'edit',ruleId:'first',responseMinutes:7}).draft[0].responseMinutes,7);
+  assert.equal(first.responseMinutes,5);
+  for(const input of [{operation:'delete'}, {...create,order:1},{...create,requestTypeIds:[]},{operation:'edit',ruleId:'',name:'x'}])
+    assert.throws(()=>proposeRuleChange(current,input));
+});
