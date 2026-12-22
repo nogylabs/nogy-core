@@ -1,16 +1,17 @@
+import { invitationSettings, invitationActions, issueActivation, manageInvitation, newAccountToken } from '../core/account-links.js';
 import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
 import { loadAvatarMetaByUserIds, toUserLiteDto } from '../user-avatar-enrichment.service.js';
-import { sendActivationEmail, sendPasswordResetEmail } from '../../../platform/email/email.service.js';
+import { sendPasswordResetEmail } from '../../../platform/email/email.service.js';
 import { deleteSystemUser } from '../core/system-user-delete.service.js';
 import { archiveUser } from '../services/archive-user.service.js';
 import { restoreUser } from '../services/restore-user.service.js';
 import { anonymizeUser } from '../services/anonymize-user.service.js';
 import { UserLifecycleError } from '../services/user-lifecycle.errors.js';
 import { findUserByEmail } from '../user-email-lookup.js';
-import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin } from '../../../platform/auth/auth-middleware.js';
+import { authenticateToken, requireSystemAdmin, requireAdminOrSystemAdmin, requireSessionJwt } from '../../../platform/auth/auth-middleware.js';
 import {
   adminCreatableRoles,
   adminUserAllowedActions,
@@ -97,8 +98,18 @@ router.use('/workspace-notification-defaults', systemWorkspaceNotificationDefaul
 router.use('/priority-scheme', systemPrioritySchemeRoutes);
 router.use('/worker-health', systemWorkerHealthRoutes);
 
-// Users - List users (SYSTEM_ADMIN and ADMIN see every account)
-// GET /api/system/users - List users
+router.post('/users/:id/invitation-link', authenticateToken, requireSessionJwt, requireSystemAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const result = await manageInvitation(req.params.id, req.body?.action);
+    if (!result) return res.status(409).json({ message: 'Invitation unavailable. Refresh Manage Users.' });
+    if (result.sent === false) return res.status(502).json({ message: 'Could not send invitation. Please retry.' });
+    return res.json(result);
+  } catch {
+    return res.status(500).json({ message: 'Unable to process invitation.' });
+  }
+});
+
 router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, res) => {
   try {
     const current = (req as any).user as { userId: string; email: string; globalRole: string };
@@ -135,6 +146,10 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
     const activeSystemAdmins = await countActiveSystemAdmins();
 
     const avatarByUserId = await loadAvatarMetaByUserIds(users.map((u) => u.id));
+    const invitations = current.globalRole === 'SYSTEM_ADMIN' && (req as any).authMethod === 'jwt'
+      ? await invitationSettings()
+      : null;
+    const actions = invitations ? await invitationActions(invitations.delivery) : null;
     const enriched = users.map((u) => {
       const lite = toUserLiteDto(
         { id: u.id, email: u.email, fullName: u.fullName, lifecycleStatus: u.lifecycleStatus },
@@ -148,6 +163,7 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
         avatarFileId: lite.avatarFileId,
         avatarVersion: lite.avatarVersion,
         avatarUrl: lite.avatarUrl,
+        invitationAction: actions?.get(u.id),
         allowedActions: adminUserAllowedActions({
           actorRole: current.globalRole,
           targetRole: u.globalRole,
@@ -163,6 +179,7 @@ router.get('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, r
       users: enriched,
       viewer: {
         globalRole: current.globalRole,
+        manualInvitations: invitations?.delivery === false,
         canCreateUsers: adminCreatableRoles(current.globalRole).length > 0,
         creatableRoles: adminCreatableRoles(current.globalRole),
       },
@@ -327,6 +344,15 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
       return res.status(403).json({ success: false, message: 'Administrators cannot assign System Administrator role' });
     }
 
+    if (req.body.manualInvitation === true) {
+      if (actor.globalRole !== 'SYSTEM_ADMIN' || (req as any).authMethod !== 'jwt') {
+        return res.status(403).json({ message: 'System administrator login required.' });
+      }
+      if (password || sendEmail || (await invitationSettings()).delivery) {
+        return res.status(409).json({ message: 'Manual invitations unavailable. Refresh Manage Users.' });
+      }
+    }
+
     // Check if user already exists
     const existing = await findUserByEmail(email);
 
@@ -380,69 +406,9 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
       },
     });
 
-    // If no password provided OR sendEmail is requested, create activation token
-    let emailSent = false;
-    let settings = null;
-    if (!password || sendEmail) {
-      settings = await prisma.instanceSettings.findUnique({
-        where: { id: 'INSTANCE' },
-        select: { passwordTokenTTLHours: true, smtpEnabled: true },
-      });
-
-      const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
-      const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
-
-      await prisma.passwordToken.create({
-        data: {
-          userId: user.id,
-          token,
-          purpose: 'ACCOUNT_ACTIVATION',
-          expiresAt,
-          used: false,
-        },
-      });
-
-      // Send activation email if sendEmail is requested AND SMTP is enabled
-      if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
-        console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
-        console.log(`[EMAIL] Sending activation email to ${email}...`);
-        
-        emailSent = await sendActivationEmail(email, token, tokenTTLHours);
-        
-        if (emailSent) {
-          console.log(`[EMAIL] Activation email sent successfully to ${email}`);
-        } else {
-          console.warn(`[EMAIL] Failed to send activation email to ${email} - token is still valid for ${tokenTTLHours}h`);
-        }
-      } else if (sendEmail && !smtpDeliveryEnabled(settings?.smtpEnabled)) {
-        console.warn(`[EMAIL] Email invitation requested but SMTP is not enabled for ${email}`);
-        const frontendUrl = process.env.FRONTEND_URL;
-        if (frontendUrl) {
-          console.log(`[INFO] Activation link: ${frontendUrl}/activate/${token}`);
-        } else {
-          console.log(`[INFO] Activation path: /activate/${token}`);
-        }
-      } else {
-        console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
-        const frontendUrl = process.env.FRONTEND_URL;
-        if (frontendUrl) {
-          console.log(`[INFO] SMTP not configured - activation link: ${frontendUrl}/activate/${token}`);
-        } else {
-          console.warn('[WARN] FRONTEND_URL is not configured; unable to render full activation link.');
-          console.log(`[INFO] Activation path: /activate/${token}`);
-        }
-      }
-    }
-
-    // Determine response message based on whether email was sent
-    let responseMessage = 'User created successfully';
-    if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
-      responseMessage = emailSent 
-        ? 'User created successfully. Activation email sent.'
-        : 'User created successfully, but activation email failed to send. Token is still valid.';
-    }
+    const responseMessage = !password || sendEmail
+      ? await issueActivation(user.id, email, Boolean(sendEmail))
+      : 'User created successfully';
 
     res.status(201).json({
       success: true,
@@ -454,7 +420,7 @@ router.post('/users', authenticateToken, requireAdminOrSystemAdmin, async (req, 
       },
     });
   } catch (error) {
-    console.error('Create user error:', error);
+    console.error('Create user error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
@@ -615,8 +581,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
       }
 
       const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
-      const resetToken =
-        Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      const resetToken = newAccountToken();
       const expiresAt = new Date();
       expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -660,7 +625,7 @@ router.patch('/users/:id', authenticateToken, requireAdminOrSystemAdmin, async (
     try {
       return sendLifecycleError(res, error);
     } catch {
-      console.error('Update user error:', error);
+      console.error('Update user error');
       res.status(500).json({ success: false, message: 'Internal server error' });
     }
   }

@@ -2,8 +2,9 @@
 
 Thank you for your interest in NogyLabs Ltd projects.
 
-This repository is **private** and accessible only to approved collaborators.
-When we open selected repositories publicly, the following principles will apply:
+This repository is source-available under the [nogy Community License](LICENSE).
+Contributions are currently limited to approved collaborators, and the following
+principles apply:
 
 1. **Code Standards**  
    - Use conventional commits (`feat:`, `fix:`, `chore:`).  

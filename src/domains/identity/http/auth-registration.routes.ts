@@ -1,5 +1,5 @@
+import { newAccountToken } from '../core/account-links.js';
 import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
-import {randomBytes} from 'node:crypto';
 import type {Request,Response} from 'express';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
@@ -102,7 +102,7 @@ export async function registerAccount(req:Request,res:Response, portalUrl?:strin
     });
 
     const tokenTTLHours = emailSettings?.passwordTokenTTLHours || 48;
-    const activationToken = randomBytes(32).toString('base64url');
+    const activationToken = newAccountToken();
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -151,8 +151,6 @@ export async function registerAccount(req:Request,res:Response, portalUrl?:strin
       } else {
         console.warn(`[AUTH] Failed to send activation email to ${email}`);
       }
-    } else {
-      console.log(`[AUTH] SMTP not enabled - activation link: /activate/${activationToken}`);
     }
 
     console.log(`[AUTH] User self-registered (pending email verification): ${email}`);
@@ -169,7 +167,7 @@ export async function registerAccount(req:Request,res:Response, portalUrl?:strin
       emailSent,
     });
   } catch (error) {
-    console.error('Register error:', error);
+    console.error('Register error');
 
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === 'P2002') {
@@ -327,7 +325,7 @@ export async function activateAccount(req:Request,res:Response, portalUrl?:strin
       },
     });
   } catch (error) {
-    console.error('Activate account error:', error);
+    console.error('Activate account error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 }
@@ -403,7 +401,7 @@ export async function recoverAccount(req:Request,res:Response, portalUrl?:string
     }
 
     const tokenTTLHours = instanceSettings?.passwordTokenTTLHours || 48;
-    const resetToken = randomBytes(32).toString('base64url');
+    const resetToken = newAccountToken();
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -450,7 +448,7 @@ export async function recoverAccount(req:Request,res:Response, portalUrl?:string
       });
     }
   } catch (error) {
-    console.error('Forgot password error:', error);
+    console.error('Forgot password error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 }
@@ -555,7 +553,7 @@ export async function resetAccount(req:Request,res:Response, portalUrl?:string) 
       },
     });
   } catch (error) {
-    console.error('Reset password error:', error);
+    console.error('Reset password error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 }

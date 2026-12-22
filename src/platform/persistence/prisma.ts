@@ -20,11 +20,12 @@ function createPrismaClient(): PrismaClient {
   if (url) {
     process.env.DATABASE_URL = url;
     return new PrismaClient({
+      errorFormat: 'minimal',
       datasources: { db: { url } },
       log: prismaLogLevels(),
     });
   }
-  return new PrismaClient({ log: prismaLogLevels() });
+  return new PrismaClient({ errorFormat: 'minimal', log: prismaLogLevels() });
 }
 
 /** Lazily creates Prisma after persisted config / env is available (NGB-031). */

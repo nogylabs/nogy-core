@@ -1,9 +1,8 @@
-import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
+import { issueActivation } from '../core/account-links.js';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
 import { findUserByEmail } from '../user-email-lookup.js';
-import { sendActivationEmail } from '../../../platform/email/email.service.js';
 import { authenticateToken, requireSystemAdmin } from '../../../platform/auth/auth-middleware.js';
 
 const router = Router();
@@ -98,69 +97,9 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
       },
     });
 
-    // If no password provided OR sendEmail is requested, create activation token
-    let emailSent = false;
-    let settings = null;
-    if (!password || sendEmail) {
-      settings = await prisma.instanceSettings.findUnique({
-        where: { id: 'INSTANCE' },
-        select: { passwordTokenTTLHours: true, smtpEnabled: true },
-      });
-
-      const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
-      const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
-
-      await prisma.passwordToken.create({
-        data: {
-          userId: user.id,
-          token,
-          purpose: 'ACCOUNT_ACTIVATION',
-          expiresAt,
-          used: false,
-        },
-      });
-
-      // Send activation email if sendEmail is requested AND SMTP is enabled
-      if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
-        console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
-        console.log(`[EMAIL] Sending activation email to ${email}...`);
-        
-        emailSent = await sendActivationEmail(email, token, tokenTTLHours);
-        
-        if (emailSent) {
-          console.log(`[EMAIL] Activation email sent successfully to ${email}`);
-        } else {
-          console.warn(`[EMAIL] Failed to send activation email to ${email} - token is still valid for ${tokenTTLHours}h`);
-        }
-      } else if (sendEmail && !smtpDeliveryEnabled(settings?.smtpEnabled)) {
-        console.warn(`[EMAIL] Email invitation requested but SMTP is not enabled for ${email}`);
-        const frontendUrl = process.env.FRONTEND_URL;
-        if (frontendUrl) {
-          console.log(`[INFO] Activation link: ${frontendUrl}/activate/${token}`);
-        } else {
-          console.log(`[INFO] Activation path: /activate/${token}`);
-        }
-      } else {
-        console.log(`[INFO] Activation token generated for ${email}: ${token} (expires in ${tokenTTLHours}h)`);
-        const frontendUrl = process.env.FRONTEND_URL;
-        if (frontendUrl) {
-          console.log(`[INFO] SMTP not configured - activation link: ${frontendUrl}/activate/${token}`);
-        } else {
-          console.warn('[WARN] FRONTEND_URL is not configured; unable to render full activation link.');
-          console.log(`[INFO] Activation path: /activate/${token}`);
-        }
-      }
-    }
-
-    // Determine response message based on whether email was sent
-    let responseMessage = 'User created successfully';
-    if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
-      responseMessage = emailSent 
-        ? 'User created successfully. Activation email sent.'
-        : 'User created successfully, but activation email failed to send. Token is still valid.';
-    }
+    const responseMessage = !password || sendEmail
+      ? await issueActivation(user.id, email, Boolean(sendEmail))
+      : 'User created successfully';
 
     res.status(201).json({
       success: true,
@@ -172,7 +111,7 @@ router.post('/', authenticateToken, requireSystemAdmin, async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Create user error:', error);
+    console.error('Create user error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
@@ -210,7 +149,7 @@ router.patch('/:id', authenticateToken, requireSystemAdmin, async (req, res) => 
       user,
     });
   } catch (error) {
-    console.error('Update user error:', error);
+    console.error('Update user error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
