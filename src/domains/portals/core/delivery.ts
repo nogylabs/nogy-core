@@ -8,6 +8,7 @@ import { resolveAddress } from './path-resolution.js';
 import { resolveHelpSpace } from './help-centre-resolution.js';
 import { resolvePortalHost } from './host-resolution.js';
 import { portalOrigin } from './identity.js';
+import { activityDetailPath } from '../../../platform/routing/canonical-path.js';
 
 export async function enqueue(tx:Prisma.TransactionClient,requestRef:string,event:string,recipientKind:string,recipientId:string){
   const key={requestRef,event,recipientKind,recipientId};
@@ -15,7 +16,7 @@ export async function enqueue(tx:Prisma.TransactionClient,requestRef:string,even
 }
 async function authorizedMail(id:string){
   const job=await prisma.portalDelivery.findUniqueOrThrow({where:{id},include:{request:{include:{
-    activity:{include:{workspace:{select:{visibility:true,lifecycleStatus:true}}}},audience:{include:{organization:true}},requestType:{include:{portal:{include:{domains:{where:{primary:true,detachedAt:null}}}}}}
+    activity:{include:{workspace:{select:{visibility:true,lifecycleStatus:true,slug:true}}}},audience:{include:{organization:true}},requestType:{include:{portal:{include:{domains:{where:{primary:true,detachedAt:null}}}}}}
   }}}});
   const r=job.request, org=r.audience,portal=r.requestType.portal;
   if((org?(!org.enabled || org.organization.disabledAt || org.portalId!==portal.id):r.visibility!=='OWN') || r.activity.deletedAt || r.activity.archivedAt || r.activity.workspace.visibility!=='PRIVATE' ||
@@ -45,8 +46,9 @@ async function authorizedMail(id:string){
   const fallback=await deskNotificationRecipient(p.workspaceId,r.activity.assigneeId);
   const owner=await prisma.workspace.findUnique({where:{id:p.workspaceId},select:{ownerUserId:true}});
   if(user.id!==fallback && !(job.event.startsWith('SLA:') && owner?.ownerUserId===user.id && await isEligibleDeskUser(user.id,p.workspaceId,'VIEW_ACTIVITIES')))return;
-  const href=(process.env.FRONTEND_URL || 'http://localhost:8080')+'/workspaces/'+p.workspaceId+'/portals/'+p.id+'/queue';
-  return {to:user.email,subject:job.event.startsWith('SLA:')?'Service level alert':'Customer reply',text:'Review the request in the agent queue: '+href};
+  const ws=r.activity.workspace.slug || p.workspaceId;
+  const href=(process.env.FRONTEND_URL || 'http://localhost:8080')+activityDetailPath(ws,r.activity.key);
+  return {to:user.email,subject:job.event.startsWith('SLA:')?'Service level alert':'Customer reply',text:'Open the request: '+href};
 }
 export async function deliverUpdates(){
   if(!process.env.PORTAL_MAIL_HOST)return;

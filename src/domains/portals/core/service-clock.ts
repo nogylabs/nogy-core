@@ -1,52 +1,14 @@
+import { type Calendar, type ClockSnapshot, day, intervals, formatter, elapsedSeconds,  } from '../../../shared/utils/service-time.js';
+export { elapsedSeconds } from '../../../shared/utils/service-time.js';
 import { enqueue } from './delivery.js';
 import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
 import { change, type Actor } from './registry.js';
+import { calendar, matchSlaTargets } from './sla-rules.js';
 import { invalid, text } from './validation.js';
 
 type Tx=Prisma.TransactionClient;
-type Calendar={zone:string;days:number[];start:string;end:string;holidays:{start:string;end:string;annual:boolean}[]};
-type ClockSnapshot={minutes:number;calendar:Calendar|null;fieldName:string;revision:number};
-const day=86400000;
-const minute=60000;
-const toMinute=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3,5));
-const iso=(d:Date)=>d.toISOString().slice(0,10);
-const formatter=(zone:string)=>new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function zoneParts(f:Intl.DateTimeFormat,utc:number){
-  const p=Object.fromEntries(f.formatToParts(new Date(utc)).map(x=>[x.type,x.value]));
-  return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute);
-}
-function workingDate(cal:Calendar,stamp:number){
-  const date=new Date(stamp),key=iso(date);
-  return cal.days.includes(date.getUTCDay()) && !cal.holidays.some(h=>{
-    const [a,b,v]=h.annual?[h.start.slice(5),h.end.slice(5),key.slice(5)]:[h.start,h.end,key];
-    return a<=b?v>=a&&v<=b:v>=a||v<=b;
-  });
-}
-// Partition a UTC day at offset transitions. The overlap calculation then treats both
-// occurrences of an autumn hour independently and skips nonexistent spring minutes.
-function intervals(startUtc:number,cal:Calendar,f:Intl.DateTimeFormat){
-  const from=Math.floor(startUtc/day)*day,end=from+day,spans:[number,number][]=[];
-  const offset=(t:number)=>zoneParts(f,t)-t;
-  let lo=from;
-  while(lo<end){
-    const off=offset(lo);let hi=end;
-    if(off!==offset(end-minute)){
-      let a=lo/minute,b=(end-minute)/minute;
-      while(b-a>1){const mid=Math.floor((a+b)/2);if(offset(mid*minute)===off)a=mid;else b=mid;}
-      hi=b*minute;
-    }
-    const localLo=lo+off,localEnd=hi+off;
-    for(let date=Math.floor(localLo/day)*day;date<localEnd;date+=day){
-      if(!workingDate(cal,date))continue;
-      const a=Math.max(lo,date+toMinute(cal.start)*minute-off),b=Math.min(hi,date+toMinute(cal.end)*minute-off);
-      if(b>a)spans.push([a,b]);
-    }
-    lo=hi;
-  }
-  return spans;
-}
 export function serviceDeadline(start:Date,seconds:number,cal:Calendar|null){
   if(!cal)return new Date(+start+seconds*1000);
   let remaining=seconds*1000;
@@ -56,20 +18,6 @@ export function serviceDeadline(start:Date,seconds:number,cal:Calendar|null){
     for(const [a,b] of intervals(d,cal,f)){const left=Math.max(+start,a);if(left>=b)continue;if(remaining<=b-left)return new Date(left+remaining);remaining-=b-left;}
   }
   invalid('The target exceeds the working calendar horizon');
-}
-export function elapsedSeconds(start:Date,end:Date,cal:Calendar|null){
-  if(!cal)return Math.max(0,(+end-+start)/1000);
-  const f=formatter(cal.zone);let total=0;
-  for(let d=Math.floor(+start/day)*day;d<+end;d+=day)for(const [a,b] of intervals(d,cal,f))total+=Math.max(0,Math.min(b,+end)-Math.max(a,+start));
-  return total/1000;
-}
-async function calendar(tx:Tx):Promise<Calendar>{
-  const [row,settings]=await Promise.all([tx.workingCalendar.findUnique({where:{instanceKey:'INSTANCE'},include:{holidays:true}}),tx.instanceSettings.findUnique({where:{id:'INSTANCE'}})]);
-  if(!row || !settings)invalid('Configure the instance working calendar first');
-  const days=row.workingDays;
-  if(!Array.isArray(days) || !days.length || days.some(v=>!Number.isInteger(v)||Number(v)<0||Number(v)>6) || toMinute(row.workEndTime)<=toMinute(row.workStartTime))invalid('Invalid working calendar');
-  formatter(settings.defaultTimezone);
-  return {zone:settings.defaultTimezone,days:days as number[],start:row.workStartTime,end:row.workEndTime,holidays:row.holidays.map(h=>({start:iso(h.startDate),end:iso(h.endDate || h.startDate),annual:h.repeatYearly}))};
 }
 export function policy(wid:string,pid:string,actor:Actor,match:string|undefined,input:Record<string,unknown>){
   return change(wid,pid,actor,match,'PORTAL_SLA_POLICY',async(tx,p)=>{
@@ -88,13 +36,29 @@ export function policy(wid:string,pid:string,actor:Actor,match:string|undefined,
 }
 export async function beginClocks(tx:Tx,pid:string,ref:string,priority:string|null,at:Date,reopen?:string[]){
   const policies=await tx.portalSlaPolicy.findMany({where:{portalId:pid,active:true},include:{field:{select:{name:true}}}});
-  const cal=policies.some(p=>p.business)?await calendar(tx):null;
+  const request=await tx.serviceRequest.findUnique({where:{publicRef:ref},select:{requestTypeId:true,organizationPortalId:true}});
+  if (!request) return;
+  const matched = await matchSlaTargets(tx,pid,{
+    requestTypeId:request.requestTypeId,
+    priorityKey:priority,
+    organizationPortalId:request.organizationPortalId,
+  });
+  const needsBusiness = matched.response?.business || matched.resolution?.business;
+  const cal=needsBusiness?await calendar(tx):null;
   for(const p of policies){
     if(reopen && !reopen.includes(p.goal))continue;
     const last=reopen?await tx.portalSlaCycle.findFirst({where:{requestRef:ref,policyId:p.id},orderBy:{number:'desc'}}):null;
     if(last && (!last.endedAt || (p.goal==='FIRST_RESPONSE' && last.state!=='EXCLUDED')))continue;
-    const minutes=Number((p.targets as Record<string,number>)[priority||'']) || p.minutes;
-    const snap:ClockSnapshot={minutes,calendar:p.business?cal:null,fieldName:p.field.name,revision:p.revision};
+    const ruleHit=p.goal==='FIRST_RESPONSE'?matched.response:matched.resolution;
+    if (!ruleHit) continue;
+    const {minutes,business}=ruleHit;
+    const snap:ClockSnapshot&{ruleId?:string;ruleName?:string}={
+      minutes,
+      calendar:business?cal:null,
+      fieldName:p.field.name,
+      revision:ruleHit?.revision ?? p.revision,
+      ...(ruleHit?{ruleId:ruleHit.ruleId,ruleName:ruleHit.ruleName}:{}),
+    };
     await tx.portalSlaCycle.create({data:{requestRef:ref,policyId:p.id,number:(last?.number || 0)+1,goal:p.goal,snapshot:snap,nextWakeAt:serviceDeadline(at,minutes*48,snap.calendar),startedAt:at,runningFrom:at,remainingSeconds:minutes*60,dueAt:serviceDeadline(at,minutes*60,snap.calendar),state:'RUNNING'}});
   }
 }

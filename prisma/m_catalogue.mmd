@@ -61,10 +61,6 @@ erDiagram
   USER ||--o{ CATALOGUE_ENTITY : creates
 
   %% Portal domain references
-  CATALOGUE_ENTITY ||--o{ PORTAL_OFFERING : entity
-  PRODUCT_VERSION |o--o{ PORTAL_OFFERING_CHOICE : version
-  CATALOGUE_ENTITY |o--o{ PORTAL_OFFERING_CHOICE : component
-
   WORKSPACE_ORGANISATION {
     string workspaceId FK
     string organizationId FK

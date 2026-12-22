@@ -2256,9 +2256,6 @@ enum ProductVersionStatus {
 }
 
 model CatalogueEntity {
-  portalOfferings PortalOffering[] @relation("PortalOfferingPrimary")
-  relatedOfferings PortalOffering[] @relation("PortalOfferingRelated")
-  portalChoices PortalOfferingChoice[]
   id             String              @id @default(uuid())
   type           CatalogueEntityType
   name           String
@@ -2338,7 +2335,6 @@ model CatalogueKindManager {
 
 /// Product-owned Version — specialized; not a CatalogueEntity. productEntityId must reference type=PRODUCT.
 model ProductVersion {
-  portalChoices PortalOfferingChoice[]
   id                 String               @id @default(uuid())
   productEntityId    String
   name               String
@@ -2457,8 +2453,8 @@ model WorkspacePortal {
   publicKey String? @unique
   organizationLinks OrganizationPortal[]
   requestTypes PortalRequestType[]
-  offerings PortalOffering[]
   slaPolicies PortalSlaPolicy[]
+  slaRules PortalSlaRule[]
   publications PortalPublication[]
   grants PortalGrant[]
   id             String        @id @default(uuid())
@@ -2622,7 +2618,6 @@ model HelpCentreStaffExchange {
 
 model PortalPublication {
   paths PortalPublicationPath[]
-  helpLinks PortalOfferingHelp[]
   id String @id @default(uuid())
   portalId String
   pageId String
@@ -2715,7 +2710,6 @@ model WorkspaceOrganisation {
 }
 
 model OrganizationPortal {
-  offeringAudiences PortalOfferingAudience[]
   id String @id @default(uuid())
   portalId String
   organizationId String
@@ -2793,30 +2787,8 @@ model PortalRequestType {
   portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
   form ActivityForm? @relation(fields: [formId], references: [id], onDelete: Restrict)
   requests ServiceRequest[]
-  offerings PortalOffering[]
+  originalRequests ServiceRequest[] @relation("ServiceRequestOriginalType")
   @@unique([portalId, slug])
-}
-
-model PortalOffering {
-  audiences PortalOfferingAudience[]
-  help PortalOfferingHelp[]
-  choices PortalOfferingChoice[]
-  requests ServiceRequest[]
-  relatedEntityId String?
-  relatedEntity CatalogueEntity? @relation("PortalOfferingRelated",fields:[relatedEntityId],references:[id],onDelete:Restrict)
-  defaultAgentId String?
-
-  id String @id @default(uuid())
-  portalId String
-  requestTypeId String
-  entityId String
-  name String
-  description String
-  enabled Boolean @default(true)
-  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
-  requestType PortalRequestType @relation(fields: [requestTypeId], references: [id], onDelete: Cascade)
-  entity CatalogueEntity @relation("PortalOfferingPrimary",fields: [entityId], references: [id], onDelete: Restrict)
-  @@unique([requestTypeId,entityId])
 }
 
 model ServiceRequest {
@@ -2828,13 +2800,13 @@ model ServiceRequest {
   organizationPortalId String?
   requesterContactId String
   requestTypeId String
+  originalRequestTypeId String?
+  originalSourceRevision Int?
   sourceConfigVersion Int
   requestHash String
   visibility String
   publicSummary String
   offeringName String?
-  offeringId String?
-  offering PortalOffering? @relation(fields:[offeringId],references:[id],onDelete:SetNull)
   offeringSelection Json?
   publicAnswers Json
   createdAt DateTime @default(now())
@@ -2843,10 +2815,51 @@ model ServiceRequest {
   audience OrganizationPortal? @relation(fields: [organizationPortalId], references: [id], onDelete: Restrict)
   requester PortalContact @relation(fields: [requesterContactId], references: [id], onDelete: Restrict)
   requestType PortalRequestType @relation(fields: [requestTypeId], references: [id], onDelete: Restrict)
+  originalRequestType PortalRequestType? @relation("ServiceRequestOriginalType", fields: [originalRequestTypeId], references: [id], onDelete: SetNull)
   messages PortalMessage[]
   clocks PortalSlaCycle[]
+  reclassifications ServiceRequestReclassification[]
   @@index([organizationPortalId, visibility, updatedAt, publicRef])
   @@index([organizationPortalId, requesterContactId, updatedAt, publicRef])
+  @@index([originalRequestTypeId])
+}
+
+model ServiceRequestReclassification {
+  id String @id @default(uuid())
+  requestRef String
+  operationId String
+  actorId String
+  fromRequestTypeId String
+  toRequestTypeId String
+  fromActivityTypeId String?
+  toActivityTypeId String?
+  fromStatusId String?
+  toStatusId String?
+  outcome String
+  payload Json?
+  createdAt DateTime @default(now())
+  request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
+  @@unique([requestRef, operationId])
+  @@index([operationId])
+}
+
+model PortalSlaRule {
+  id String @id @default(uuid())
+  portalId String
+  order Int
+  name String
+  enabled Boolean @default(true)
+  requestTypeIds Json @default("[]")
+  priorityKeys Json @default("[]")
+  organizationPortalIds Json @default("[]")
+  responseMinutes Int?
+  resolutionMinutes Int?
+  business Boolean @default(false)
+  revision Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  portal WorkspacePortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  @@index([portalId, order])
 }
 
 model PortalMessage {
@@ -2927,39 +2940,6 @@ model PortalDelivery {
   request ServiceRequest @relation(fields: [requestRef], references: [publicRef], onDelete: Cascade)
   @@unique([requestRef,event,recipientKind,recipientId])
   @@index([state,dueAt])
-}
-
-model PortalOfferingAudience {
-  offeringId String
-  organizationPortalId String
-  offering PortalOffering @relation(fields:[offeringId],references:[id],onDelete:Cascade)
-  audience OrganizationPortal @relation(fields:[organizationPortalId],references:[id],onDelete:Cascade)
-  @@id([offeringId,organizationPortalId])
-  @@index([organizationPortalId])
-}
-
-model PortalOfferingChoice {
-  id String @id @default(uuid())
-  offeringId String
-  versionId String?
-  componentId String?
-  offering PortalOffering @relation(fields:[offeringId],references:[id],onDelete:Cascade)
-  version ProductVersion? @relation(fields:[versionId],references:[id],onDelete:Cascade)
-  component CatalogueEntity? @relation(fields:[componentId],references:[id],onDelete:Cascade)
-  @@unique([offeringId,versionId])
-  @@unique([offeringId,componentId])
-}
-
-model PortalOfferingHelp {
-  id String @id @default(uuid())
-  offeringId String
-  publicationId String
-  kind String
-  startsAt DateTime?
-  endsAt DateTime?
-  offering PortalOffering @relation(fields:[offeringId],references:[id],onDelete:Cascade)
-  publication PortalPublication @relation(fields:[publicationId],references:[id],onDelete:Cascade)
-  @@unique([offeringId,publicationId])
 }
 
 model PortalSlaRevision {

@@ -14,3 +14,41 @@ test('autumn repeated hour and spring gap use actual elapsed seconds',()=>{
   assert.equal(elapsedSeconds(new Date('2026-10-24T23:00:00Z'),new Date('2026-10-25T04:00:00Z'),sunday),18000);
   assert.equal(elapsedSeconds(new Date('2026-03-29T00:00:00Z'),new Date('2026-03-29T03:00:00Z'),sunday),10800);
 });
+
+import { clockProjection } from '../../../shared/utils/service-time.js';
+import { selectTargets, NO_ORGANISATION } from './sla-rules.js';
+
+test('active clocks use elapsed time at read, paused and final clocks stay frozen',()=>{
+  const startedAt=new Date('2026-12-21T18:32:26Z');
+  const project=clockProjection(new Date('2026-12-21T22:53:26Z'));
+  const cycle={state:'RUNNING',startedAt,runningFrom:startedAt,endedAt:null,breachedAt:null,dueAt:null,
+    remainingSeconds:86400,snapshot:{minutes:1440,calendar:null}};
+  assert.equal(project(cycle).remainingSeconds,19*3600+39*60);
+  assert.equal(project({...cycle,remainingSeconds:14400}).remainingSeconds,-21*60);
+  assert.equal(project({...cycle,state:'PAUSED',remainingSeconds:555}).remainingSeconds,555);
+  assert.equal(project({...cycle,state:'BREACHED',remainingSeconds:-99,endedAt:startedAt}).remainingSeconds,-99);
+});
+test('Friday clocks project the same working time through Sunday and resume Monday',()=>{
+  const start=new Date('2026-12-11T16:30:00Z');
+  const cycle={state:'RUNNING',startedAt:start,runningFrom:start,endedAt:null,breachedAt:null,dueAt:null,
+    remainingSeconds:7200,snapshot:{minutes:120,calendar:london}};
+  const sunday=clockProjection(new Date('2026-12-13T11:00:00Z'))(cycle);
+  assert.equal(sunday.remainingSeconds,5400);
+  assert.equal(sunday.windows?.[0][0],Date.parse('2026-12-14T09:00:00Z'));
+  assert.equal(clockProjection(new Date('2026-12-14T09:15:00Z'))(cycle).remainingSeconds,4500);
+});
+test('first enabled match per field, scoped conditions and disabled fallback',()=>{
+  const desk={id:'1',revision:1,name:'Desk',requestTypeIds:[] as string[],priorityKeys:[] as string[],
+    organizationPortalIds:[] as string[],enabled:true,responseMinutes:240,resolutionMinutes:1440,business:false};
+  const rule={...desk,id:'2',name:'Urgent',priorityKeys:['high','critical'],requestTypeIds:['incident','problem'],
+    organizationPortalIds:['a',NO_ORGANISATION],responseMinutes:null,resolutionMinutes:30,business:true};
+  const ctx={requestTypeId:'problem',priorityKey:'high',organizationPortalId:null};
+  const result=selectTargets([rule,desk],ctx);
+  assert.equal(result.response?.minutes,240);
+  assert.equal(result.resolution?.minutes,30);
+  assert.equal(result.resolution?.business,true);
+  assert.equal(selectTargets([desk,rule],ctx).resolution?.minutes,1440);
+  assert.deepEqual(selectTargets([rule,{...desk,enabled:false}],{...ctx,priorityKey:null}),{});
+  assert.deepEqual(selectTargets([rule],{...ctx,organizationPortalId:'b'}),{});
+  assert.deepEqual(selectTargets([rule],{...ctx,requestTypeId:'access'}),{});
+});

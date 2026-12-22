@@ -1,3 +1,4 @@
+import { clockProjection } from '../../../shared/utils/service-time.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
 import { SprintServiceError } from '../../boards/shared/sprints.service.js';
@@ -899,12 +900,31 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
 
     const prioritySchemeOptions = await mapSchemeOptionsForActivityFields(workspaceId);
 
-    if (screenFields.some(field => field.fieldType === 'SLA')) {
-      if (await isEligibleDeskUser(actorId, workspaceId, 'VIEW_ACTIVITIES')) {
-        const clocks = await prisma.portalSlaCycle.findMany({where:{request:{activityId:activity.id}},include:{policy:{select:{fieldId:true}}},orderBy:{number:'asc'}});
-        for (const clock of clocks) existingFieldValues.set(clock.policy.fieldId, {
-          state:clock.breachedAt ? 'BREACHED' : clock.state,dueAt:clock.dueAt,endedAt:clock.endedAt,
-        });
+    const hasServiceRequest = await prisma.serviceRequest.findUnique({
+      where: { activityId: activity.id },
+      select: { publicRef: true },
+    });
+    const projectClock = clockProjection();
+    const slaClockByField = new Map<string, ReturnType<typeof projectClock> & {
+      number: number; goal: string; fieldKey: string; fieldName: string;
+    }>();
+    if (hasServiceRequest && await isEligibleDeskUser(actorId, workspaceId, 'VIEW_ACTIVITIES')) {
+      const clocks = await prisma.portalSlaCycle.findMany({
+        where: { requestRef: hasServiceRequest.publicRef },
+        include: { policy: { include: { field: { select: { id: true, key: true, name: true } } } } },
+        orderBy: [{ number: 'desc' }],
+      });
+      for (const clock of clocks) {
+        if (slaClockByField.has(clock.policy.fieldId)) continue;
+        const value = {
+          ...projectClock(clock),
+          number: clock.number,
+          goal: clock.goal,
+          fieldKey: clock.policy.field.key,
+          fieldName: clock.policy.field.name,
+        };
+        slaClockByField.set(clock.policy.fieldId, value);
+        existingFieldValues.set(clock.policy.fieldId, value);
       }
     }
     const fields = screenFields.map((field) => {
@@ -927,6 +947,22 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
         uiHint: field.uiHint,
       };
     });
+    for (const [fieldId, clock] of slaClockByField) {
+      if (fields.some((f) => f.fieldId === fieldId)) continue;
+      fields.push({
+        fieldId,
+        fieldName: clock.fieldName,
+        fieldKey: clock.fieldKey,
+        value: clock,
+        isEditable: false,
+        isSystem: true,
+        fieldType: 'SLA',
+        required: false,
+        options: undefined,
+        settings: undefined,
+        uiHint: undefined,
+      });
+    }
 
     const sprintFieldIdx = fields.findIndex(
       (f: any) => f.fieldKey === 'SPRINT' || f.fieldKey === 'Sprint',

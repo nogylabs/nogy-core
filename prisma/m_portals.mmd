@@ -123,9 +123,6 @@ erDiagram
   PORTAL_REQUEST_GROUP ||--o{ PORTAL_REQUEST_MEMBERSHIP : contains
   PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_MEMBERSHIP : belongs
   PORTAL_REQUEST_TYPE ||--o{ PORTAL_REQUEST_REVISION : versions
-  WORKSPACE_PORTAL ||--o{ PORTAL_OFFERING : portal
-  PORTAL_REQUEST_TYPE ||--o{ PORTAL_OFFERING : requestType
-  CATALOGUE_ENTITY ||--o{ PORTAL_OFFERING : entity
   ACTIVITY ||--o{ SERVICE_REQUEST : activity
   ORGANIZATION_PORTAL |o--o{ SERVICE_REQUEST : audience
   PORTAL_CONTACT ||--o{ SERVICE_REQUEST : requester
@@ -319,15 +316,6 @@ erDiagram
     json statusMap
     boolean enabled
   }
-  PORTAL_OFFERING {
-    string id
-    string portalId
-    string requestTypeId
-    string entityId
-    string name
-    string description
-    boolean enabled
-  }
   SERVICE_REQUEST {
     int sourceRevision
     string submissionKey
@@ -340,7 +328,8 @@ erDiagram
     string requestHash
     string visibility
     string publicSummary
-    string offeringName
+    string offeringName "historical"
+    json offeringSelection "historical"
     json publicAnswers
     datetime createdAt
     datetime updatedAt
@@ -401,13 +390,6 @@ erDiagram
     string providerId
   }
 
-  ORGANIZATION_PORTAL ||--o{ PORTAL_OFFERING_AUDIENCE : permits
-  PORTAL_OFFERING ||--o{ PORTAL_OFFERING_AUDIENCE : authorizes
-  PORTAL_OFFERING ||--o{ PORTAL_OFFERING_CHOICE : offers
-  PRODUCT_VERSION |o--o{ PORTAL_OFFERING_CHOICE : version
-  CATALOGUE_ENTITY |o--o{ PORTAL_OFFERING_CHOICE : component
-  PORTAL_OFFERING ||--o{ PORTAL_OFFERING_HELP : suggests
-  PORTAL_PUBLICATION ||--o{ PORTAL_OFFERING_HELP : article
   PORTAL_SLA_POLICY ||--o{ PORTAL_SLA_REVISION : versions
   SERVICE_REQUEST ||--o{ PORTAL_DELIVERY : notifies
 

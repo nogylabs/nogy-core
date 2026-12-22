@@ -17,10 +17,11 @@ export function bindQueueAccess(check:typeof authorize) { authorize=check; }
 export async function queueConfiguration(workspaceId:string,raw:unknown,userId:string) {
   const config = (raw ?? {}) as Record<string,unknown>;
   const { portalId, filter='All', sort='Newest', columns=['Organisation','Status','SLAs'] } = config;
+  const allowedColumns=['Key','Summary','Request type','Requester','Organisation','Assignee','Status','SLAs','Updated'];
 
   if (typeof filter!=='string' || !['All','Open','Waiting for customer','Mine','Unassigned','At risk','Breached'].includes(filter) ||
       typeof sort!=='string' || !['Newest','Oldest'].includes(sort) || !Array.isArray(columns) ||
-      columns.some(c=>!['Organisation','Status','SLAs'].includes(c)) || new Set(columns).size!==columns.length)
+      columns.some(c=>!allowedColumns.includes(c)) || new Set(columns).size!==columns.length)
     throw invalid('Choose valid queue filters, sort and columns');
   const requestTypeIds=config.requestTypeIds??[];
   if(!Array.isArray(requestTypeIds)||requestTypeIds.some(id=>typeof id!=='string')||requestTypeIds.length>200)throw invalid('Invalid request type selection');

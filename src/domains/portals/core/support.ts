@@ -1,10 +1,10 @@
+import { clockProjection } from '../../../shared/utils/service-time.js';
 import { configuredFields, definitions, deskDefinitions, saveConfiguration } from './request-types.js';
 import { intake } from './request-intake.js';
 import {selectedOrganisation} from './organisation-scope.js';
 import { deskNotificationRecipient, isEligibleDeskUser } from './desk-staff.js';
 import { provisionServiceGoals } from '../../../platform/config/service-desk-sla-defaults.js';
 import sharp from 'sharp';
-import { customerOfferings,saveOffering } from './offerings.js';
 import { enqueue } from './delivery.js';
 import { createHash } from 'node:crypto';
 import { Prisma, type ActivityStatus } from '@prisma/client';
@@ -55,17 +55,15 @@ export async function requestSettings(wid:string,pid:string,actor:Actor){
 export async function staffSettings(wid:string,pid:string,actor:Actor){
   const portal=await read(wid,pid,actor);
   if(portal.type!=='SERVICE_DESK')throw miss();
-  const [roster,organizations,configuration,entities,offerings,policies,statuses]=await Promise.all([
+  const [roster,organizations,configuration,policies,statuses]=await Promise.all([
     staffRoster(prisma,wid),
     prisma.organizationPortal.findMany({where:{portalId:pid,organization:selectedOrganisation(wid)},include:{organization:{select:{id:true,name:true,members:{include:{contact:{select:{email:true}}}}}}},orderBy:{brandName:'asc'}}),
     prisma.portalRequestType.findMany({where:{portalId:pid},select:{id:true,displayName:true,enabled:true}}),
-    prisma.catalogueEntity.findMany({where:{archivedAt:null,workspaces:{some:{workspaceId:wid}}},select:{id:true,name:true,type:true,versions:{where:{archivedAt:null,status:{not:'ARCHIVED'}},select:{id:true,name:true}}}}),
-    prisma.portalOffering.findMany({where:{portalId:pid},include:{audiences:true,choices:true,help:true}}),prisma.portalSlaPolicy.findMany({where:{portalId:pid},include:{field:{select:{name:true}}}}),
+    prisma.portalSlaPolicy.findMany({where:{portalId:pid},include:{field:{select:{name:true}}}}),
     prisma.activityStatus.findMany({select:{key:true,name:true}})]);
   const slaFields=await prisma.fieldDefinition.findMany({where:{type:'SLA'},select:{id:true,name:true}});
-  const helpArticles=(await liveArticles(prisma,wid,pid)).map(a=>({id:a.id,title:a.title}));
-  return {pending:[],requireCustomerApproval:false,transitionGroups:[],roster,review:null,organizations,slaFields,helpArticles,
-    bindings:configuration,entities,offerings,policies,statuses,defaults};
+  return {pending:[],requireCustomerApproval:false,transitionGroups:[],roster,review:null,organizations,slaFields,
+    bindings:configuration,policies,statuses,defaults};
 }
 export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undefined,v:Input) {
   return change(wid,pid,actor,match,'PORTAL_SERVICE_SETTINGS',async(tx,p)=>{
@@ -102,7 +100,7 @@ export function deskCommand(wid:string,pid:string,actor:Actor,match:string|undef
       case 'requestEnabled':
         await saveConfiguration(tx,wid,pid,v,workflow.list,defaults);
         break;
-      case 'offering':await saveOffering(tx,wid,pid,v);break;
+      case 'offering':invalid('Offerings are no longer configured on the service desk');break;
       default:invalid('Unknown service desk command');
     }
     return {};
@@ -175,7 +173,7 @@ export function customerStatus(map:unknown,status:string){
   return typeof label==='string' && publicStatuses.includes(label)?label:'In review';
 }
 type SummaryRow={
-  publicRef:string;publicSummary:string;updatedAt:Date;createdAt:Date;visibility:string;offeringName:string|null;
+  publicRef:string;publicSummary:string;updatedAt:Date;createdAt:Date;visibility:string;
   requestType:{statusMap:unknown};
   activity:{key?:string;currentStatus:{key:string;category?:string;color?:string|null};reporter?:{fullName:string|null;email:string|null}|null};
   requester?:{email:string;linkedUser?:{fullName:string|null;email:string|null}|null};
@@ -187,7 +185,7 @@ const reporterOf=(r:SummaryRow)=>({
 const summary=(r:SummaryRow)=>({
   ref:r.publicRef,key:r.activity.key||r.publicRef,title:r.publicSummary,status:customerStatus(r.requestType.statusMap,r.activity.currentStatus.key),
   statusCategory:r.activity.currentStatus.category,statusColor:r.activity.currentStatus.color,
-  updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,offering:r.offeringName,reporter:reporterOf(r),
+  updatedAt:r.updatedAt,createdAt:r.createdAt,visibility:r.visibility,reporter:reporterOf(r),
 });
 function parseStatuses(value:unknown){
   const raw=Array.isArray(value)?value:typeof value==='string'?value.split(','):[];
@@ -244,7 +242,7 @@ export async function customerRequests(p: HostPortal, c: Customer, q: Input) {
     const rows=await tx.serviceRequest.findMany({
       where, take:21, ...(cursor?{cursor:{publicRef:cursor},skip:1}:{}),
       orderBy:listOrder(q),
-      select:{publicRef:true, publicSummary:true,createdAt:true,updatedAt:true,visibility:true,offeringName:true,
+      select:{publicRef:true, publicSummary:true,createdAt:true,updatedAt:true,visibility:true,
         activity:requestInclude.activity, requestType:{select:{displayName:true,statusMap:true,icon:true,slug:true}},
         requester:requestInclude.requester},
     });
@@ -259,17 +257,17 @@ export async function customerRequests(p: HostPortal, c: Customer, q: Input) {
   },{isolationLevel:'RepeatableRead'});
 }
 
-async function approvedTypes(tx:Tx,p:{id:string;workspaceId:string},oid:string){
-  const [bindings,defs,offerings]=await Promise.all([
+async function approvedTypes(tx:Tx,p:{id:string;workspaceId:string},_oid:string){
+  const [bindings,defs]=await Promise.all([
     tx.portalRequestType.findMany({where:{portalId:p.id,enabled:true},orderBy:[{displayOrder:'asc'},{displayName:'asc'}],
       include:{groups:{include:{group:true}}}}),
-    definitions(tx,p.workspaceId),customerOfferings(tx,p.workspaceId,p.id,oid)
+    definitions(tx,p.workspaceId)
   ]);
   return bindings.flatMap(b=>{
     const def=defs.find(d=>d.id===b.activityTypeId);
     if(!def||!b.creatorId) return [];
     try {
-      return [{...b,resolved:configuredFields(def,b.fields),offerings:offerings.filter(o=>o.typeId===b.id)}];
+      return [{...b,resolved:configuredFields(def,b.fields)}];
     } catch(e){if(e instanceof RegistryError) return []; throw e;}
   });
 }
@@ -299,7 +297,7 @@ export async function customerDesk(p:HostPortal,c:Customer,oid:string,q:Input) {
     const docs=await tx.portalSlugReservation.findFirst({where:{directory:'DOCUMENTATION',portalId:p.id,expiresAt:null}});
     return {docsSlug:docs?.normalizedSlug,organization:{id:org.id,name:org.brandName,sharingDefault:org.sharingDefault,hasLogo:!!hasLogo},requests:page,next:start+20<filtered.length?page[page.length-1].ref:null,
       counts:matching.reduce<Record<string,number>>((acc,r)=>{acc[r.status]=(acc[r.status]||0)+1;return acc;},{}),
-      types:types.map(b=>({slug:b.slug,name:b.displayName,description:b.description,icon:b.icon,groups:b.groups.map(({group:g})=>({id:g.id,name:g.name,description:g.description,icon:g.icon})),offerings:b.offerings.map(({id,name,description,choices,help})=>({id,name,description,choices,help})),fields:b.resolved.map(f=>({key:f.fieldId,label:f.label,help:f.helpText,required:f.required,
+      types:types.map(b=>({slug:b.slug,name:b.displayName,description:b.description,icon:b.icon,groups:b.groups.map(({group:g})=>({id:g.id,name:g.name,description:g.description,icon:g.icon})),fields:b.resolved.map(f=>({key:f.fieldId,label:f.label,help:f.helpText,required:f.required,
         type:f.key==='SUMMARY'?'TEXT':f.key==='DESCRIPTION'?'TEXTAREA':f.type,
         options:f.options.filter(o=>f.optionIds.includes(o.id)).map(o=>({key:o.id,label:o.label}))})),version:b.approvedConfigVersion,revision:b.revision})),
       articles:articles.filter(a=>!needle || (a.title+' '+a.safeText).toLowerCase().includes(needle)).map(a=>({slug:a.slug,title:a.title}))};
@@ -369,9 +367,10 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
     if(oid==='me' && vis!=='OWN')invalid('Personal requests are private');
     if(typeof values!=='object' || !values || Array.isArray(values))invalid('Invalid request answers');
     const entries=Object.entries(values).sort(([a],[b])=>a.localeCompare(b));
-    const choiceKeys=Array.isArray(v.choices)?v.choices:[];
+    const choiceKeys=Array.isArray(v.choices)?v.choices.filter(Boolean):[];
+    if(v.offeringId || choiceKeys.length)throw new RegistryError(409,'Request settings changed. Refresh before submitting.');
     const submissionKey=digest([p.id,c.contactId,clientKey(key)]);
-    const requestHash=digest([oid,v.typeSlug,v.configVersion,v.bindingRevision,entries,vis,v.offeringId,choiceKeys]);
+    const requestHash=digest([oid,v.typeSlug,v.configVersion,v.bindingRevision,entries,vis,undefined,[]]);
     const existing=await tx.serviceRequest.findUnique({where:{submissionKey}});
     if(existing){
       if(existing.requestHash!==requestHash)throw new RegistryError(409,'Submission key used for different answers');
@@ -404,14 +403,8 @@ export async function createRequest(p:HostPortal,c:Customer,oid:string,key:unkno
       mapped[field.fieldId]=value;answers.push({label:field.label,value:display,...(['SUMMARY','DESCRIPTION'].includes(field.key)?{role:field.key}:{})});
     }
     if(!title)invalid('Summary is required');
-    const offering=v.offeringId?b.offerings.find(o=>o.id===v.offeringId):null;if(v.offeringId && !offering)invalid('Offering unavailable');
-    const choices=choiceKeys.map(k=>{const choice=offering?.choices.find(c=>c.key===k);if(!choice)invalid('Offering choice is unavailable');return choice;});
-    if(new Set(choices.map(c=>c.kind)).size!==choices.length)invalid('Choose at most one component and version');
     const {id:activityId}=await intake(tx,p.workspaceId,c.contactId,b,mapped,title);
-      const row=await tx.serviceRequest.create({data:{activityId,submissionKey,sourceRevision:b.revision,organizationPortalId:oid==='me'?null:oid,requesterContactId:c.contactId,requestTypeId:b.id,sourceConfigVersion:b.approvedConfigVersion,requestHash,visibility:vis,publicSummary:title,offeringName:offering?.name,offeringId:offering?.id,offeringSelection:offering?{entity:offering.entityName,service:offering.serviceName,choices}:undefined,publicAnswers:answers}});
-      if(offering?.defaultAgentId && await isEligibleDeskUser(offering.defaultAgentId,p.workspaceId,'ASSIGNABLE_USER')){
-        await tx.activity.update({where:{id:activityId},data:{assigneeId:offering.defaultAgentId}});
-      }
+      const row=await tx.serviceRequest.create({data:{activityId,submissionKey,sourceRevision:b.revision,organizationPortalId:oid==='me'?null:oid,requesterContactId:c.contactId,requestTypeId:b.id,originalRequestTypeId:b.id,originalSourceRevision:b.revision,sourceConfigVersion:b.approvedConfigVersion,requestHash,visibility:vis,publicSummary:title,publicAnswers:answers}});
       const native=await tx.activity.findUniqueOrThrow({where:{id:activityId},select:{priorityOption:{select:{key:true}}}});
       await beginClocks(tx,p.id,row.publicRef,native.priorityOption?.key || null,row.createdAt);
       await enqueue(tx,row.publicRef,'RECEIPT','CUSTOMER',c.contactId);
@@ -488,7 +481,7 @@ async function queueRows(scope:Prisma.ServiceRequestWhereInput,actor:Actor,q:Inp
   const where={AND:[scope,filters[filter]]};
   const cursor=typeof q.cursor==='string'?q.cursor:undefined;
   if(cursor && !await prisma.serviceRequest.count({where:{...where,publicRef:cursor}}))throw miss();
-  const rows=await prisma.serviceRequest.findMany({where,...(cursor?{cursor:{publicRef:cursor},skip:1}:{}),include:{...requestInclude,requestType:{select:{statusMap:true,displayName:true,portalId:true}},requester:{select:{email:true}},audience:{select:{brandName:true,portalId:true}},activity:{select:{key:true,assigneeId:true,assignee:{select:{fullName:true,email:true}},currentStatus:{select:{key:true}}}},
+  const rows=await prisma.serviceRequest.findMany({where,...(cursor?{cursor:{publicRef:cursor},skip:1}:{}),include:{...requestInclude,requestType:{select:{statusMap:true,displayName:true,portalId:true,icon:true,color:true}},requester:{select:{email:true}},audience:{select:{brandName:true,portalId:true}},activity:{select:{key:true,assigneeId:true,assignee:{select:{id:true,fullName:true,email:true}},currentStatus:{select:{key:true,name:true,category:true,color:true}}}},
     clocks:{orderBy:{startedAt:'desc'},include:{
       _count:{select:{notices:{where:{kind:'WARNING'}}}},
       policy:{include:{field:{select:{name:true}}}},notices:{where:{recipientId:actor.userId},select:{kind:true,createdAt:true}}}}},orderBy:[{updatedAt:q.sort==='Oldest'?'asc':'desc'},{publicRef:'asc'}],take:51});
@@ -511,14 +504,41 @@ async function queueRows(scope:Prisma.ServiceRequestWhereInput,actor:Actor,q:Inp
   }else{
     counts=Object.fromEntries(await Promise.all(Object.entries(filters).map(async([name,predicate])=>[name,await prisma.serviceRequest.count({where:{AND:[scope,predicate]}})])));
   }
+  const projectClock = clockProjection();
   const page=rows.slice(0,50);
-  return {counts,next:rows.length>50?page[49].publicRef:null,requests:page.map(r=>({...summary(r),activityId:r.activityId,requestType:r.requestType.displayName,requester:r.requester.email,assignee:r.activity.assignee?.fullName||r.activity.assignee?.email||'Unassigned',portalId:r.requestType.portalId,activityKey:r.activity.key,organization:r.audience?.brandName||'Personal',mine:r.activity.assigneeId===actor.userId,unassigned:!r.activity.assigneeId,
-    clocks:r.clocks.map(c=>({id:c.id,field:c.policy.field.name,state:c.state,goal:c.goal,dueAt:c.dueAt,breachedAt:c.breachedAt,endedAt:c.endedAt,startedAt:c.startedAt,number:c.number,remaining:c.remainingSeconds,calendar:(c.snapshot as {calendar?:{zone:string}}).calendar?.zone || 'Continuous',notices:c.notices}))}))};
+  return {counts,next:rows.length>50?page[49].publicRef:null,requests:page.map(r=>({...summary(r),status:r.activity.currentStatus.name,statusCategory:r.activity.currentStatus.category,statusColor:r.activity.currentStatus.color,activityId:r.activityId,requestType:r.requestType.displayName,requestTypeIcon:r.requestType.icon,requestTypeColor:r.requestType.color,requester:r.requester.email,assignee:r.activity.assignee?.fullName||r.activity.assignee?.email||'Unassigned',assigneeUser:r.activity.assignee?{id:r.activity.assignee.id,email:r.activity.assignee.email,fullName:r.activity.assignee.fullName}:null,portalId:r.requestType.portalId,activityKey:r.activity.key,organization:r.audience?.brandName||'Personal',mine:r.activity.assigneeId===actor.userId,unassigned:!r.activity.assigneeId,
+    clocks:r.clocks.filter((c,i,all)=>all.findIndex(x=>x.policyId===c.policyId)===i).map(c=>{
+      const clock=projectClock(c);
+      return {...clock,id:c.id,field:c.policy.field.name,goal:c.goal,number:c.number,
+        remaining:clock.remainingSeconds,notices:c.notices};
+    })}))};
 }
 export async function agentThread(wid:string,pid:string,actor:Actor,ref:string){
   await requireAgent(wid,pid,actor);
-  const r=await prisma.serviceRequest.findFirst({where:{...queueScope(wid,pid),publicRef:ref},include:{activity:{select:{comments:{where:{deletedAt:null},select:{body:true,createdAt:true}}}},messages:{where:{audience:'PUBLIC'},orderBy:{createdAt:'asc'},select:{audience:true,body:true,authorKind:true,createdAt:true}}}});
-  if(!r)throw miss();return {messages:[...r.messages,...r.activity.comments.map(note=>({...note,authorKind:'AGENT',audience:'INTERNAL'}))].sort((a,b)=>+a.createdAt-+b.createdAt),answers:r.publicAnswers};
+  const r=await prisma.serviceRequest.findFirst({where:{...queueScope(wid,pid),publicRef:ref},include:{activity:{select:{id:true,key:true,comments:{where:{deletedAt:null},select:{id:true,body:true,createdAt:true,updatedAt:true,author:{select:{id:true,fullName:true,email:true}}}}}},messages:{where:{audience:'PUBLIC'},orderBy:{createdAt:'asc'},select:{id:true,audience:true,body:true,authorKind:true,authorId:true,createdAt:true}}}});
+  if(!r)throw miss();
+  const agentIds=[...new Set(r.messages.filter(m=>m.authorKind==='AGENT').map(m=>m.authorId))];
+  const contactIds=[...new Set(r.messages.filter(m=>m.authorKind==='CUSTOMER').map(m=>m.authorId))];
+  const [agents,contacts]=await Promise.all([
+    agentIds.length?prisma.user.findMany({where:{id:{in:agentIds}},select:{id:true,fullName:true,email:true}}):Promise.resolve([]),
+    contactIds.length?prisma.portalContact.findMany({where:{id:{in:contactIds}},select:{id:true,email:true,linkedUser:{select:{fullName:true,email:true}}}}):Promise.resolve([]),
+  ]);
+  const agentName=new Map(agents.map(u=>[u.id,(u.fullName||'').trim()||u.email||'Agent']));
+  const contactName=new Map(contacts.map(c=>[c.id,(c.linkedUser?.fullName||'').trim()||c.email||'Customer']));
+  const publicMessages=r.messages.map(m=>({
+    id:m.id,body:m.body,createdAt:m.createdAt,updatedAt:m.createdAt,isEdited:false,audience:'PUBLIC' as const,authorKind:m.authorKind,
+    author:{id:m.authorId,name:m.authorKind==='AGENT'?agentName.get(m.authorId)||'Agent':contactName.get(m.authorId)||'Customer'},
+  }));
+  const internalNotes=r.activity.comments.map(note=>({
+    id:note.id,body:note.body,createdAt:note.createdAt,updatedAt:note.updatedAt,isEdited:+note.updatedAt>+note.createdAt,audience:'INTERNAL' as const,authorKind:'AGENT' as const,
+    author:{id:note.author.id,name:(note.author.fullName||'').trim()||note.author.email||'Unknown'},
+  }));
+  return {
+    activityId:r.activityId,
+    activityKey:r.activity.key,
+    messages:[...publicMessages,...internalNotes].sort((a,b)=>+a.createdAt-+b.createdAt),
+    answers:r.publicAnswers,
+  };
 }
 export async function agentReply(wid:string,pid:string,actor:Actor,ref:string,v:Input,key:unknown){
   await requireAgent(wid,pid,actor);

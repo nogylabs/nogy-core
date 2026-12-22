@@ -189,8 +189,26 @@ workspacePortalsRouter.get('/:pid/desk',handle(async(req,res)=>{
   res.json(await desk.staffSettings(req.params.wid,req.params.pid,req.user));
 }));
 workspacePortalsRouter.post('/:pid/desk',handle(async(req,res)=>{
-  const fn=req.body?.action==='sla'?slaPolicy:desk.deskCommand;
-  res.json({portal:await fn(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {})});
+  const action=req.body?.action;
+  if(action==='sla'){
+    res.json({portal:await slaPolicy(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {})});
+    return;
+  }
+  if(action==='listSlaRules'){
+    res.json(await (await import('../core/sla-rules.js')).listSlaRules(req.params.wid,req.params.pid,req.user));
+    return;
+  }
+  if(action==='saveSlaRules'){
+    const portal=await (await import('../core/sla-rules.js')).saveSlaRules(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {});
+    const listed=await (await import('../core/sla-rules.js')).listSlaRules(req.params.wid,req.params.pid,req.user);
+    res.json({portal,rules:listed.rules});
+    return;
+  }
+  if(action==='testSlaRules'){
+    res.json(await (await import('../core/sla-rules.js')).testSlaRules(req.params.wid,req.params.pid,req.user,req.body || {}));
+    return;
+  }
+  res.json({portal:await desk.deskCommand(req.params.wid,req.params.pid,req.user,req.get('If-Match'),req.body || {})});
 }));
 workspacePortalsRouter.get('/:pid/queue',handle(async(req,res)=>{
   res.json(await desk.agentQueue(req.params.wid,req.params.pid,req.user,req.query));
