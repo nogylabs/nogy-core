@@ -21,5 +21,5 @@ Release automation manages `release/*` branches and version tags.
 
 ## Reporting security issues
 
-Report vulnerabilities privately to [security@nogy.app](mailto:security@nogy.app).
+Report vulnerabilities privately to [security@nogylabs.com](mailto:security@nogylabs.com).
 Do not include vulnerability details in public issues or pull requests.

@@ -10,4 +10,4 @@ Pending UKIPO application: “NoGira™” (UKIPO submission 110-708751) until a
 - Domain names — `nogy.app`, `nogy.cloud` — are registered and managed by NogyLabs Ltd.
   Legacy `nogira.*` domains remain under NogyLabs Ltd control during cutover.
 
-For trademark enquiries, email legal@nogy.app.
+For trademark enquiries, email legal@nogylabs.com.

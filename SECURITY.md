@@ -3,7 +3,7 @@
 If you discover a security vulnerability in Nogy software:
 
 1. **Do not** create a public issue or post details online.  
-2. Email **security@nogy.app** with:
+2. Email **security@nogylabs.com** with:
    - A clear description of the issue  
    - Steps to reproduce  
    - A suggested mitigation if possible

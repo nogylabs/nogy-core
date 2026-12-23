@@ -73,3 +73,7 @@ Ticks are non-overlapping: a slow tick does not start a second concurrent run.
 ```bash
 docker build -t nogy-core:local .
 ```
+
+## License
+
+See the [nogy Community License](LICENSE.md). For commercial licensing enquiries, email NogyLabs Ltd at [licensing@nogylabs.com](mailto:licensing@nogylabs.com).
