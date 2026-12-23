@@ -1,28 +1,25 @@
 # Contributing to Nogy
 
-Thank you for your interest in NogyLabs Ltd projects.
+This repository is source-available under the [nogy Community License](LICENSE.md).
+NogyLabs Ltd currently accepts contributions only from approved collaborators.
+We are not accepting outside contributions at this time.
 
-This repository is source-available under the [nogy Community License](LICENSE).
-Contributions are currently limited to approved collaborators, and the following
-principles apply:
+## Workflow for approved collaborators
 
-1. **Code Standards**  
-   - Use conventional commits (`feat:`, `fix:`, `chore:`).  
-   - One topic per branch (`feature/*`, `fix/*`).
+1. Start from `main`. Use a `feature/*` branch for new work or a `bugfix/*`
+   branch for a fix. Keep each branch focused on one change.
+2. Follow the repository’s formatting and lint rules. Use conventional commit
+   messages such as `feat:`, `fix:` or `chore:`.
+3. Sign off every commit under the Developer Certificate of Origin (DCO).
+   Use `git commit -s` to add a `Signed-off-by:` line confirming you have
+   the right to submit the change.
+4. Open a pull request targeting `main`. Describe the change and how you
+   tested it. Wait for the required checks to pass and a maintainer to
+   approve the change before merging.
 
-2. **Sign-off (DCO)**  
-   Add a `Signed-off-by:` line to every commit to confirm you have the right
-   to submit the code.
+Release automation manages `release/*` branches and version tags.
 
-3. **Pull Requests**  
-   - PRs must target `develop` branch.  
-   - Two approvals required for merge into `main`.
+## Reporting security issues
 
-4. **Code Style**  
-   Follow repository `.editorconfig` or lint rules.  Format before commit.
-
-5. **Security Disclosure**  
-   Do **not** open public issues for vulnerabilities.  Email security@nogy.app.
-
-By contributing you assign to **NogyLabs Ltd** all rights to use and distribute
-your contribution within Nogy software and derived works.
+Report vulnerabilities privately to [security@nogy.app](mailto:security@nogy.app).
+Do not include vulnerability details in public issues or pull requests.
