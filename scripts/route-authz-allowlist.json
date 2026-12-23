@@ -1,6 +1,7 @@
 {
   "_note": "NGDEV-467 route-authz allowlist. Every entry needs a reason; remove entries when a check is added. Run: npm run audit:route-authz",
   "routes": {
+    "GET integrations/http/mcp.routes.ts /session/validate": "authenticateToken validates the caller and the handler accepts PAT authentication only. Returns no user or workspace data. Each tool checks its own permissions.",
     "GET activities/http/activities-commands.routes.ts /move-targets": "activity-move-workspace.service checks source/target permissions",
     "POST activities/http/activities-commands.routes.ts /move-to-workspace": "activity-move-workspace.service checks source/target permissions",
     "POST activities/http/activity-attachments.routes.ts /activities/:activityId/attachments": "uploadActivityAttachment checks ADD_ATTACHMENTS in service",

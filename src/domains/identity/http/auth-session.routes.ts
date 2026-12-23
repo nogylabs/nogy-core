@@ -169,7 +169,7 @@ router.get('/validate-token/:token', async (req, res) => {
       hasPassword: !!passwordToken.user.password,
     });
   } catch (error) {
-    console.error('Validate token error:', error);
+    console.error('Validate token error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
@@ -207,7 +207,7 @@ router.get('/validate-reset-token/:token', async (req, res) => {
       email: passwordToken.user.email,
     });
   } catch (error) {
-    console.error('Validate reset token error:', error);
+    console.error('Validate reset token error');
     res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });

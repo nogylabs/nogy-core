@@ -1,3 +1,4 @@
+import { newAccountToken } from '../core/account-links.js';
 import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
 import { Router } from 'express';
 import prisma from '../../../platform/persistence/prisma.js';
@@ -237,7 +238,7 @@ router.patch('/admin/:id', authenticateToken, requireSystemAdmin, async (req, re
         });
 
         // Create activation token and send email
-        const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+        const token = newAccountToken();
         const expiresAt = new Date();
         expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
 
@@ -257,12 +258,12 @@ router.patch('/admin/:id', authenticateToken, requireSystemAdmin, async (req, re
           await sendActivationEmail(request.email, token, tokenTTLHours);
         }
       } catch (userError) {
-        console.error('Failed to create user account:', userError);
+        console.error('Failed to create user account');
         // Update request to note the error
         await prisma.accessRequest.update({
           where: { id },
           data: {
-            notes: `${notes || ''}\n[ERROR] Failed to create user account: ${userError}`.trim(),
+            notes: `${notes || ''}\n[ERROR] Failed to create user account`.trim(),
           },
         });
         return res.status(500).json({ success: false, message: 'Request approved but failed to create user account' });

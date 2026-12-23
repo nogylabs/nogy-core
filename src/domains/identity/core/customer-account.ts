@@ -1,7 +1,8 @@
+import { issueActivation, newAccountToken } from './account-links.js';
 import bcrypt from 'bcrypt';
 import prisma from '../../../platform/persistence/prisma.js';
 import { smtpDeliveryEnabled } from '../../../platform/email/smtp-env.js';
-import { sendActivationEmail, sendPasswordResetEmail } from '../../../platform/email/email.service.js';
+import { sendPasswordResetEmail } from '../../../platform/email/email.service.js';
 import { findUserByEmail } from '../user-email-lookup.js';
 import { RegistryError, invalid } from '../../portals/core/validation.js';
 
@@ -47,24 +48,6 @@ async function defaultDirectoryId() {
   const localDir = await prisma.directory.findFirst({ where: { type: 'INTERNAL', isDefault: true }, select: { id: true } });
   if (!localDir) throw new RegistryError(500, 'Default directory not found');
   return localDir.id;
-}
-
-async function issueActivation(userId: string, email: string, sendEmail: boolean) {
-  const settings = await prisma.instanceSettings.findUnique({
-    where: { id: 'INSTANCE' },
-    select: { passwordTokenTTLHours: true, smtpEnabled: true },
-  });
-  const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
-  const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-  const expiresAt = new Date();
-  expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
-  await prisma.passwordToken.create({
-    data: { userId, token, purpose: 'ACCOUNT_ACTIVATION', expiresAt, used: false },
-  });
-  if (sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) {
-    await sendActivationEmail(email, token, tokenTTLHours);
-  }
-  return { token, emailed: Boolean(sendEmail && smtpDeliveryEnabled(settings?.smtpEnabled)) };
 }
 
 export async function ensurePendingCustomer(emailInput: unknown, fullNameInput?: unknown) {
@@ -136,7 +119,7 @@ export async function sendCustomerPasswordReset(userId: string) {
   });
   if (!smtpDeliveryEnabled(settings?.smtpEnabled)) throw new RegistryError(400, 'SMTP is not configured');
   const tokenTTLHours = settings?.passwordTokenTTLHours || 48;
-  const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+  const token = newAccountToken();
   const expiresAt = new Date();
   expiresAt.setHours(expiresAt.getHours() + tokenTTLHours);
   await prisma.passwordToken.updateMany({

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { CHALLENGE_STEP_KEYS } from '../challenge-steps.constants.js';
 
@@ -7,7 +8,7 @@ function generateJoinToken(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let token = '';
   for (let i = 0; i < 6; i++) {
-    token += chars[Math.floor(Math.random() * chars.length)];
+    token += chars[randomInt(chars.length)];
   }
   return token;
 }

@@ -75,6 +75,11 @@ router.use((req, res, next) => {
   next();
 });
 
+router.get('/session/validate', authenticateToken, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  return res.sendStatus((req as any).authMethod === 'pat' ? 204 : 401);
+});
+
 router.use(mcpActivityRouter);
 
 // Gate 1: searchEverything

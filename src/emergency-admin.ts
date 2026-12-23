@@ -15,6 +15,7 @@
  *   docker exec nogy-core node dist/install-bootstrap-token.js
  */
 
+import { randomInt } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import prisma from './platform/persistence/prisma.js';
 
@@ -22,7 +23,7 @@ import prisma from './platform/persistence/prisma.js';
 function generateRandom(length: number, charset: string): string {
   let result = '';
   for (let i = 0; i < length; i++) {
-    result += charset.charAt(Math.floor(Math.random() * charset.length));
+    result += charset.charAt(randomInt(charset.length));
   }
   return result;
 }

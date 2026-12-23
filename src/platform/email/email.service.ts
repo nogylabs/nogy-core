@@ -177,7 +177,7 @@ export async function sendEmail(options: EmailOptions): Promise<SendEmailResult>
     console.log(`[EMAIL] Message sent to ${options.to}: ${messageId || 'unknown'}`);
     return { sent: true, messageId, accepted };
   } catch (error) {
-    console.error(`[EMAIL] Failed to send email to ${options.to}:`, error);
+    console.error(`[EMAIL] Failed to send email to ${options.to}`);
     return failed;
   }
 }
@@ -228,7 +228,7 @@ async function deliverInstanceEmail(
     console.log(`[EMAIL] Message sent to ${to}: ${info?.messageId || 'unknown'}`);
     return true;
   } catch (error) {
-    console.error(`[EMAIL] Failed to send email to ${to}:`, error);
+    console.error(`[EMAIL] Failed to send email to ${to}`);
     return false;
   }
 }
