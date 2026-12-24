@@ -83,6 +83,35 @@ describe('MCP field value labels (NG-780)', () => {
     ]);
   });
 
+  it('projects a JSON multi-select string value as option ids', () => {
+    const search = toMcpSearchCustomField(
+      row({
+        fieldId: 'field-account-type',
+        stringValue: '["1c7239d8-c86e-4c91-a2a8-5f8653edd965"]',
+        field: {
+          key: 'CF_ACCOUNT_TYPE',
+          name: 'Account Type',
+          type: 'MULTI_SELECT',
+          options: [
+            {
+              id: '1c7239d8-c86e-4c91-a2a8-5f8653edd965',
+              key: 'CUSTOMER',
+              label: 'Customer',
+            },
+          ],
+        },
+      }),
+    );
+    assert.deepEqual(search.value, ['1c7239d8-c86e-4c91-a2a8-5f8653edd965']);
+    assert.deepEqual(search.options, [
+      {
+        id: '1c7239d8-c86e-4c91-a2a8-5f8653edd965',
+        key: 'CUSTOMER',
+        label: 'Customer',
+      },
+    ]);
+  });
+
   it('leaves a null select as null without an options list', () => {
     const presented = presentMcpFieldValue(
       row({

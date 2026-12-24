@@ -14,6 +14,11 @@ import { getActivitySprintFieldContext } from '../services/activity-sprint-field
 import { buildTypeChangePreview } from '../services/activity-type-change.service.js';
 import { activityTextQWhereForWorkspace } from '../../search/services/activity-fts-engine.service.js';
 import { isEligibleDeskUser } from '../../portals/core/desk-staff.js';
+import {
+  isCatalogueMultiKey,
+  projectCatalogueMultiSelectValue,
+  projectCustomMultiSelectValue,
+} from '../core/multi-select-value.js';
 
 const router = Router();
 
@@ -560,6 +565,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
               },
             },
             multiOptions: {
+              orderBy: { orderIndex: 'asc' },
               select: {
                 optionId: true,
               },
@@ -678,6 +684,7 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
                 },
               },
               multiOptions: {
+                orderBy: { orderIndex: 'asc' },
                 select: {
                   optionId: true,
                 },
@@ -880,21 +887,14 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       else if (fv.multiUsers && fv.multiUsers.length > 0) {
         value = fv.multiUsers.map((uv: any) => uv.userId);
       }
-      else if (
-        typeof fv.stringValue === 'string' &&
-        fv.stringValue.trim().startsWith('[') &&
-        (fv.field?.key === 'PRODUCT' ||
-          fv.field?.key === 'SERVICE' ||
-          fv.field?.key === 'COMPONENT' ||
-          fv.field?.key === 'VERSION' ||
-          fv.field?.key === 'FIX_VERSION')
-      ) {
-        try {
-          const parsed = JSON.parse(fv.stringValue);
-          value = Array.isArray(parsed) ? parsed.map(String) : fv.stringValue;
-        } catch {
-          value = fv.stringValue;
-        }
+      else if (isCatalogueMultiKey(fv.field?.key)) {
+        value = projectCatalogueMultiSelectValue(fv.stringValue);
+      }
+      else if (fv.field?.type === 'MULTI_SELECT') {
+        value = projectCustomMultiSelectValue({
+          multiOptionIds: [],
+          stringValue: fv.stringValue,
+        });
       }
       else {
         value = fv.stringValue || fv.textValue || fv.numberValue || fv.boolValue || fv.dateValue || fv.dateTimeValue || fv.urlValue || fv.optionId || fv.userId || null;
@@ -937,6 +937,14 @@ router.get('/:identifier', authenticateToken, async (req, res) => {
       let value = existingFieldValues.get(field.fieldId) || null;
       if (isPriority) {
         value = (activity as any).priorityOptionId ?? value;
+      }
+      if (field.fieldType === 'MULTI_SELECT' && !isCatalogueMultiKey(field.fieldKey)) {
+        const stored = activity.fieldValues.find((fv: any) => fv.field.id === field.fieldId);
+        value = projectCustomMultiSelectValue({
+          multiOptionIds: Array.isArray(value) ? value.map(String) : [],
+          stringValue: stored?.stringValue ?? (typeof value === 'string' ? value : null),
+          options: field.options || [],
+        });
       }
       return {
         fieldId: field.fieldId,

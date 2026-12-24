@@ -1,5 +1,9 @@
 import type { FieldType, Prisma } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  isCatalogueMultiKey,
+  projectCustomMultiSelectValue,
+} from '../../activities/core/multi-select-value.js';
 
 export const CARD_EXTRA_FIELDS_KEY = 'cardExtraFields';
 export const CARD_EXTRA_FIELDS_MAX = 3;
@@ -221,19 +225,50 @@ type ValueRow = {
 };
 
 function displayFromValueRow(
-  field: { id: string; key: string; name: string; type: FieldType },
+  field: {
+    id: string;
+    key: string;
+    name: string;
+    type: FieldType;
+    options?: Array<{ id: string; label: string; color: string | null }>;
+  },
   row: ValueRow | undefined,
 ): BoardCardFieldDisplay {
   if (!row) return emptyRow(field);
 
   if (field.type === 'MULTI_SELECT' || row.multiOptions.length > 0) {
-    return chipsRow(
-      field,
-      row.multiOptions.map((m) => ({
-        label: m.option.label?.trim() || '',
-        color: m.option.color ?? null,
-      })),
-    );
+    if (row.multiOptions.length > 0) {
+      return chipsRow(
+        field,
+        row.multiOptions.map((m) => ({
+          label: m.option.label?.trim() || '',
+          color: m.option.color ?? null,
+        })),
+      );
+    }
+    if (isCatalogueMultiKey(field.key)) {
+      return chipsRow(field, []);
+    }
+    const projected = projectCustomMultiSelectValue({
+      multiOptionIds: [],
+      stringValue: row.stringValue,
+      options: field.options ?? [],
+    });
+    if (Array.isArray(projected) && projected.length > 0) {
+      return chipsRow(
+        field,
+        projected.map((token) => {
+          const option = (field.options ?? []).find(
+            (item) => item.id === token || item.label === token,
+          );
+          return {
+            label: option?.label?.trim() || String(token),
+            color: option?.color ?? null,
+          };
+        }),
+      );
+    }
+    return chipsRow(field, []);
   }
 
   if (field.type === 'USER_MULTI' || row.multiUsers.length > 0) {
