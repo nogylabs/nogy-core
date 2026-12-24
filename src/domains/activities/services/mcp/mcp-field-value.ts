@@ -1,7 +1,13 @@
 /**
- * NG-780 — human-readable MCP field values.
- * `value` / scalar columns stay as stored. Labels are additive.
+ * Human-readable MCP field values.
+ * Scalar columns stay as stored. Labels are additive.
+ * Custom multiple-select search values project option ids.
  */
+
+import {
+  isCatalogueMultiKey,
+  projectCustomMultiSelectValue,
+} from '../../core/multi-select-value.js';
 
 export const MCP_FIELD_OPTION_CAP = 200;
 
@@ -41,7 +47,12 @@ export type StoredMcpFieldValue = {
   urlValue: string | null;
   optionId: string | null;
   userId: string | null;
-  field: { key: string; name: string; type: string } | null;
+  field: {
+    key: string;
+    name: string;
+    type: string;
+    options?: Array<{ id: string; key: string; label: string }>;
+  } | null;
   option: OptionRow;
   user: UserRow;
   multiOptions: Array<{ optionId: string; orderIndex: number; option: OptionRow }>;
@@ -71,7 +82,14 @@ export const mcpStoredFieldValueSelect = {
   urlValue: true,
   optionId: true,
   userId: true,
-  field: { select: { key: true, name: true, type: true } },
+  field: {
+    select: {
+      key: true,
+      name: true,
+      type: true,
+      options: { select: { id: true, key: true, label: true }, orderBy: { orderIndex: 'asc' as const } },
+    },
+  },
   option: { select: { id: true, key: true, label: true } },
   user: { select: { id: true, email: true, fullName: true } },
   multiOptions: {
@@ -107,9 +125,23 @@ function userPair(id: string, user: UserRow): McpUserPair {
 }
 
 /** Search `value` precedence matches the pre-NG-780 projection, including ISO dates. */
+function customMultiSelectIds(row: StoredMcpFieldValue): string[] {
+  const multiOptions = [...row.multiOptions].sort((a, b) => a.orderIndex - b.orderIndex);
+  if (multiOptions.length > 0) return multiOptions.map((o) => o.optionId);
+  if (row.field?.type !== 'MULTI_SELECT' || isCatalogueMultiKey(row.field.key)) return [];
+  const projected = projectCustomMultiSelectValue({
+    multiOptionIds: [],
+    stringValue: row.stringValue,
+    options: row.field.options ?? [],
+  });
+  return Array.isArray(projected) ? projected.map(String) : [];
+}
+
 export function mcpSearchFieldValue(row: StoredMcpFieldValue): unknown {
   const multiOptions = [...row.multiOptions].sort((a, b) => a.orderIndex - b.orderIndex);
   if (multiOptions.length > 0) return multiOptions.map((o) => o.optionId);
+  const recovered = customMultiSelectIds(row);
+  if (recovered.length > 0) return recovered;
   if (row.multiUsers.length > 0) return row.multiUsers.map((u) => u.userId);
   if (row.optionId != null) return row.optionId;
   if (row.userId != null) return row.userId;
@@ -133,6 +165,15 @@ export function presentMcpFieldValue(row: StoredMcpFieldValue): McpFieldPresenta
 
   if (multiOptions.length > 0) {
     presentation.options = multiOptions.map((o) => optionPair(o.optionId, o.option));
+    return presentation;
+  }
+  const recoveredIds = customMultiSelectIds(row);
+  if (recoveredIds.length > 0) {
+    const catalog = row.field?.options ?? [];
+    presentation.options = recoveredIds.map((id) => {
+      const option = catalog.find((item) => item.id === id) ?? null;
+      return optionPair(id, option);
+    });
     return presentation;
   }
   if (row.multiUsers.length > 0) {

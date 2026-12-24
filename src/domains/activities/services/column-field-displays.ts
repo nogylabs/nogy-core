@@ -1,5 +1,9 @@
 import type { FieldType } from '@prisma/client';
 import prisma from '../../../platform/persistence/prisma.js';
+import {
+  isCatalogueMultiKey,
+  projectCustomMultiSelectValue,
+} from '../core/multi-select-value.js';
 
 const COLUMN_NAME_ALIASES: Record<string, string> = {
   'due date': 'Due date',
@@ -33,7 +37,12 @@ type FieldValueRow = {
   dateValue: Date | null;
   dateTimeValue: Date | null;
   urlValue: string | null;
-  field: { name: string; type: FieldType };
+  field: {
+    name: string;
+    type: FieldType;
+    key?: string;
+    options?: Array<{ id: string; label: string }>;
+  };
   option: { label: string } | null;
   user: { fullName: string | null; email: string | null } | null;
   multiOptions: Array<{ option: { label: string } }>;
@@ -43,6 +52,22 @@ type FieldValueRow = {
 function displayFor(row: FieldValueRow): string {
   if (row.multiOptions.length > 0) {
     return row.multiOptions.map((entry) => entry.option.label).filter(Boolean).join(', ');
+  }
+  if (row.field.type === 'MULTI_SELECT' && !isCatalogueMultiKey(row.field.key) && row.stringValue) {
+    const projected = projectCustomMultiSelectValue({
+      multiOptionIds: [],
+      stringValue: row.stringValue,
+      options: row.field.options ?? [],
+    });
+    if (Array.isArray(projected)) {
+      const labels = projected.map((token) => {
+        const option = (row.field.options ?? []).find(
+          (item) => item.id === token || item.label === token,
+        );
+        return option?.label?.trim() || String(token);
+      });
+      return labels.filter(Boolean).join(', ');
+    }
   }
   if (row.multiUsers.length > 0) {
     return row.multiUsers.map((entry) => personLabel(entry.user)).filter(Boolean).join(', ');
@@ -88,7 +113,14 @@ export async function loadColumnFieldDisplays(activityIds: string[]): Promise<Ma
       dateValue: true,
       dateTimeValue: true,
       urlValue: true,
-      field: { select: { name: true, type: true } },
+      field: {
+        select: {
+          name: true,
+          type: true,
+          key: true,
+          options: { select: { id: true, label: true } },
+        },
+      },
       option: { select: { label: true } },
       user: { select: { fullName: true, email: true } },
       multiOptions: {

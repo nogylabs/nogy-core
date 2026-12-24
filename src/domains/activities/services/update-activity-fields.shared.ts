@@ -20,6 +20,12 @@ import {
 } from '../../../platform/events/activity-updated-allowlist.js';
 import { emitPlatformActivityUpdated } from '../../../platform/events/platform-product-event-emitters.js';
 import { touchActivityRecency } from './activity-recency.service.js';
+import {
+  freeTextMultiSelectTokens,
+  isCatalogueMultiKey,
+  MultiSelectValidationError,
+  resolveWriteMultiSelectOptionIds,
+} from '../core/multi-select-value.js';
 
 type Ok = { ok: true; activity: any };
 type Err = {
@@ -276,7 +282,12 @@ export async function updateActivityFieldsShared(params: {
       for (const [fieldId, value] of Object.entries(fieldUpdates)) {
         const field = await tx.fieldDefinition.findUnique({
           where: { id: fieldId },
-          select: { key: true, name: true, type: true },
+          select: {
+            key: true,
+            name: true,
+            type: true,
+            options: { select: { id: true, key: true, label: true } },
+          },
         });
 
         if (field?.key === 'PRIORITY' || field?.type === 'PRIORITY') {
@@ -289,11 +300,40 @@ export async function updateActivityFieldsShared(params: {
 
         const previousValue = fieldValue?.stringValue ?? fieldValue?.numberValue ?? fieldValue?.boolValue ?? null;
 
-        // NG-759-P8 — catalogue MULTI_SELECT stores JSON array of catalogue UUIDs in stringValue
+        const isCustomMulti = field?.type === 'MULTI_SELECT' && !isCatalogueMultiKey(field.key);
+        if (isCustomMulti) {
+          const options = field.options ?? [];
+          const optionIds = options.length
+            ? resolveWriteMultiSelectOptionIds(value, options)
+            : [];
+          const stringValue = options.length
+            ? null
+            : (() => {
+                const tokens = freeTextMultiSelectTokens(value);
+                return tokens.length ? JSON.stringify(tokens) : null;
+              })();
+
+          const stored = fieldValue
+            ? await tx.activityFieldValue.update({
+                where: { id: fieldValue.id },
+                data: { stringValue, numberValue: null, boolValue: null },
+              })
+            : await tx.activityFieldValue.create({
+                data: { activityId: id, fieldId, stringValue },
+              });
+
+          await tx.activityFieldOptionValue.deleteMany({ where: { valueId: stored.id } });
+          for (let i = 0; i < optionIds.length; i += 1) {
+            await tx.activityFieldOptionValue.create({
+              data: { valueId: stored.id, optionId: optionIds[i], orderIndex: i },
+            });
+          }
+          continue;
+        }
+
+        // Catalogue MULTI_SELECT stores JSON array of catalogue UUIDs in stringValue
         // (dual-read with legacy FieldOption multiOptions until remapped).
-        const catalogueKeys = new Set(['PRODUCT', 'SERVICE', 'COMPONENT', 'VERSION', 'FIX_VERSION']);
-        const isCatalogueMulti =
-          Boolean(field?.key && catalogueKeys.has(field.key)) && Array.isArray(value);
+        const isCatalogueMulti = isCatalogueMultiKey(field?.key) && Array.isArray(value);
         const stringValue =
           typeof value === 'string'
             ? (value as string)
@@ -431,7 +471,7 @@ export async function updateActivityFieldsShared(params: {
     }
   });
   } catch (error) {
-    if (error instanceof MentionValidationError) {
+    if (error instanceof MentionValidationError || error instanceof MultiSelectValidationError) {
       return { ok: false, status: error.status as 422, code: 'VALIDATION_ERROR', message: error.message };
     }
     throw error;

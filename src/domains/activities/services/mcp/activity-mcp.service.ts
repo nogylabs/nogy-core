@@ -307,7 +307,20 @@ export async function mcpCreateActivity(params: {
 
   await incrementActivityTypeUsage(workspaceId, activityType.key);
 
-  return { ok: true, data: { activity: toActivityCompactSummary(created as any) } };
+  if (patch.fieldUpdates && Object.keys(patch.fieldUpdates).length > 0) {
+    const applied = await updateActivityFieldsShared({
+      activityId: created.id,
+      actorUserId: params.actor.userId,
+      actorGlobalRole: params.actor.globalRole,
+      patch: { fieldUpdates: patch.fieldUpdates },
+    });
+    if (!applied.ok) {
+      return err(applied.status, applied.code as McpServiceError['code'], applied.message);
+    }
+  }
+
+  const refreshed = await loadActivityForMcp(created.id);
+  return { ok: true, data: { activity: toActivityCompactSummary((refreshed ?? created) as any) } };
 }
 
 export async function mcpUpdateActivityDescription(params: {
